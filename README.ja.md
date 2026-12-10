@@ -13,7 +13,7 @@ IUPACの反応機構の描画規則と、化学描画アプリ[Octet Draw](https
 
 ## 使用例
 
-有機反応、残基ラベルつきの酵素反応、金属錯体、ラジカル、遷移状態、ポリマー（by [@dribrahimsalama](https://github.com/dribrahimsalama)）などに対応しており、以下のようなpromptで例のような反応機構の画像を描画させられます。
+有機反応・酵素反応（残基ラベルにも対応）・金属錯体・ラジカル・遷移状態などに加えて、ポリマー（by [@dribrahimsalama](https://github.com/dribrahimsalama)）にも対応しており、以下のようなpromptで例のような反応機構の画像を描画させられます。
 
 > 論文のPDF（doi:10.1002/anie.202111217）をもとに、BezA のメチル基転移の反応機構を描いてください。SAM が GPP の C6 をメチル化して C7 カチオンが生じ、続いて Glu170 が C6 のプロトンを引き抜きます。
 
