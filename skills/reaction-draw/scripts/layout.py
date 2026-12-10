@@ -3649,22 +3649,27 @@ class Layout(object):
         """Rows for panels the input did not arrange: one row when it fits ROW_WIDTH_PT, else the fewest rows of two or
         more panels each (reading order kept) whose widest row fits, balanced by width (the narrowest widest row; on a
         tie, the earlier rows longer).  When no split fits, the split with the narrowest widest row.  Widths follow
-        arrange(): panel boxes, reaction arrows as long as the longest one ending in the row, an arrow coming into a
-        row from the row before it at the row's left."""
+        arrange(): panel boxes, reaction arrows as long as the longest one of the row, the arrow from a row's last panel
+        to the next row's first at the row's right end, any other arrow coming into a row from outside it at its left."""
         arrows = self.spec['reaction_arrows']
         n, limit = len(order), ROW_WIDTH_PT / self.style['bond_length_pt']
 
-        def width(row, first):
+        def width(row, before, after):
+            """before, after: the last panel of the row above and the first of the row below (None at the ends)."""
             inside = set(row)
+            wrap_in = lambda r: r['from'] == before and r['to'] == row[0]
+            wrap_out = lambda r: r['from'] == row[-1] and r['to'] == after
             L = max([max([need[(r['from'], r['to'])]] + [title_gap(a, b) - 2 * ARROW_GAP for a, b in zip(row, row[1:])
                                                           if {a, b} == {r['from'], r['to']} and r.get('length') is None])
-                      for r in arrows if r['to'] in inside] or [ARROW_MIN])
-            x = 2 * ARROW_GAP + L if not first and any(r['to'] == row[0] and r['from'] not in inside for r in arrows) else 0.0
+                      for r in arrows if (r['to'] in inside and not wrap_in(r)) or wrap_out(r)] or [ARROW_MIN])
+            x = 2 * ARROW_GAP + L if before is not None and any(r['to'] == row[0] and r['from'] not in inside
+                                                                 and not wrap_in(r) for r in arrows) else 0.0
             for prev, pid in zip(row, row[1:]):
                 joined = any({r['from'], r['to']} == {prev, pid} for r in arrows)
                 x += (pboxes[prev][2] - pboxes[prev][0]) + ((2 * ARROW_GAP + L) if joined else max(PANEL_GAP, title_gap(prev, pid)))
-            return x + pboxes[row[-1]][2] - pboxes[row[-1]][0]
-        if n < 4 or width(order, True) <= limit:
+            x += pboxes[row[-1]][2] - pboxes[row[-1]][0]
+            return x + (ARROW_GAP + L if after is not None and any(wrap_out(r) for r in arrows) else 0.0)
+        if n < 4 or width(order, None, None) <= limit:
             return [list(order)]
         best = None
         for k in range(2, n // 2 + 1):
@@ -3673,7 +3678,8 @@ class Layout(object):
                 if any(b - a < 2 for a, b in zip(bounds, bounds[1:])):
                     continue
                 rows = [list(order[a:b]) for a, b in zip(bounds, bounds[1:])]
-                key = (round(max(width(r, i == 0) for i, r in enumerate(rows)), 6), [-len(r) for r in rows])
+                key = (round(max(width(r, rows[i - 1][-1] if i else None, rows[i + 1][0] if i + 1 < len(rows) else None)
+                                 for i, r in enumerate(rows)), 6), [-len(r) for r in rows])
                 if best is None or key < best[0]:
                     best = (key, rows)
             if best[0][0] <= limit:
@@ -4004,6 +4010,12 @@ class Layout(object):
         column_arrows = {(r['from'], r['to']) for r in arrows
                          if abs(row_of[r['from']] - row_of[r['to']]) == 1
                          and col_of[r['from']] == col_of[r['to']]}
+        # the arrow from a row's last panel to the next row's first stands at the right end of its row, level with the
+        # row's other arrows and as long; the next row starts without one, flush with the rows above
+        wrap_arrows = {(r['from'], r['to']) for r in arrows
+                       if 'from_pt' not in r and row_of[r['to']] == row_of[r['from']] + 1 and col_of[r['to']] == 0
+                       and col_of[r['from']] == len(rows[row_of[r['from']]]) - 1
+                       and (r['from'], r['to']) not in column_arrows}
         for r in arrows:                               # a vertical arrow's labels stand beside it: their height, not
             if (r['from'], r['to']) in column_arrows and r.get('length') is None:   # their width, sets its length
                 lines = max([len(str(t).split('\n')) for t in (r.get('above'), r.get('below')) if t] or [0])
@@ -4016,7 +4028,8 @@ class Layout(object):
         row_len = {}                                   # every arrow of a row gets the same length
         for (a, b), L in need.items():
             if (a, b) not in column_arrows:            # (a vertical arrow into the row is not one of them)
-                row_len[row_of[b]] = max(row_len.get(row_of[b], 0.0), L)
+                ri = row_of[a] if (a, b) in wrap_arrows else row_of[b]
+                row_len[ri] = max(row_len.get(ri, 0.0), L)
         offsets = {}
         y_cursor = 0.0
         row_boxes = []
@@ -4054,7 +4067,7 @@ class Layout(object):
                 left_arrow = None
                 if ci == 0:
                     for r in incoming:
-                        if row_of[r['from']] != ri and col_of[r['from']] != ci:
+                        if row_of[r['from']] != ri and col_of[r['from']] != ci and (r['from'], pid) not in wrap_arrows:
                             left_arrow = r
                 if ci > 0:
                     prev = row[ci - 1]
@@ -4088,8 +4101,9 @@ class Layout(object):
         for sid, xy in self.xy.items():
             ox, oy = offsets[self.sp[sid]['panel']]
             xy_out[sid] = {m: (x + ox, y + oy) for m, (x, y) in xy.items()}
-        # reaction arrows: the straight arrows of a row (and one coming into it from the row before) share one height,
-        # the mean of the middle heights of the row's panels (the species of a panel taken as one)
+        # reaction arrows: the straight arrows of a row (with one leaving it for the next row, and any other coming into
+        # it from outside) share one height, the mean of the middle heights of the row's panels (the species of a panel
+        # taken as one)
         def mid(pid):
             p = self.panels[self.pidx[pid]]
             return self.panel_middle(pid, pboxes[pid]) + offsets[pid][1]
@@ -4146,6 +4160,10 @@ class Layout(object):
             elif row_of[a] == row_of[b] and col_of[a] == col_of[b] + 1:
                 y = row_y[row_of[b]]
                 rarrows.append({'kind': r['kind'], 'x1': ba[0] - ARROW_GAP, 'y1': y, 'x2': bb[2] + ARROW_GAP, 'y2': y,
+                                'above': r.get('above'), 'below': r.get('below')})
+            elif (a, b) in wrap_arrows:
+                y, L = row_y[row_of[a]], row_len.get(row_of[a], ARROW_MIN)
+                rarrows.append({'kind': r['kind'], 'x1': ba[2] + ARROW_GAP, 'y1': y, 'x2': ba[2] + ARROW_GAP + L, 'y2': y,
                                 'above': r.get('above'), 'below': r.get('below')})
             else:
                 y = row_y[row_of[b]]

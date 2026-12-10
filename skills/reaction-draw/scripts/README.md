@@ -98,7 +98,7 @@ In the output, `STEREO` lines list the CIP label of each stereocenter and double
 
 ### Reaction arrows
 
-`{"from": "R", "to": "I", "kind": "single", "above": "methyl transfer", "below": "...", "length": 4}` connects two panels with a black arrow. The straight arrows of a row, and an arrow coming into a row from the row before it, share one height: the mean of the middle heights of the row's panels, or, when a species (the same `id`) appears in more than one panel of the row, the mean middle height of that species' boxes in those panels. A panel's middle height is the middle of the box of the species its curved arrows start or end on (all its species when it has no curved arrow); the panels of a row are aligned on it too. An arrow between the same column of two rows is vertical and runs beside the upper panel's title when there is room.
+`{"from": "R", "to": "I", "kind": "single", "above": "methyl transfer", "below": "...", "length": 4}` connects two panels with a black arrow. The arrow from a row's last panel to the next row's first stands at the right end of its row, and the next row starts without one. The straight arrows of a row, including that one, share one height: the mean of the middle heights of the row's panels, or, when a species (the same `id`) appears in more than one panel of the row, the mean middle height of that species' boxes in those panels. A panel's middle height is the middle of the box of the species its curved arrows start or end on (all its species when it has no curved arrow); the panels of a row are aligned on it too. An arrow between the same column of two rows is vertical and runs beside the upper panel's title when there is room.
 
 | Key | Meaning |
 |---|---|
