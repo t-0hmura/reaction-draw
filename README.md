@@ -13,7 +13,7 @@ The skill is built on the IUPAC rules for drawing reaction mechanisms and on the
 
 ## Examples
 
-Besides organic reactions, enzyme reactions (residue labels included), metal complexes, radicals and transition states, it also handles polymers (by [@dribrahimsalama](https://github.com/dribrahimsalama)). Prompts like these give figures like the ones below.
+It can handle organic reactions, enzyme mechanisms with residue labels, metal complexes, radicals and transition states. It can also handle polymers (by [@dribrahimsalama](https://github.com/dribrahimsalama)). Prompts like these give figures like the ones below.
 
 > From the PDF of the paper (doi:10.1002/anie.202111217), draw the methyl-transfer mechanism of BezA: SAM methylates C6 of GPP to give the C7 cation, then Glu170 removes the C6 proton.
 
