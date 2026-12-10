@@ -6,14 +6,14 @@ English | [日本語](README.ja.md)
 
 This **skill** plugin lets **AI agents** draw **chemical structures and reaction mechanisms** with curved arrows. From a description of an organic reaction, a textbook reaction name, a hand-drawn image or a paper, the agent makes the figure as PNG, SVG and CDXML files.
 
-> The internal program optimizes the layout of each mechanism figure, so the agent rarely needs to touch up the drawing, and the tokens spent on drawing stay at a minimum (by [@kokekokko-km](https://github.com/kokekokko-km)).
-
 The skill is built on the IUPAC rules for drawing reaction mechanisms and on the chemical drawing app [Octet Draw](https://github.com/SamChemMan/Octet-Draw).
+
+> The internal program optimizes the layout of each mechanism figure, so the agent rarely needs to touch up the drawing, and the tokens spent on drawing stay at a minimum (by [@kokekokko-km](https://github.com/kokekokko-km)).
 
 
 ## Examples
 
-It handles organic reactions, enzyme mechanisms with residue labels, metal complexes, radicals, transition states and polymers (by [@dribrahimsalama](https://github.com/dribrahimsalama)). Prompts like these give figures like the ones below.
+Besides organic reactions, enzyme reactions (residue labels included), metal complexes, radicals and transition states, it also handles polymers (by [@dribrahimsalama](https://github.com/dribrahimsalama)). Prompts like these give figures like the ones below.
 
 > From the PDF of the paper (doi:10.1002/anie.202111217), draw the methyl-transfer mechanism of BezA: SAM methylates C6 of GPP to give the C7 cation, then Glu170 removes the C6 proton.
 
