@@ -1055,6 +1055,23 @@ function foreignShort(mol: any, ctx: Ctx, job: any, i: number, need = 0.5 * L): 
   });
   return Math.max(0, need - room);
 }
+// pt the written H of a label keep from the bonds that end neither at its atom nor at an atom bonded to it
+// (check_rules.LETTER_CLEAR_PT): closer ones fail overlap_text_bond
+const LETTER_ROOM = 5;
+// How far atom i's written H (and their counts) fall short of LETTER_ROOM from such bonds, summed over the pieces (px).
+function hydrogenRoomShort(mol: any, ctx: Ctx, i: number): number {
+  const {d, cls, pcs} = drawn(mol, ctx);
+  const written = pcs[i].filter((p) => !p.sign && p.text !== mol.atoms[i].label);
+  if (!written.length || !d.label[i]) return 0;
+  const near = new Set<number>([i]);
+  for (const b of mol.bonds) if (b.type !== HBOND && b.atoms.includes(i)) b.atoms.forEach((j: number) => near.add(j));
+  const owners = polygonOwners(mol, d, cls);
+  const polys = d.polygons.filter((_: any, k: number) => cls[k] === 'bond' && owners[k] >= 0
+    && !mol.bonds[owners[k]].atoms.some((j: number) => near.has(j)));
+  if (!polys.length) return 0;
+  const field = new Field(pad(d.label[i], 8), {polys}), need = LETTER_ROOM * ctx.pt;
+  return written.reduce((s: number, p: any) => s + Math.max(0, need - field.overBox(p.ink, 1)), 0);
+}
 function placeFoldedHydrogens(mol: any, ctx: Ctx, job: any) {
   for (let i = 0; i < mol.atoms.length; i++) {
     const dotSeat = radicalSeat(mol, job, i);
@@ -1071,6 +1088,8 @@ function placeFoldedHydrogens(mol: any, ctx: Ctx, job: any) {
       const side = SIDE_DEG[hydrogenSide(mol, ctx, i) ?? ''];
       return labelClash(mol, ctx, i) + (seat !== null && side === seat ? 200000 : 0) + (dotSeat !== null && side === dotSeat ? 200000 : 0)
         + foreignShort(mol, ctx, job, i) * 20
+        // H written too near a bond of the molecule fail the checks as letters on a bond do
+        + hydrogenRoomShort(mol, ctx, i) * 20000
         // H written on a drawn bond fails the checks and no later step moves it: it outweighs any contact of letters
         + ((side !== undefined && bondDirs.some((b: number) => angDiff(side, b) < 45)) || hydrogenOnBond(mol, ctx, i) ? 1e6 : 0);
     };
