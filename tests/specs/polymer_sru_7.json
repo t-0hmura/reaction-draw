@@ -1,0 +1,113 @@
+{
+  "format": 2,
+  "name": "polymer_sru_7_acrylates",
+  "source": "Extended polymer SRU suite 7: PMA, PEA, PBA, PEMA, PMAA, PHEMA, PNIPAM, PMVE, PMVK, PVF",
+  "drawing": {"charge_circles": true, "dpi": 150},
+  "colors": {"element": true},
+  "rows": [
+    ["PMA", "PEA", "PBA", "PEMA", "PMAA"],
+    ["PHEMA", "PNIPAM", "PMVE", "PMVK", "PVF"]
+  ],
+  "panels": [
+    {
+      "id": "PMA",
+      "title": "Poly(methyl acrylate)",
+      "species": [{
+        "id": "pma",
+        "smiles": "[*:90][CH2:1][CH:2]([C:3](=[O:4])[O:5][CH3:6])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    },
+    {
+      "id": "PEA",
+      "title": "Poly(ethyl acrylate)",
+      "species": [{
+        "id": "pea",
+        "smiles": "[*:90][CH2:1][CH:2]([C:3](=[O:4])[O:5][CH2:6][CH3:7])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    },
+    {
+      "id": "PBA",
+      "title": "Poly(butyl acrylate)",
+      "species": [{
+        "id": "pba",
+        "smiles": "[*:90][CH2:1][CH:2]([C:3](=[O:4])[O:5][CH2:6][CH2:7][CH2:8][CH3:9])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    },
+    {
+      "id": "PEMA",
+      "title": "Poly(ethyl methacrylate)",
+      "species": [{
+        "id": "pema",
+        "smiles": "[*:90][CH2:1][C:2]([CH3:3])([C:4](=[O:5])[O:6][CH2:7][CH3:8])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    },
+    {
+      "id": "PMAA",
+      "title": "Poly(methacrylic acid)",
+      "species": [{
+        "id": "pmaa",
+        "smiles": "[*:90][CH2:1][C:2]([CH3:3])([C:4](=[O:5])[OH:6])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    },
+    {
+      "id": "PHEMA",
+      "title": "PHEMA",
+      "species": [{
+        "id": "phema",
+        "smiles": "[*:90][CH2:1][C:2]([CH3:3])([C:4](=[O:5])[O:6][CH2:7][CH2:8][OH:9])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    },
+    {
+      "id": "PNIPAM",
+      "title": "PNIPAM",
+      "species": [{
+        "id": "pnipam",
+        "smiles": "[*:90][CH2:1][CH:2]([C:3](=[O:4])[NH:5][CH:6]([CH3:7])[CH3:8])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    },
+    {
+      "id": "PMVE",
+      "title": "Poly(methyl vinyl ether)",
+      "species": [{
+        "id": "pmve",
+        "smiles": "[*:90][CH2:1][CH:2]([O:3][CH3:4])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    },
+    {
+      "id": "PMVK",
+      "title": "Poly(methyl vinyl ketone)",
+      "species": [{
+        "id": "pmvk",
+        "smiles": "[*:90][CH2:1][CH:2]([C:3](=[O:4])[CH3:5])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    },
+    {
+      "id": "PVF",
+      "title": "Poly(vinyl fluoride)",
+      "species": [{
+        "id": "pvf",
+        "smiles": "[*:90][CH2:1][CH:2]([F:3])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    }
+  ]
+}

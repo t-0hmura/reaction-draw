@@ -1,0 +1,82 @@
+{
+  "format": 2,
+  "name": "polymer_sru_1_vinyl",
+  "source": "Polymer SRU test suite 1: PE, PP, PS, PVC, PMMA, PTFE, PAN",
+  "drawing": {"charge_circles": true, "dpi": 150},
+  "colors": {"element": true},
+  "rows": [
+    ["PE", "PP", "PS", "PVC"],
+    ["PMMA", "PTFE", "PAN"]
+  ],
+  "panels": [
+    {
+      "id": "PE",
+      "title": "Polyethylene",
+      "species": [{
+        "id": "pe",
+        "smiles": "[*:90][CH2:1][CH2:2][*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"}
+      }]
+    },
+    {
+      "id": "PP",
+      "title": "Polypropylene",
+      "species": [{
+        "id": "pp",
+        "smiles": "[*:90][CH2:1][CH:2]([CH3:3])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "show": [3],
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    },
+    {
+      "id": "PS",
+      "title": "Polystyrene",
+      "species": [{
+        "id": "ps",
+        "smiles": "[*:90][CH2:1][CH:2]([c:3]1[cH:4][cH:5][cH:6][cH:7][cH:8]1)[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    },
+    {
+      "id": "PVC",
+      "title": "Poly(vinyl chloride)",
+      "species": [{
+        "id": "pvc",
+        "smiles": "[*:90][CH2:1][CH:2]([Cl:3])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    },
+    {
+      "id": "PMMA",
+      "title": "PMMA",
+      "species": [{
+        "id": "pmma",
+        "smiles": "[*:90][CH2:1][C:2]([CH3:3])([C:4](=[O:5])[O:6][CH3:7])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    },
+    {
+      "id": "PTFE",
+      "title": "PTFE",
+      "species": [{
+        "id": "ptfe",
+        "smiles": "[*:90][C:1]([F:3])([F:4])[C:2]([F:5])([F:6])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"}
+      }]
+    },
+    {
+      "id": "PAN",
+      "title": "Polyacrylonitrile",
+      "species": [{
+        "id": "pan",
+        "smiles": "[*:90][CH2:1][CH:2]([C:3]#[N:4])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    }
+  ]
+}

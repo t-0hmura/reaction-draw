@@ -1,0 +1,87 @@
+{
+  "format": 2,
+  "name": "polymer_sru_2_step_growth",
+  "source": "Polymer SRU test suite 2: PET, Polyurethane, Nylon-6,6, BPA Polycarbonate",
+  "drawing": {"charge_circles": true, "dpi": 150},
+  "colors": {
+    "element": true,
+    "heteroatoms": "origin",
+    "origin": [
+      {
+        "name": "Removed as H2O",
+        "color": "#D55E00",
+        "atoms": ["tpa:3", "tpa:10"]
+      },
+      {
+        "name": "New link formed",
+        "color": "#0072B2",
+        "atoms": ["pet:8", "pet:9", "pet:13", "pu:49", "pu:50", "pu:51", "pu:52"]
+      }
+    ]
+  },
+  "rows": [
+    ["PET_R", "PET_P"],
+    ["PU_R", "PU_P"],
+    ["NYLON", "PC"]
+  ],
+  "panels": [
+    {
+      "id": "PET_R",
+      "title": "Polycondensation (PET reactants)",
+      "species": [
+        {"id": "tpa", "smiles": "[O:1]=[C:2]([OH:3])[c:4]1[cH:5][cH:6][c:7]([C:8](=[O:9])[OH:10])[cH:11][cH:12]1"},
+        {"id": "eg", "smiles": "[OH:13][CH2:14][CH2:15][OH:16]"}
+      ],
+      "plus": [["tpa", "eg"]]
+    },
+    {
+      "id": "PET_P",
+      "title": "PET repeat unit",
+      "species": [{
+        "id": "pet",
+        "smiles": "[*:20][C:2](=[O:1])[c:4]1[cH:5][cH:6][c:7]([C:8](=[O:9])[O:13][CH2:14][CH2:15][O:16][*:21])[cH:11][cH:12]1",
+        "polymer": {"left": 20, "right": 21, "subscript": "n"}
+      }]
+    },
+    {
+      "id": "PU_R",
+      "title": "Polyaddition (Polyurethane reactants)",
+      "species": [
+        {"id": "hdi", "smiles": "[O:40]=[C:41]=[N:42][CH2:43][CH2:44][CH2:45][CH2:46][CH2:47][CH2:48][N:49]=[C:50]=[O:51]"},
+        {"id": "eg2", "smiles": "[OH:52][CH2:53][CH2:54][OH:55]"}
+      ],
+      "plus": [["hdi", "eg2"]]
+    },
+    {
+      "id": "PU_P",
+      "title": "Polyurethane repeat unit",
+      "species": [{
+        "id": "pu",
+        "smiles": "[*:60][C:41](=[O:40])[NH:42][CH2:43][CH2:44][CH2:45][CH2:46][CH2:47][CH2:48][NH:49][C:50](=[O:51])[O:52][CH2:53][CH2:54][O:55][*:61]",
+        "polymer": {"left": 60, "right": 61, "subscript": "n"}
+      }]
+    },
+    {
+      "id": "NYLON",
+      "title": "Nylon-6,6",
+      "species": [{
+        "id": "nylon",
+        "smiles": "[*:90][NH:1][CH2:2][CH2:3][CH2:4][CH2:5][CH2:6][CH2:7][NH:8][C:9](=[O:10])[CH2:11][CH2:12][CH2:13][CH2:14][C:15](=[O:16])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"}
+      }]
+    },
+    {
+      "id": "PC",
+      "title": "BPA Polycarbonate",
+      "species": [{
+        "id": "pc",
+        "smiles": "[*:90][O:1][c:2]1[cH:3][cH:4][c:5]([C:6]([CH3:7])([CH3:8])[c:9]2[cH:10][cH:11][c:12]([O:13][C:14](=[O:15])[*:91])[cH:16][cH:17]2)[cH:18][cH:19]1",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"}
+      }]
+    }
+  ],
+  "reaction_arrows": [
+    {"from": "PET_R", "to": "PET_P", "kind": "single", "summary": true, "above": "polycondensation", "below": "2 H_{2}O lost"},
+    {"from": "PU_R", "to": "PU_P", "kind": "single", "summary": true, "above": "polyaddition", "below": "nothing lost"}
+  ]
+}

@@ -245,10 +245,41 @@ def adapt(cdxml, svg, report, refs, extra=None, marks_only=False):
             b.set('E', metal)
             b.set('Order', 'dative')
 
-    # one-line captions with room enough not to wrap
+    # remove ONLY the generated polymer_subscript captions (matched to exact report role + < 3 pt box center)
     in_node = {t for n in root.iter('n') for t in n.iter('t')}
+    in_tag = {t for o in root.iter('objecttag') for t in o.iter('t')}
+    removed_t = set()
+    if extra.get('polymer_captions'):
+        gen_targets = []
+        for rt in report.get('texts') or []:
+            box = rt.get('box_pt') or rt.get('box')
+            if rt.get('role') == 'polymer_subscript' and box and len(box) == 4:
+                bx0, by0, bx1, by1 = box
+                gen_targets.append((rt.get('text', '').strip(), to_page(((bx0 + bx1) / 2.0, (by0 + by1) / 2.0))))
+        page_caps = [t for t in page.findall('t') if t not in in_node and t not in in_tag]
+        for want_txt, (tx, ty) in gen_targets:
+            best_t, best_d = None, 4.0
+            for t in page_caps:
+                if t in removed_t or ''.join(t.itertext()).strip() != want_txt:
+                    continue
+                tb = _nums(t.get('BoundingBox'))
+                if len(tb) == 4:
+                    cx, cy = (tb[0] + tb[2]) / 2.0, (tb[1] + tb[3]) / 2.0
+                else:
+                    pt = _nums(t.get('p'))
+                    if len(pt) < 2:
+                        continue
+                    cx, cy = pt[0], pt[1]
+                d = math.hypot(cx - tx, cy - ty)
+                if d < best_d:
+                    best_t, best_d = t, d
+            if best_t is not None:
+                remove(best_t)
+                removed_t.add(best_t)
+
+    # one-line captions with room enough not to wrap
     for t in root.iter('t'):
-        if t in in_node or '\n' in ''.join(t.itertext()) or len(_nums(t.get('BoundingBox'))) != 4:
+        if t in in_node or t in in_tag or t in removed_t or '\n' in ''.join(t.itertext()) or len(_nums(t.get('BoundingBox'))) != 4:
             continue
         x0, y0, x1, y1 = _nums(t.get('BoundingBox'))
         keep(t)

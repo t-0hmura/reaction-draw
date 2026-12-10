@@ -1,0 +1,107 @@
+{
+  "format": 2,
+  "name": "polymer_sru_5_step_bio",
+  "source": "Extended polymer SRU suite 5: Nylon-6, Kevlar, PBT, PCL, PGA, POM, PPO, PTMG, PHB, PVP",
+  "drawing": {"charge_circles": true, "dpi": 150},
+  "colors": {"element": true},
+  "rows": [
+    ["NYLON6", "KEVLAR", "PBT"],
+    ["PCL", "PGA", "POM", "PPO"],
+    ["PTMG", "PHB", "PVP"]
+  ],
+  "panels": [
+    {
+      "id": "NYLON6",
+      "title": "Nylon-6",
+      "species": [{
+        "id": "nylon6",
+        "smiles": "[*:90][NH:1][CH2:2][CH2:3][CH2:4][CH2:5][CH2:6][C:7](=[O:8])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"}
+      }]
+    },
+    {
+      "id": "KEVLAR",
+      "title": "Kevlar (PPTA)",
+      "species": [{
+        "id": "kevlar",
+        "smiles": "[*:90][NH:1][c:2]1[cH:3][cH:4][c:5]([NH:6][C:7](=[O:8])[c:9]2[cH:10][cH:11][c:12]([C:13](=[O:14])[*:91])[cH:15][cH:16]2)[cH:17][cH:18]1",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"}
+      }]
+    },
+    {
+      "id": "PBT",
+      "title": "PBT",
+      "species": [{
+        "id": "pbt",
+        "smiles": "[*:90][C:1](=[O:2])[c:3]1[cH:4][cH:5][c:6]([C:7](=[O:8])[O:9][CH2:10][CH2:11][CH2:12][CH2:13][O:14][*:91])[cH:15][cH:16]1",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"}
+      }]
+    },
+    {
+      "id": "PCL",
+      "title": "Polycaprolactone",
+      "species": [{
+        "id": "pcl",
+        "smiles": "[*:90][O:1][CH2:2][CH2:3][CH2:4][CH2:5][CH2:6][C:7](=[O:8])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"}
+      }]
+    },
+    {
+      "id": "PGA",
+      "title": "Polyglycolic acid",
+      "species": [{
+        "id": "pga",
+        "smiles": "[*:90][O:1][CH2:2][C:3](=[O:4])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"}
+      }]
+    },
+    {
+      "id": "POM",
+      "title": "Polyoxymethylene",
+      "species": [{
+        "id": "pom",
+        "smiles": "[*:90][CH2:1][O:2][*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"}
+      }]
+    },
+    {
+      "id": "PPO",
+      "title": "Poly(propylene oxide)",
+      "species": [{
+        "id": "ppo",
+        "smiles": "[*:90][CH2:1][CH:2]([CH3:3])[O:4][*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    },
+    {
+      "id": "PTMG",
+      "title": "PTMG",
+      "species": [{
+        "id": "ptmg",
+        "smiles": "[*:90][CH2:1][CH2:2][CH2:3][CH2:4][O:5][*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"}
+      }]
+    },
+    {
+      "id": "PHB",
+      "title": "PHB",
+      "species": [{
+        "id": "phb",
+        "smiles": "[*:90][O:1][CH:2]([CH3:3])[CH2:4][C:5](=[O:6])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    },
+    {
+      "id": "PVP",
+      "title": "PVP",
+      "species": [{
+        "id": "pvp",
+        "smiles": "[*:90][CH2:1][CH:2]([N:3]1[C:4](=[O:5])[CH2:6][CH2:7][CH2:8]1)[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    }
+  ]
+}

@@ -1,0 +1,109 @@
+{
+  "format": 2,
+  "name": "polymer_sru_4_vinyl_diene",
+  "source": "Extended polymer SRU suite 4: PVA, PVAc, PAA, PAM, PVDF, PVDC, PIB, PBD, PIP, Neoprene",
+  "drawing": {"charge_circles": true, "dpi": 150},
+  "colors": {"element": true},
+  "rows": [
+    ["PVA", "PVAc", "PAA", "PAM", "PVDF"],
+    ["PVDC", "PIB", "PBD", "PIP", "CR"]
+  ],
+  "panels": [
+    {
+      "id": "PVA",
+      "title": "Poly(vinyl alcohol)",
+      "species": [{
+        "id": "pva",
+        "smiles": "[*:90][CH2:1][CH:2]([OH:3])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    },
+    {
+      "id": "PVAc",
+      "title": "Poly(vinyl acetate)",
+      "species": [{
+        "id": "pvac",
+        "smiles": "[*:90][CH2:1][CH:2]([O:3][C:4](=[O:5])[CH3:6])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    },
+    {
+      "id": "PAA",
+      "title": "Poly(acrylic acid)",
+      "species": [{
+        "id": "paa",
+        "smiles": "[*:90][CH2:1][CH:2]([C:3](=[O:4])[OH:5])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    },
+    {
+      "id": "PAM",
+      "title": "Polyacrylamide",
+      "species": [{
+        "id": "pam",
+        "smiles": "[*:90][CH2:1][CH:2]([C:3](=[O:4])[NH2:5])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    },
+    {
+      "id": "PVDF",
+      "title": "PVDF",
+      "species": [{
+        "id": "pvdf",
+        "smiles": "[*:90][CH2:1][C:2]([F:3])([F:4])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"}
+      }]
+    },
+    {
+      "id": "PVDC",
+      "title": "PVDC",
+      "species": [{
+        "id": "pvdc",
+        "smiles": "[*:90][CH2:1][C:2]([Cl:3])([Cl:4])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"}
+      }]
+    },
+    {
+      "id": "PIB",
+      "title": "Polyisobutylene",
+      "species": [{
+        "id": "pib",
+        "smiles": "[*:90][CH2:1][C:2]([CH3:3])([CH3:4])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"}
+      }]
+    },
+    {
+      "id": "PBD",
+      "title": "trans-1,4-Polybutadiene",
+      "species": [{
+        "id": "pbd",
+        "smiles": "[*:90][CH2:1]/[CH:2]=[CH:3]/[CH2:4][*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2=3": "E"}
+      }]
+    },
+    {
+      "id": "PIP",
+      "title": "cis-1,4-Polyisoprene",
+      "species": [{
+        "id": "pip",
+        "smiles": "[*:90][CH2:1]/[C:2]([CH3:5])=[CH:3]\\[CH2:4][*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"}
+      }]
+    },
+    {
+      "id": "CR",
+      "title": "Polychloroprene",
+      "species": [{
+        "id": "cr",
+        "smiles": "[*:90][CH2:1]/[C:2]([Cl:5])=[CH:3]/[CH2:4][*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2=3": "Z"}
+      }]
+    }
+  ]
+}

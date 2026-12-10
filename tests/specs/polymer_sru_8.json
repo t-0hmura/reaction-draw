@@ -1,0 +1,112 @@
+{
+  "format": 2,
+  "name": "polymer_sru_8_styrenics_ionics",
+  "source": "Extended polymer SRU suite 8: PAMS, PHS, PCS, P4VP, P2VP, PVK, PSSH, PVSA, PAH, PEI",
+  "drawing": {"charge_circles": true, "dpi": 150},
+  "colors": {"element": true},
+  "rows": [
+    ["PAMS", "PHS", "PCS", "P4VP", "P2VP"],
+    ["PVK", "PSSH", "PVSA", "PAH", "PEI"]
+  ],
+  "panels": [
+    {
+      "id": "PAMS",
+      "title": "Poly(alpha-methylstyrene)",
+      "species": [{
+        "id": "pams",
+        "smiles": "[*:90][CH2:1][C:2]([CH3:3])([c:4]1[cH:5][cH:6][cH:7][cH:8][cH:9]1)[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    },
+    {
+      "id": "PHS",
+      "title": "Poly(4-hydroxystyrene)",
+      "species": [{
+        "id": "phs",
+        "smiles": "[*:90][CH2:1][CH:2]([c:3]1[cH:4][cH:5][c:6]([OH:9])[cH:7][cH:8]1)[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    },
+    {
+      "id": "PCS",
+      "title": "Poly(4-chlorostyrene)",
+      "species": [{
+        "id": "pcs",
+        "smiles": "[*:90][CH2:1][CH:2]([c:3]1[cH:4][cH:5][c:6]([Cl:9])[cH:7][cH:8]1)[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    },
+    {
+      "id": "P4VP",
+      "title": "Poly(4-vinylpyridine)",
+      "species": [{
+        "id": "p4vp",
+        "smiles": "[*:90][CH2:1][CH:2]([c:3]1[cH:4][cH:5][n:6][cH:7][cH:8]1)[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    },
+    {
+      "id": "P2VP",
+      "title": "Poly(2-vinylpyridine)",
+      "species": [{
+        "id": "p2vp",
+        "smiles": "[*:90][CH2:1][CH:2]([c:3]1[n:4][cH:5][cH:6][cH:7][cH:8]1)[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    },
+    {
+      "id": "PVK",
+      "title": "Poly(N-vinylcarbazole)",
+      "species": [{
+        "id": "pvk",
+        "smiles": "[*:90][CH2:1][CH:2]([n:3]1[c:4]2[cH:5][cH:6][cH:7][cH:8][c:9]2[c:10]2[c:11]1[cH:12][cH:13][cH:14][cH:15]2)[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    },
+    {
+      "id": "PSSH",
+      "title": "Poly(styrenesulfonic acid)",
+      "species": [{
+        "id": "pssh",
+        "smiles": "[*:90][CH2:1][CH:2]([c:3]1[cH:4][cH:5][c:6]([S:9](=[O:10])(=[O:11])[OH:12])[cH:7][cH:8]1)[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    },
+    {
+      "id": "PVSA",
+      "title": "Poly(vinylsulfonic acid)",
+      "species": [{
+        "id": "pvsa",
+        "smiles": "[*:90][CH2:1][CH:2]([S:3](=[O:4])(=[O:5])[OH:6])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    },
+    {
+      "id": "PAH",
+      "title": "Poly(allylamine)",
+      "species": [{
+        "id": "pah",
+        "smiles": "[*:90][CH2:1][CH:2]([CH2:3][NH2:4])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    },
+    {
+      "id": "PEI",
+      "title": "Poly(ethyleneimine)",
+      "species": [{
+        "id": "pei",
+        "smiles": "[*:90][CH2:1][CH2:2][NH:3][*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"}
+      }]
+    }
+  ]
+}

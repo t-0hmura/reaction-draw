@@ -67,7 +67,7 @@ def markup_runs(text):
     return [(t, s) for t, s in out if t]
 
 
-def caption(text, x, y, align='center', size=None, color=None):
+def caption(text, x, y, align='center', size=None, color=None, italic=False):
     """An Octet caption at (x, y) in Octet's frame (bond lengths, y up; y is the first baseline)."""
     runs = markup_runs(text)
     c = {'text': ''.join(t for t, _ in runs), 'x': round(x, 4), 'y': round(y, 4),
@@ -76,8 +76,12 @@ def caption(text, x, y, align='center', size=None, color=None):
         c['size'] = round(float(size), 3)
     if color:
         c['colour'] = color.lower()
+    if italic:
+        c['italic'] = True
     if any(s for _, s in runs):
-        c['runs'] = [dict(text=t, **({'script': s} if s else {})) for t, s in runs]
+        c['runs'] = [dict(text=t, **({'script': s} if s else {}), **({'italic': True} if italic else {})) for t, s in runs]
+    elif italic:
+        c['runs'] = [{'text': c['text'], 'italic': True}]
     return c
 
 
@@ -593,6 +597,11 @@ def build_job(resolved, options=None):
                 s['colour'] = bx['color'].lower()
             if bx.get('dashed'):
                 s['dashed'] = True
+            if bx.get('polymer'):
+                from specutil import plain_text as _plain_text
+                poly = bx['polymer']
+                sub_plain = _plain_text(poly['subscript'])
+                s['polymer'] = {'usage': 'sru', 'label': sub_plain}
             shapes.append(s)
             if bx.get('ts'):
                 k = cap(caption('‡', float(bx['x2']) + .25, baseline(float(bx['y1']) - .2, label_pt),
@@ -600,6 +609,12 @@ def build_job(resolved, options=None):
                 ts_frames.append({'shape': len(shapes) - 1, 'caption': k,
                                   'atoms': [index[a['ref']] for a in p['atoms']
                                             if a.get('species') in (bx.get('ts_species') or [bx['ts']])]})
+            elif bx.get('polymer'):
+                poly = bx['polymer']
+                sub_pt = round(label_pt * 0.85, 2)
+                is_var = bool(re.fullmatch(r'[a-zA-Z]', _plain_text(poly['subscript'])))
+                cap(caption(poly['subscript'], float(bx['x2']) + .30, baseline(float(bx['y2']) + .05, sub_pt),
+                            'left', size=sub_pt, italic=is_var), 'polymer_subscript')
         for t in p.get('texts', []):
             size = float(t.get('size') or label_pt)
             c = caption(t['text'], float(t['x']), baseline(t['y'], size, t['text'].count('\n') + 1), t.get('align', 'center'),
@@ -722,7 +737,8 @@ def build_job(resolved, options=None):
             # for figure.cdxml (chemdraw_compat.py): coordination bonds as [ligand, metal], and the transition-state atoms
             'chemdraw': {'coord': [[index[b['a']], index[b['b']]][::1 if (atoms[index[b['b']]].get('el') or 'C') not in NONMETALS else -1]
                                    for b in bond_rows if b.get('style') == 'coord'],
-                         'ts': [k for k, a in enumerate(atoms) if a.get('ts')]}}
+                         'ts': [k for k, a in enumerate(atoms) if a.get('ts')],
+                         'polymer_captions': [k for k, role in enumerate(roles) if role == 'polymer_subscript']}}
     return page, notes
 
 

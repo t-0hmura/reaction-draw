@@ -65,7 +65,7 @@ DETECTORS = ('overlap_text_text', 'overlap_text_bond', 'overlap_arrow_text', 'ov
              'overlap_charge', 'graph', 'stereochemistry', 'charges', 'hydrogens', 'labels_drawn', 'arrows_count', 'arrows_ends', 'arrows_lone_pair', 'arrows_head', 'arrows_color',
              'arrows_shape', 'column_arrows', 'chain_angles', 'four_bond', 'charge_circled', 'charge_own_atom', 'charge_size', 'ion_text',
              'number_size', 'number_place', 'number_clear', 'number_on_h', 'label_bonds', 'one_label_bonds', 'bond_lengths',
-             'colors', 'cdxml', 'frame', 'partial_dashes', 'delocalized_bonds', 'ts_brackets',
+             'colors', 'cdxml', 'frame', 'partial_dashes', 'delocalized_bonds', 'ts_brackets', 'polymer_sru',
              'charge_open', 'lone_pair_geometry', 'ring_substituents', 'carbon_labels', 'stereo_display', 'hbond_dots',
              'radical_marks', 'electron_flow', 'isotopes', 'hydrogen_display', 'coordination', 'metal_geometry', 'residue_codes', 'residue_once', 'reaction_kinds', 'radical_direction', 'figure_style', 'species_gap', 'bond_crossing', 'plus_place',
              'arrows_steps', 'arrows_clear')
@@ -82,7 +82,7 @@ DETECTOR_FEATURES = {
     'number_size': ('numbers',), 'number_place': ('numbers',), 'number_clear': ('numbers',), 'number_on_h': ('numbers',),
     'label_bonds': ('bonds',), 'one_label_bonds': ('bonds',), 'bond_lengths': ('bonds',),
     'colors': ('color',), 'cdxml': ('always',), 'frame': ('always',),
-    'partial_dashes': ('partial',), 'delocalized_bonds': ('delocalized',), 'ts_brackets': ('ts',),
+    'partial_dashes': ('partial',), 'delocalized_bonds': ('delocalized',), 'ts_brackets': ('ts',), 'polymer_sru': ('polymer',),
     'charge_open': ('charges',), 'lone_pair_geometry': ('lone_pairs',), 'ring_substituents': ('rings',),
     'carbon_labels': ('carbon',), 'stereo_display': ('stereo',), 'hbond_dots': ('hbonds',),
     'radical_marks': ('radicals',), 'electron_flow': ('curved',), 'isotopes': ('isotopes',),
@@ -110,6 +110,7 @@ def figure_features(resolved):
         'explicit_h': any(a['el'] == 'H' for a in atoms), 'residues': any(a.get('kind') == 'residue' for a in atoms),
         'residue_texts': any(RESIDUE_NAME.search(t.get('text') or '') for p in panels for t in p.get('texts', [])),
         'ts': any(a.get('ts') for a in atoms), 'partial': any(b.get('style') == 'partial' for b in bonds),
+        'polymer': any(bx.get('polymer') for p in panels for bx in p.get('boxes', [])),
         'delocalized': any(b.get('style') == '1.5' for b in bonds),
         'hbonds': any(p.get('hbonds') or p.get('pseudobonds') for p in panels),
         'lone_pairs': any(p.get('lone_pairs') for p in panels),
@@ -169,8 +170,10 @@ def audit_lines(features):
 
 
 def warning_finding(name, message):
-    if name in ('chain_angles', 'ring_substituents', 'radical_direction', 'plus_place', 'arrows_clear'):
+    if name in ('ring_substituents', 'radical_direction', 'plus_place', 'arrows_clear'):
         return True
+    if name == 'chain_angles':
+        return 'linear center angle' not in message
     if name == 'four_bond':
         return 'axis-aligned four-bond stereocenter' not in message
     if name == 'overlap_arrow_bond':
@@ -359,10 +362,11 @@ def _refs(v):
 class Figure(object):
     """Everything the detectors read, in points (report frame) where geometry is involved."""
 
-    def __init__(self, resolved, report, reload, svg_text, name='figure'):
+    def __init__(self, resolved, report, reload, svg_text, name='figure', cdxml_text=None):
         if resolved.get('format') != 'resolved/1':
             raise InputError('the resolved figure must have "format": "resolved/1"')
         self.name = name
+        self.cdxml_text = cdxml_text
         self.resolved = resolved
         self.style = resolved['style']
         self.bond_pt = float(self.style.get('bond_length_pt', 14.4))
@@ -1502,16 +1506,53 @@ def _linear(f, ref):
     return any(o == 3 for o in orders) or sum(1 for o in orders if o == 2) >= 2
 
 
+def _polymer_crossing_refs(f):
+    """Exact set of declared SRU attachment dummy atom refs across all polymer boxes."""
+    out = set()
+    for p in f.resolved.get('panels', []):
+        for bx in p.get('boxes', []):
+            poly = bx.get('polymer')
+            if poly:
+                out.add('%s:%d' % (poly['sid'], poly['left']))
+                out.add('%s:%d' % (poly['sid'], poly['right']))
+    return out
+
+
 def det_chain_angles(f, report_all=False):
     from iupac_features import METALS
     ring = _in_ring(f)
+    poly_ends = _polymer_crossing_refs(f)
+    poly_species = {end.rsplit(':', 1)[0] for end in poly_ends}
     out, rows = [], []
     for ref, nb in f.nbrs.items():
         if f.atoms[ref]['el'] in METALS or f.atoms[ref].get('kind') == 'center':
             continue
+        # a linear atom of a repeat unit (a nitrile, an alkyne on the backbone) keeps its 180 degrees
+        if ref.rsplit(':', 1)[0] in poly_species and ref not in ring and len(nb) == 2 and _linear(f, ref) \
+                and f.atoms[ref].get('kind') != 'residue':
+            p = f.xy(ref)
+            a = adiff(angle_of(p, f.xy(nb[0])), angle_of(p, f.xy(nb[1])))
+            dev = abs(a - 180.0)
+            rows.append((ref, [a], dev))
+            if dev > ANGLE_TOL and f.exceptions.get(ref) is None:
+                out.append('%s: linear center angle %.0f deviates %.1f degrees from 180' % (ref, a, dev))
+            continue
         if ref in ring or len(nb) not in (2, 3) or _linear(f, ref) or f.atoms[ref].get('kind') == 'residue':
             continue
         p = f.xy(ref)
+        horiz_poly = [n for n in nb if n in poly_ends and abs(f.xy(n)[1] - p[1]) < 0.05 * f.bond_pt]
+        if horiz_poly:
+            others = [n for n in nb if n not in horiz_poly]
+            if len(others) < 2:
+                continue
+            dirs = sorted(angle_of(p, f.xy(n)) for n in others)
+            a = adiff(dirs[0], dirs[1])
+            devs = [abs(a - 120.0)]
+            angles = [a]
+            rows.append((ref, angles, max(devs)))
+            if max(devs) > ANGLE_TOL and f.exceptions.get(ref) is None:
+                out.append('%s: angles %s deviate %.1f degrees from 120' % (ref, '/'.join('%.0f' % x for x in angles), max(devs)))
+            continue
         dirs = sorted(angle_of(p, f.xy(n)) for n in nb)
         if len(nb) == 2:
             a = adiff(dirs[0], dirs[1])
@@ -1785,6 +1826,9 @@ def _report_bonds(f):
 def _stretch_ok(f, b, r):
     """A bond grown for the local curved arrow named in the report (one that starts or ends at this bond), for the seat
     of the number of one of its atoms, or for room between crowded labels, to at most STRETCH_MAX standard lengths."""
+    poly_ends = _polymer_crossing_refs(f)
+    if b['a'] in poly_ends or b['b'] in poly_ends:
+        return r['length'] is not None and f.bond_pt - LENGTH_TOL_PT <= r['length'] <= 2.6 * f.bond_pt + LENGTH_TOL_PT
     if r.get('stretched_for') in ('number', 'room'):
         return ((r['stretched_for'] == 'room' or any((f.atoms.get(x) or {}).get('number') for x in (b['a'], b['b'])))
                 and r['length'] is not None and r['length'] <= STRETCH_MAX * f.bond_pt + LENGTH_TOL_PT)
@@ -2221,6 +2265,205 @@ def det_ts_brackets(f):
                 others += [box_shape(box) for _, _, text, box in f.texts() if text != '‡']
                 if any(shape_clear(mark, s) < 1.0 for s in others):
                     out.append('%s: double dagger touches other ink/text' % sid)
+    return out
+
+
+def det_polymer_sru(f):
+    from specutil import plain_text
+    out = []
+    # Parse exported figure.cdxml once (fail-closed if missing, empty, or malformed).
+    cdxml_root = None
+    node_by_ref, node_pos, bond_by_pair, bond_ends, bracket_box = {}, {}, {}, {}, {}
+    has_poly = any(bx.get('polymer') for p in f.resolved.get('panels', []) for bx in p.get('boxes', []))
+    if has_poly:
+        if not f.cdxml_text or not f.cdxml_text.strip() or '<CDXML' not in f.cdxml_text:
+            out.append('figure.cdxml is missing or empty; cannot verify native SRU metadata')
+        else:
+            try:
+                cdxml_root = ET.fromstring(f.cdxml_text[f.cdxml_text.find('<CDXML'):])
+            except ET.ParseError as e:
+                out.append('figure.cdxml is not well-formed XML: %s' % e)
+    if cdxml_root is not None:
+        all_refs = [a['ref'] for pnl in f.resolved.get('panels', []) for a in pnl.get('atoms', [])]
+        for n in cdxml_root.iter('n'):
+            nid = n.get('id')
+            an = n.get('AtomNumber')
+            if an is not None and an.isdigit() and int(an) < len(all_refs) and nid:
+                node_by_ref[all_refs[int(an)]] = nid
+            pts = [float(v) for v in (n.get('p') or '').split()[:2]]
+            if nid and len(pts) == 2:
+                node_pos[nid] = (pts[0], pts[1])
+        for b_el in cdxml_root.iter('b'):
+            bid, bn, en = b_el.get('id'), b_el.get('B'), b_el.get('E')
+            if bid and bn and en:
+                bond_by_pair[frozenset((bn, en))] = bid
+                bond_ends[bid] = (bn, en)
+        for g in cdxml_root.iter('graphic'):
+            gid = g.get('id')
+            if gid and g.get('GraphicType') == 'Bracket' and g.get('BracketType') == 'Square':
+                bb = [float(v) for v in (g.get('BoundingBox') or '').split()]
+                if len(bb) == 4:
+                    bracket_box[gid] = (min(bb[0], bb[2]), min(bb[1], bb[3]), max(bb[0], bb[2]), max(bb[1], bb[3]))
+        # Check once per figure that no duplicate free generated polymer_subscript caption remains on <page>.
+        page_el = cdxml_root.find('.//page')
+        if page_el is not None:
+            pts_fit = [(f.xy(r), node_pos[nid]) for r, nid in node_by_ref.items() if r in f.atoms and nid in node_pos]
+            if len(pts_fit) >= 2:
+                xs_r, xs_p = [a[0] for a, _ in pts_fit], [b[0] for _, b in pts_fit]
+                ys_r, ys_p = [a[1] for a, _ in pts_fit], [b[1] for _, b in pts_fit]
+                def _lin(rs, ps):
+                    mr, mp = sum(rs) / len(rs), sum(ps) / len(ps)
+                    den = sum((r - mr) ** 2 for r in rs)
+                    a = sum((r - mr) * (p - mp) for r, p in zip(rs, ps)) / den if den > 1e-9 else 1.0
+                    return a, mp - a * mr
+                ax, bx_f = _lin(xs_r, xs_p)
+                ay, by_f = _lin(ys_r, ys_p)
+                for rt in f.report.get('texts') or []:
+                    box = rt.get('box_pt') or rt.get('box')
+                    if rt.get('role') != 'polymer_subscript' or not box or len(box) != 4:
+                        continue
+                    tx = ax * (box[0] + box[2]) / 2.0 + bx_f
+                    ty = ay * (box[1] + box[3]) / 2.0 + by_f
+                    want_txt = (rt.get('text') or '').strip()
+                    for t_el in page_el.findall('t'):
+                        if ''.join(t_el.itertext()).strip() != want_txt:
+                            continue
+                        tb = [float(v) for v in (t_el.get('BoundingBox') or '').split()]
+                        if len(tb) == 4:
+                            cx, cy = (tb[0] + tb[2]) / 2.0, (tb[1] + tb[3]) / 2.0
+                        else:
+                            tp = [float(v) for v in (t_el.get('p') or '').split()[:2]]
+                            if len(tp) < 2:
+                                continue
+                            cx, cy = tp[0], tp[1]
+                        if math.hypot(cx - tx, cy - ty) < 4.0:
+                            out.append('figure.cdxml still contains duplicate generated SRU subscript caption %r (id=%s)' % (want_txt, t_el.get('id')))
+                            break
+
+    for p in f.resolved.get('panels', []):
+        for bx in p.get('boxes', []):
+            poly = bx.get('polymer')
+            if not poly:
+                continue
+            sid = poly['sid']
+            lref = '%s:%d' % (sid, poly['left'])
+            rref = '%s:%d' % (sid, poly['right'])
+            interior_refs = [r for r, a in f.atoms.items() if a.get('species') == sid and r not in (lref, rref)]
+            la_refs = [n for n in f.nbrs.get(lref, ()) if n in f.atoms]
+            ra_refs = [n for n in f.nbrs.get(rref, ()) if n in f.atoms]
+            if not interior_refs or len(la_refs) != 1 or len(ra_refs) != 1:
+                out.append('%s: invalid SRU endpoint topology' % sid)
+                continue
+            laref, raref = la_refs[0], ra_refs[0]
+            sub_plain = plain_text(poly['subscript'])
+            for when, rl in (('reload', f.reload), ('CDXML', f.reload.get('cdxml'))):
+                if not rl:
+                    out.append('%s: no %s polymer SRU frame' % (sid, when))
+                    continue
+                if any(r not in rl['atoms'] for r in [lref, rref, laref, raref] + interior_refs):
+                    out.append('%s: %s is missing polymer atoms' % (sid, when))
+                    continue
+                lx, ly = rl['atoms'][lref]['x'], rl['atoms'][lref]['y']
+                lax, lay = rl['atoms'][laref]['x'], rl['atoms'][laref]['y']
+                rx, ry = rl['atoms'][rref]['x'], rl['atoms'][rref]['y']
+                rax, ray = rl['atoms'][raref]['x'], rl['atoms'][raref]['y']
+
+                def _crosses_vbar(ax, ay, bx_, by_, vx, top, bot):
+                    if not ((ax < vx < bx_) or (bx_ < vx < ax)):
+                        return False
+                    t = (vx - ax) / (bx_ - ax)
+                    yv = ay + t * (by_ - ay)
+                    return top <= yv <= bot
+
+                def _valid_frame(b):
+                    if b.get('kind') != 'brackets':
+                        return False
+                    bl, br = min(b['x1'], b['x2']), max(b['x1'], b['x2'])
+                    bt, bb = min(b['y1'], b['y2']), max(b['y1'], b['y2'])
+                    if not (_crosses_vbar(lx, ly, lax, lay, bl, bt, bb) and _crosses_vbar(rax, ray, rx, ry, br, bt, bb)):
+                        return False
+                    return all(bl < rl['atoms'][r]['x'] < br and bt < rl['atoms'][r]['y'] < bb for r in interior_refs)
+
+                frames = [b for b in rl['boxes'] if _valid_frame(b)]
+                if len(frames) != 1:
+                    out.append('%s: %s needs one SRU bracket pair enclosing all repeat atoms and crossing both continuation bonds' % (sid, when))
+                    continue
+                b = frames[0]
+                bl, br = min(b['x1'], b['x2']), max(b['x1'], b['x2'])
+                bt, bb = min(b['y1'], b['y2']), max(b['y1'], b['y2'])
+                marks = [c for c in rl['captions'] if plain_text(c['text']) == sub_plain and c.get('x') is not None
+                         and -0.2 < c['x'] - br < 1.5 and abs(c['y'] - bb) < 1.5]
+                if len(marks) != 1:
+                    out.append('%s: %s needs one lower-right subscript %r' % (sid, when, poly['subscript']))
+                if when == 'reload':
+                    # Verify actual bracket ink exists in the exported SVG.
+                    pt0 = f.xy(laref)
+                    a0 = rl['atoms'][laref]
+                    dx, dy = pt0[0] - a0['x'] * f.bond_pt, pt0[1] - a0['y'] * f.bond_pt
+                    sl, sr = bl * f.bond_pt + dx, br * f.bond_pt + dx
+                    st, sb = bt * f.bond_pt + dy, bb * f.bond_pt + dy
+                    nib = min(.25 * f.bond_pt, (sr - sl) / 3)
+                    pts = [(sl + nib, st), (sl, st), (sl, sb), (sl + nib, sb),
+                           (sr - nib, st), (sr, st), (sr, sb), (sr - nib, sb)]
+                    bracket = [co.Shape('bond', 'line', pts[i:i + 2], False, False,
+                                        float(f.style['line_width_pt']) / 2, 'SRU bracket') for i in (0, 1, 2, 4, 5, 6)]
+                    if any(min((co.dist_pt_box(((s.pts[0][0] + s.pts[1][0]) / 2, (s.pts[0][1] + s.pts[1][1]) / 2), ink.bbox)
+                                for ink in f.scene()['bonds']), default=99) > .5 for s in bracket):
+                        out.append('%s: SRU bracket ink is missing from SVG' % sid)
+            # Verify native CDXML SRU semantics directly on the exported figure.cdxml artifact.
+            if cdxml_root is not None:
+                req_refs = interior_refs + [lref, laref, rref, raref]
+                missing_refs = [r for r in req_refs if r not in node_by_ref]
+                if missing_refs:
+                    out.append('%s: figure.cdxml is missing mapped atom nodes (%s)' % (sid, ', '.join(missing_refs[:3])))
+                    continue
+                want_members = {node_by_ref[r] for r in interior_refs}
+                matches = [bg for bg in cdxml_root.iter('bracketedgroup')
+                           if bg.get('BracketUsage') == 'SRU'
+                           and set((bg.get('BracketedObjectIDs') or '').split()) == want_members]
+                if len(matches) != 1:
+                    out.append('%s: figure.cdxml needs one native SRU bracketedgroup matching its exact repeat atoms' % sid)
+                else:
+                    bg = matches[0]
+                    if bg.get('SRULabel') != sub_plain:
+                        out.append('%s: figure.cdxml SRULabel is %r, expected %r' % (sid, bg.get('SRULabel'), sub_plain))
+                    atts = bg.findall('bracketattachment')
+                    gids = [a.get('GraphicID') for a in atts if a.get('GraphicID') in bracket_box]
+                    if len(atts) != 2 or len(set(gids)) != 2:
+                        out.append('%s: figure.cdxml SRU group needs two distinct square-bracket bracketattachment graphics' % sid)
+                    else:
+                        per_att = [a.findall('crossingbond') for a in atts]
+                        if any(len(c) != 1 for c in per_att):
+                            out.append('%s: figure.cdxml SRU group needs exactly one crossingbond per bracketattachment' % sid)
+                        else:
+                            cbs = [(c[0].get('BondID'), c[0].get('InnerAtomID')) for c in per_att]
+                            want_cbs = {
+                                (bond_by_pair.get(frozenset((node_by_ref[lref], node_by_ref[laref]))), node_by_ref[laref]),
+                                (bond_by_pair.get(frozenset((node_by_ref[rref], node_by_ref[raref]))), node_by_ref[raref]),
+                            }
+                            if set(cbs) != want_cbs:
+                                out.append('%s: figure.cdxml SRU crossingbond entries do not match the two attachment bonds' % sid)
+                            else:
+                                # Verify each bracket graphic geometrically crosses its own listed crossing bond.
+                                for a_el, (bid, _) in zip(atts, cbs):
+                                    gid = a_el.get('GraphicID')
+                                    gx0, gy0, gx1, gy1 = bracket_box[gid]
+                                    bn, en = bond_ends.get(bid, (None, None))
+                                    if bn not in node_pos or en not in node_pos:
+                                        out.append('%s: figure.cdxml crossing bond %s is missing endpoint coordinates' % (sid, bid))
+                                        continue
+                                    (x1, y1), (x2, y2) = node_pos[bn], node_pos[en]
+                                    gx = (gx0 + gx1) / 2.0
+                                    if not (min(x1, x2) - 2.0 <= gx <= max(x1, x2) + 2.0):
+                                        out.append('%s: figure.cdxml bracket graphic %s does not cross its listed bond %s' % (sid, gid, bid))
+                                        continue
+                                    if abs(x2 - x1) > 1e-6:
+                                        t_hit = (gx - x1) / (x2 - x1)
+                                        y_hit = y1 + t_hit * (y2 - y1)
+                                    else:
+                                        y_hit = (y1 + y2) / 2.0
+                                    if not (gy0 - 2.0 <= y_hit <= gy1 + 2.0):
+                                        out.append('%s: figure.cdxml bracket graphic %s vertical span does not cross bond %s' % (sid, gid, bid))
     return out
 
 
@@ -3253,6 +3496,7 @@ def repair_hints(f, name, findings):
         'reaction_kinds': 'choose single, equilibrium, resonance, both, stoich or retro and redraw',
         'delocalized_bonds': 'restore the 1.5 bond style; keep the dashed line parallel and inside the ring',
         'ts_brackets': 'use ts: true and leave room around the automatic brackets and upper-right double dagger',
+        'polymer_sru': 'use polymer: {"left": ..., "right": ...} and leave room around the SRU brackets and lower-right subscript',
         'arrows_ends': 'check this arrow\'s from/to maps; then {move} so that the requested atom/bond is nearest to the endpoint',
         'arrows_lone_pair': 'put the reacting atom in lone_pairs and redraw this arrow from that pair; for an atom without a lone pair, start the arrow at a bond',
         'charge_own_atom': 'keep the charge on this atom; draw a blocking implicit H explicitly as [H:n] with a fresh map, or {move}',
@@ -3420,11 +3664,15 @@ def load_figure(outdir):
     except OSError:
         svg = None
     try:
+        cdxml = (d / 'figure.cdxml').read_text(encoding='utf-8')
+    except OSError:
+        cdxml = None
+    try:
         state = load_state(d)
         res, rep, rl = state['resolved'], state['report'], state.get('reload', {})
     except KeyError as e:
         raise InputError('%s/.state.json is missing %s' % (d, e))
-    return Figure(res, rep, rl, svg, name=str(d))
+    return Figure(res, rep, rl, svg, name=str(d), cdxml_text=cdxml)
 
 
 def summary_lines(result):

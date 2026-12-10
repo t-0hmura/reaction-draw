@@ -4,7 +4,7 @@ These checks cover overlaps, hidden atom symbols, and the [rules](rules.md). The
 
 ## Detectors
 
-`check_rules.py` has 59 detectors:
+`check_rules.py` has 60 detectors:
 
 | Checks | Detectors |
 |---|---|
@@ -15,7 +15,7 @@ These checks cover overlaps, hidden atom symbols, and the [rules](rules.md). The
 | Charges | `charges`, `charge_circled`, `charge_own_atom`, `charge_size`, `charge_open`, `ion_text` |
 | Atom numbers | `number_size`, `number_place`, `number_clear`, `number_on_h` |
 | Bonds and angles | `chain_angles`, `four_bond`, `ring_substituents`, `label_bonds`, `one_label_bonds`, `bond_lengths`, `partial_dashes`, `delocalized_bonds`, `hbond_dots` |
-| Figure | `column_arrows`, `reaction_kinds`, `ts_brackets`, `colors`, `residue_codes`, `residue_once`, `figure_style`, `coordination`, `metal_geometry` |
+| Figure | `column_arrows`, `reaction_kinds`, `ts_brackets`, `polymer_sru`, `colors`, `residue_codes`, `residue_once`, `figure_style`, `coordination`, `metal_geometry` |
 
 A curved arrow's body may cross the line of a plain bond or a hydrogen bond (`overlap_arrow_bond` and `arrows_clear` do not count it) when it crosses that line once, through its middle half, at 30° or more, with no letter within 2 pt of the crossing; an arrow that runs along, grazes, or crosses near an atom or a letter, a wedge, hash or wavy bond, and any head on a line still count.
 

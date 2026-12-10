@@ -1,0 +1,61 @@
+{
+  "format": 2,
+  "name": "polymer_sru_3_special",
+  "source": "Polymer SRU test suite 3: PEO, PDMS, PPP, PLLA, PP cut",
+  "drawing": {"charge_circles": true, "dpi": 150},
+  "colors": {"element": true},
+  "rows": [
+    ["PEO", "PDMS", "PPP"],
+    ["PLLA", "PP_CUT"]
+  ],
+  "panels": [
+    {
+      "id": "PEO",
+      "title": "PEO",
+      "species": [{
+        "id": "peo",
+        "smiles": "[*:90][CH2:1][CH2:2][O:3][*:91]",
+        "polymer": true
+      }]
+    },
+    {
+      "id": "PDMS",
+      "title": "PDMS",
+      "species": [{
+        "id": "pdms",
+        "smiles": "[*:90][Si:1]([CH3:2])([CH3:3])[O:4][*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "m"}
+      }]
+    },
+    {
+      "id": "PPP",
+      "title": "Poly(p-phenylene)",
+      "species": [{
+        "id": "ppp",
+        "smiles": "[*:90][c:1]1[cH:2][cH:3][c:4]([*:91])[cH:5][cH:6]1",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"}
+      }]
+    },
+    {
+      "id": "PLLA",
+      "title": "Poly(L-lactic acid)",
+      "species": [{
+        "id": "plla",
+        "smiles": "[*:90][O:1][C@@H:2]([CH3:3])[C:4](=[O:5])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n"},
+        "expected_stereo": {"2": "S"}
+      }]
+    },
+    {
+      "id": "PP_CUT",
+      "title": "Polypropylene (cut ends)",
+      "species": [{
+        "id": "pp_cut",
+        "smiles": "[*:90][CH2:1][CH:2]([CH3:3])[*:91]",
+        "polymer": {"left": 90, "right": 91, "subscript": "n", "end_style": "cut"},
+        "show": [3],
+        "expected_stereo": {"2": "unspecified"}
+      }]
+    }
+  ]
+}

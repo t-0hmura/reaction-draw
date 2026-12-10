@@ -51,6 +51,9 @@ LINE_CLEAR = 0.5            # ... between a letter and a dotted line, when a cha
                             # (Layout.fit_intra_hbonds)
 RESETTLE_MOVE = 1.0         # bonds: the most another molecule may move when the panel then settles again (Layout._run)
 CAP = 0.716                 # cap height of Arial per em
+POLY_LABEL_CLEAR = 0.42     # bond lengths an SRU bracket keeps from the unit's labels (check_rules: 5 pt from a bond)
+POLY_SPREAD = 50.0          # degrees a continuation bond keeps from the other bonds of its atom
+POLY_FOLD_CLEAR = 0.9       # bond lengths between two atoms of a side group folded in over its repeat unit
 DESCENT = 0.21              # depth of Arial's descenders (g, j, p, q, y) per em
 SUBSCRIPT_DROP = 0.1        # how far a label's subscript digits hang below its box of capitals (bonds)
 SIGN_ROOM = 0.33            # an uncircled + or - sign beside a label and its gap (bonds; 4.0-4.3 pt and 0.5-0.9 pt drawn)
@@ -316,6 +319,35 @@ class Mol(object):
         path = best[1]
         return path if path[0] <= path[-1] else path[::-1]
 
+    def polymer_path(self):
+        """Cached shortest heavy-atom path between polymer attachment dummy atoms (left -> right)."""
+        poly = self.sp.get('polymer')
+        if not poly:
+            return self.longest_path()
+        if hasattr(self, '_polymer_path_cache'):
+            return list(self._polymer_path_cache)
+        start, end = self.idx[poly['left']], self.idx[poly['right']]
+        prev = {start: None}
+        q = collections.deque([start])
+        while q:
+            x = q.popleft()
+            if x == end:
+                break
+            for y in sorted(self.adj[x]):
+                if not self.is_h[y] and y not in prev:
+                    prev[y] = x
+                    q.append(y)
+        if end not in prev:
+            raise LayoutError('%s: polymer attachment atoms %d and %d are not connected' % (self.sp['id'], poly['left'], poly['right']))
+        path, w = [], end
+        while w is not None:
+            path.append(w)
+            w = prev[w]
+        if len(path) < 3:
+            raise LayoutError('%s: polymer repeat unit between %d and %d has no interior atoms' % (self.sp['id'], poly['left'], poly['right']))
+        self._polymer_path_cache = tuple(path[::-1])
+        return list(self._polymer_path_cache)
+
 
 def slot_dirs(fixed, k, side=1):
     """Directions for k more bonds on an atom whose other bonds point along `fixed` (degrees): the standard trigonal,
@@ -352,10 +384,10 @@ def slot_dirs(fixed, k, side=1):
     return [(big_start + big * (j + 1) / (k + 1)) % 360.0 for j in range(k)]
 
 
-def zigzag(mol, phase=1, cis=()):
+def zigzag(mol, phase=1, cis=(), path=None):
     """Positions {atom index: (x, y)} of an acyclic species: main chain as a zigzag to the right from (0, 0).
     cis: chain bonds (frozensets of indices) whose chain neighbors must be cis (Z double bonds in the chain)."""
-    path = mol.longest_path()
+    path = mol.polymer_path() if path is None and mol.sp.get('polymer') else (mol.longest_path() if path is None else path)
     pos = {path[0]: (0.0, 0.0)}
     dirs = []
     d = 30.0 * phase
@@ -526,7 +558,10 @@ def depict(sp, force_rdkit=False, chain=False):
     if mol.n == 1:
         return {mol.map[0]: (0.0, 0.0)}, [mol.map[0]]
     intra = [(mol.idx[a], mol.idx[b]) for a, b in sp.get('intra_hbonds') or [] if a in mol.idx and b in mol.idx]
-    if not mol.ring_bonds and (not intra or chain):
+    ring_atoms = {i for e in mol.ring_bonds for i in e}
+    poly_pendant_rings = bool(sp.get('polymer') and mol.ring_bonds and not intra
+                              and not any(i in ring_atoms for i in mol.polymer_path()))
+    if (not mol.ring_bonds or poly_pendant_rings) and (not intra or chain):
         want = _stereo_wanted(mol)
         best = None
         for phase in (1, -1):
@@ -547,6 +582,32 @@ def depict(sp, force_rdkit=False, chain=False):
             if best is None or score < best[0] - 1e-6:
                 best = (score, pos, path)
         _, pos, path = best
+        if poly_pendant_rings:
+            # Replace any ring-containing pendant subtree with RDKit CoordGen's ring geometry aligned to its attachment bond.
+            Chem, rdDepictor = _rdkit()
+            m = _rd_mol(mol, sp['smiles_written'])
+            rdDepictor.SetPreferCoordGen(True)
+            rdDepictor.Compute2DCoords(m)
+            conf = m.GetConformer()
+            raw = {i: (conf.GetAtomPosition(i).x, -conf.GetAtomPosition(i).y) for i in range(mol.n)}
+            lens = sorted(dist(raw[a], raw[b]) for a, b in (tuple(e) for e in mol.order))
+            s = lens[len(lens) // 2] or 1.0
+            raw = {i: (x / s, y / s) for i, (x, y) in raw.items()}
+            in_path = set(path)
+            for p_idx in path:
+                for root_idx in mol.adj[p_idx]:
+                    if root_idx in in_path or mol.is_h[root_idx]:
+                        continue
+                    sub = mol.subtree(root_idx, p_idx)
+                    if not (set(sub) & ring_atoms):
+                        continue
+                    v_want = (pos[root_idx][0] - pos[p_idx][0], pos[root_idx][1] - pos[p_idx][1])
+                    v_raw = (raw[root_idx][0] - raw[p_idx][0], raw[root_idx][1] - raw[p_idx][1])
+                    if math.hypot(*v_want) > 1e-6 and math.hypot(*v_raw) > 1e-6:
+                        delta = ang(*v_want) - ang(*v_raw)
+                        sub_rot = transform({k: (raw[k][0] - raw[p_idx][0], raw[k][1] - raw[p_idx][1]) for k in sub}, delta)
+                        for k, q in sub_rot.items():
+                            pos[k] = (pos[p_idx][0] + q[0], pos[p_idx][1] + q[1])
         pos = iupac_positions(mol, pos)
         return {mol.map[i]: p for i, p in pos.items()}, [mol.map[i] for i in path]
     # rings: RDKit CoordGen, turned so that the longest chain runs to the right, heavy branches up
@@ -574,7 +635,7 @@ def depict(sp, force_rdkit=False, chain=False):
     s = lens[len(lens) // 2] or 1.0
     raw = {i: (x / s, y / s) for i, (x, y) in raw.items()}
     raw = transform(raw, lattice_turn(mol, raw, key=lambda i: i))     # on the 30-degree lattice before the turns below
-    path = mol.longest_path()
+    path = mol.polymer_path() if sp.get('polymer') else mol.longest_path()
     best = None
     for rot in range(0, 360, 30):
         for mirror in (False, True):
@@ -582,10 +643,113 @@ def depict(sp, force_rdkit=False, chain=False):
             w = (p[path[-1]][0] - p[path[0]][0], p[path[-1]][1] - p[path[0]][1])
             tilt = adiff(ang(*w), 0.0) if math.hypot(*w) > 1e-6 else 0.0
             up = sum(p[j][1] for i in path for j in mol.adj[i] if j not in path and not mol.is_h[j])
-            cand = (round(tilt / 30.0), up, rot, mirror)
+            if sp.get('polymer'):
+                # Polymer SRUs run left-to-right on the 30-degree lattice (keeping rings level).
+                cand = (0 if w[0] > 0 else 1, round(tilt / 15.0), up, rot, mirror)
+            else:
+                cand = (round(tilt / 30.0), up, rot, mirror)
             if best is None or cand < best[0]:
                 best = (cand, p)
     pos = best[1]
+    if sp.get('polymer') and len(path) >= 4:
+        in_path = set(path)
+        l_idx, r_idx = path[0], path[-1]
+        ring_indices = [k for k, i in enumerate(path) if i in ring_atoms]
+        if ring_indices:
+            # 1) Optimize acyclic inter-ring bridges (e.g. PEEK, Kapton) to keep multi-ring chains compact & horizontal.
+            first_ring, last_ring = ring_indices[0], ring_indices[-1]
+            for k in range(first_ring + 1, last_ring):
+                prev_i, cur_i, nxt_i = path[k - 1], path[k], path[k + 1]
+                if cur_i in ring_atoms or nxt_i in ring_atoms:
+                    continue
+                extra_heavy = [j for j in mol.adj[cur_i] if j not in in_path and not mol.is_h[j]]
+                if extra_heavy:
+                    continue
+                tail = set(mol.subtree(nxt_i, cur_i))
+                if cur_i in tail or l_idx in tail:
+                    continue
+                d_in = ang(pos[cur_i][0] - pos[prev_i][0], pos[cur_i][1] - pos[prev_i][1])
+                old_d = ang(pos[nxt_i][0] - pos[cur_i][0], pos[nxt_i][1] - pos[cur_i][1])
+                alt_d = (2.0 * d_in - old_d) % 360.0
+                if adiff(alt_d, old_d) > 5.0:
+                    cand_pos = dict(pos)
+                    rot_tail = transform({t_i: (pos[t_i][0] - pos[cur_i][0], pos[t_i][1] - pos[cur_i][1]) for t_i in tail}, alt_d - old_d)
+                    for t_i, q in rot_tail.items():
+                        cand_pos[t_i] = (pos[cur_i][0] + q[0], pos[cur_i][1] + q[1])
+                    # Check clash-free and improves horizontal alignment + vertical compactness.
+                    rest = [u for u in range(mol.n) if u not in tail and not mol.is_h[u]]
+                    t_heavy = [u for u in tail if not mol.is_h[u]]
+                    clash = any(dist(cand_pos[u], cand_pos[v]) < 0.65 for u in t_heavy for v in rest if v not in mol.adj[u])
+                    def _env_score(pp):
+                        ys = [pp[u][1] for u in range(mol.n) if not mol.is_h[u]]
+                        return abs(pp[r_idx][1] - pp[l_idx][1]) * 2.0 + (max(ys) - min(ys)) + (10.0 if pp[r_idx][0] <= pp[l_idx][0] else 0.0)
+                    if not clash and _env_score(cand_pos) < _env_score(pos) - 0.15:
+                        pos = cand_pos
+            # 2) Walk any acyclic right-hand backbone tail after the last ring strictly rightward on the 120-deg lattice.
+            y_mid = sum(pos[path[k]][1] for k in ring_indices) / len(ring_indices)
+            if last_ring + 2 < len(path):
+                for k in range(last_ring + 2, len(path) - 1):
+                    prev_i, cur_i, nxt_i = path[k - 1], path[k], path[k + 1]
+                    if cur_i in ring_atoms or nxt_i in ring_atoms:
+                        continue
+                    extra_heavy = [j for j in mol.adj[cur_i] if j not in in_path and not mol.is_h[j]]
+                    if extra_heavy:
+                        continue
+                    d_in = ang(pos[cur_i][0] - pos[prev_i][0], pos[cur_i][1] - pos[prev_i][1])
+                    if mol.is_linear(cur_i):
+                        best_d = d_in
+                    else:
+                        cands = [(d_in + 60.0) % 360.0, (d_in - 60.0) % 360.0]
+                        def _score_dir(deg):
+                            v = vec(deg)
+                            ny = pos[cur_i][1] + v[1]
+                            return (0 if v[0] > 0.1 else 1, round(abs(ny - y_mid), 3), -v[0])
+                        best_d = min(cands, key=_score_dir)
+                    old_d = ang(pos[nxt_i][0] - pos[cur_i][0], pos[nxt_i][1] - pos[cur_i][1])
+                    if adiff(best_d, old_d) > 5.0:
+                        tail = set(mol.subtree(nxt_i, cur_i))
+                        if cur_i not in tail:
+                            delta = best_d - old_d
+                            rot_tail = transform({t_i: (pos[t_i][0] - pos[cur_i][0], pos[t_i][1] - pos[cur_i][1]) for t_i in tail}, delta)
+                            for t_i, q in rot_tail.items():
+                                pos[t_i] = (pos[cur_i][0] + q[0], pos[cur_i][1] + q[1])
+            # 3) Rotate any long acyclic pendant chain on a ring (e.g. P3HT hexyl) via legal 120-deg turn at p_root
+            #    keeping the incoming ring-to-p_root bond pinned so no acute angle is introduced.
+            for r_i in ring_atoms:
+                for p_root in mol.adj[r_i]:
+                    if p_root in in_path or p_root in ring_atoms or mol.is_h[p_root]:
+                        continue
+                    sub = set(mol.subtree(p_root, r_i))
+                    if r_i in sub or (sub & in_path) or len(sub) < 3:
+                        continue
+                    down_nbrs = [j for j in mol.adj[p_root] if j != r_i and not mol.is_h[j]]
+                    if len(down_nbrs) != 1:
+                        continue
+                    p_next = down_nbrs[0]
+                    xs = [pos[u][0] for u in sub]
+                    overhang = max(0.0, pos[l_idx][0] - min(xs)) + max(0.0, max(xs) - pos[r_idx][0])
+                    if overhang > 0.4:
+                        d_in = ang(pos[p_root][0] - pos[r_i][0], pos[p_root][1] - pos[r_i][1])
+                        old_d = ang(pos[p_next][0] - pos[p_root][0], pos[p_next][1] - pos[p_root][1])
+                        down = sub - {p_root}
+                        rest = [u for u in range(mol.n) if u not in down and not mol.is_h[u]]
+                        best_cand = None
+                        for cand_d in ((d_in + 60.0) % 360.0, (d_in - 60.0) % 360.0):
+                            if adiff(cand_d, old_d) < 5.0:
+                                continue
+                            cand_pos = dict(pos)
+                            rot_down = transform({u: (pos[u][0] - pos[p_root][0], pos[u][1] - pos[p_root][1]) for u in down}, cand_d - old_d)
+                            for u, q in rot_down.items():
+                                cand_pos[u] = (pos[p_root][0] + q[0], pos[p_root][1] + q[1])
+                            clash = any(dist(cand_pos[u], cand_pos[v]) < 0.65 for u in down if not mol.is_h[u] for v in rest if v not in mol.adj[u])
+                            if clash:
+                                continue
+                            cxs = [cand_pos[u][0] for u in sub]
+                            c_over = max(0.0, cand_pos[l_idx][0] - min(cxs)) + max(0.0, max(cxs) - cand_pos[r_idx][0])
+                            if c_over < overhang - 0.2 and (best_cand is None or c_over < best_cand[0]):
+                                best_cand = (c_over, cand_pos)
+                        if best_cand is not None:
+                            pos = best_cand[1]
     pos = iupac_positions(mol, pos)
     x0, y0 = pos[0]
     return {mol.map[i]: (x - x0, y - y0) for i, (x, y) in pos.items()}, [mol.map[i] for i in path]
@@ -601,13 +765,16 @@ def iupac_positions(mol, positions, kept=(), crowded=None, blocked=None):
     120 degrees apart."""
     import stereochemistry
     pos = dict(positions)
+    poly = mol.sp.get('polymer')
+    poly_path = set(mol.polymer_path()) if poly else set()
+    poly_ends = {mol.idx[poly['left']], mol.idx[poly['right']]} if poly else set()
 
     def direction(i, j):
         return ang(pos[j][0] - pos[i][0], pos[j][1] - pos[i][1])
 
     def move(i, j, degree):
         branch = mol.subtree(j, i)
-        if i in branch:
+        if i in branch or (poly_path and (set(branch) & poly_path)):
             return
         origin = pos[i]
         delta = degree - direction(i, j)
@@ -635,8 +802,38 @@ def iupac_positions(mol, positions, kept=(), crowded=None, blocked=None):
             continue
         if len(nb) != 4 or mol.in_ring[i]:
             continue
+        if poly and i in poly_path and len([j for j in nb if j in poly_path]) == 2:
+            # Keep the two polymer backbone bonds fixed; place the two pendant groups in the outer 60-degree V.
+            chain = [j for j in nb if j in poly_path]
+            pendants = [j for j in nb if j not in poly_path]
+            d0, d1 = direction(i, chain[0]), direction(i, chain[1])
+            outer = sorted(gaps(sorted([d0, d1])), key=lambda g: -g[1])[0]
+            if outer[1] < 200.0:
+                slots = [(d0 + 90.0) % 360.0, (d0 - 90.0) % 360.0]
+            else:
+                mid = (outer[0] + outer[1] / 2.0) % 360.0
+                slots = [(mid - 30.0) % 360.0, (mid + 30.0) % 360.0]
+            # Put the larger pendant on the slot with more horizontal room, or keep closer to current angle.
+            c1 = sum(adiff(direction(i, p), s) ** 2 * len(mol.subtree(p, i)) for p, s in zip(pendants, slots))
+            c2 = sum(adiff(direction(i, p), s) ** 2 * len(mol.subtree(p, i)) for p, s in zip(pendants, slots[::-1]))
+            for p, s in zip(pendants, slots if c1 <= c2 else slots[::-1]):
+                move(i, p, s)
+            continue
+        if poly and i not in poly_path:
+            # Off-backbone 4-bond pendant (e.g. CF3 in PHFP): keep the bond back to the polymer backbone fixed.
+            pinned = [j for j in nb if set(mol.subtree(j, i)) & poly_path]
+            if len(pinned) == 1:
+                p_nbr = pinned[0]
+                d_pin = direction(i, p_nbr)
+                others = [j for j in nb if j != p_nbr]
+                slots = [(d_pin + 90.0) % 360.0, (d_pin + 180.0) % 360.0, (d_pin + 270.0) % 360.0]
+                best_o = min(itertools.permutations(others),
+                             key=lambda perm: sum(adiff(direction(i, o), s) ** 2 for o, s in zip(perm, slots)))
+                for o, s in zip(best_o, slots):
+                    move(i, o, s)
+                continue
         stereo = i in mol.stereogenic
-        terminal = [j for j in nb if len(mol.adj[j]) == 1]
+        terminal = [j for j in nb if len(mol.adj[j]) == 1 and j not in poly_ends]
         if i in kept:
             ds = sorted(direction(i, j) for j in nb)
             spans = sorted((ds[(k + 1) % 4] - ds[k]) % 360 for k in range(4))
@@ -650,7 +847,7 @@ def iupac_positions(mol, positions, kept=(), crowded=None, blocked=None):
         closing = [(ends[k][0], ends[k + 1][0]) for k in range(0, len(ends), 2) if ends[k] and ends[k + 1] and ends[k] != ends[k + 1]]
         doubles = [j for j in nb if mol.order[frozenset((i, j))] == 2]
         square = not stereo and (len(terminal) == 4 or not terminal and all(len(mol.adj[j]) >= 3 for j in nb) or len(doubles) >= 2)
-        small = len(terminal) in (1, 3) and not square
+        small = len(terminal) in (1, 3) and not square and not (poly and len(nb) - len(terminal) == 2)
         pattern = [0, 90, 180, 270] if square else [0, 60, 180, 300] if small else [0, 60, 150, 270]
         best = None
         for rotation in range(0, 360, 30):
@@ -1082,6 +1279,7 @@ class Layout(object):
         self.panel_est = {}             # panel -> settle's estimate where the molecules end (settle._whole, no orientation term)
         self.plus_text = set()          # (panel, text index) of a free "+" text the layout draws as a plus pair
         self.text_over = {}             # (panel, text index) -> the text as align_hand turned its "xy" into "near"
+        self.poly_frames = {}           # panel -> {index of a polymer frame in its boxes: SRU brackets (x1, y1, x2, y2)}
         self.unhanded = set()           # molecules whose hand coordinates align_hand set aside
         self.deviant = set()            # molecules drawn turned against the earlier panels all the same (earlier skips them)
         self.mol = {sid: Mol(s) for sid, s in self.sp.items()}
@@ -2144,6 +2342,10 @@ class Layout(object):
         shape = transform(shape, sp['rotate'], False, sp['flip'])
         self.chain[sid] = chain
         keys = [m for m in target if m in shape]
+        if sp.get('polymer'):
+            ca = tuple(sum(shape[m][k] for m in keys) / len(keys) for k in (0, 1)) if keys else (0.0, 0.0)
+            cb = tuple(sum(target[m][k] for m in keys) / len(keys) for k in (0, 1)) if keys else (0.0, 0.0)
+            return {m: (x - ca[0] + cb[0], y - ca[1] + cb[1]) for m, (x, y) in shape.items()}
         best = None
         for mirror in (False, True):
             src = {m: (x, -y if mirror else y) for m, (x, y) in shape.items()}
@@ -2849,12 +3051,16 @@ class Layout(object):
             if sp.get('ts') or sp['bond_style'] and any(v in ('wedge', 'hash') for v in sp['bond_style'].values()):
                 continue
             pid = sp['panel']
+            # a polymer's continuation bonds are not end groups: polymer_frame lays them across the brackets
+            poly_ends = {sp['polymer']['left'], sp['polymer']['right']} if sp.get('polymer') else set()
             for m in list(self.xy[sid]):
                 xy = self.xy[sid]
                 i = mol.idx[m]
                 if mol.atoms[i]['symbol'] in METALS or (sp.get('geometry') or {}).get(str(m)):
                     continue
                 nbs = [mol.map[j] for j in mol.adj[i] if mol.map[j] in xy]
+                if poly_ends & set(nbs):
+                    continue
                 deg = lambda q: len([j for j in mol.adj[mol.idx[q]] if mol.map[j] in xy])
                 ring = [q for q in nbs if frozenset((i, mol.idx[q])) in mol.ring_bonds]
                 exo = [q for q in nbs if q not in ring]
@@ -3474,6 +3680,247 @@ class Layout(object):
                 break
         return best[1]
 
+    def polymer_frame(self, b):
+        """The SRU brackets of the polymer frame b, (x1, y1, x2, y2) in the panel frame: the bars clear the repeat
+        unit's ink, and the outer dummy atom of each continuation bond (with a carbonyl O beside an end turned level)
+        moves in self.xy so that the bond crosses its bar.  Fitted before the panel's box is measured, so that the title
+        and the other panels keep clear of the brackets and the subscript."""
+        bpt = self.style['bond_length_pt']
+        size = self.style['font_size_pt']
+        import specutil as _su
+        poly = b['polymer']
+        sid = poly['sid']
+        xy_sp = self.xy[sid]
+        g = self.sp[sid]['graph']
+        m2i = self.sp[sid]['map_to_index']
+        lmp, rmp = poly['left'], poly['right']
+        def _nbr_map(mp):
+            idx = m2i[mp]
+            for e in g['bonds']:
+                if e['a'] == idx:
+                    return g['atoms'][e['b']]['map']
+                if e['b'] == idx:
+                    return g['atoms'][e['a']]['map']
+        la, ra = _nbr_map(lmp), _nbr_map(rmp)
+
+        def cross_single(atom):
+            """A repeat unit of one backbone atom with two side groups (Si of a polysilane) is drawn as a cross: the
+            continuation bonds level on both sides, the larger side group above and the other below, each turned
+            whole about the atom."""
+            nbrs = {}
+            for e in g['bonds']:
+                u, v = g['atoms'][e['a']]['map'], g['atoms'][e['b']]['map']
+                if u in xy_sp and v in xy_sp:
+                    nbrs.setdefault(u, set()).add(v)
+                    nbrs.setdefault(v, set()).add(u)
+            sides = [q for q in nbrs.get(atom, ()) if q not in (lmp, rmp)]
+            if len(sides) != 2:
+                return
+
+            def part(q):
+                seen, todo = {q}, [q]
+                while todo:
+                    x = todo.pop()
+                    for y in nbrs.get(x, ()):
+                        if y != atom and y not in seen:
+                            seen.add(y)
+                            todo.append(y)
+                return seen
+            a = xy_sp[atom]
+            sides.sort(key=lambda q: -len(part(q)))
+            for q, deg in zip(sides, (90.0, 270.0)):
+                turn = deg - ang(xy_sp[q][0] - a[0], xy_sp[q][1] - a[1])
+                turned = transform({m: (xy_sp[m][0] - a[0], xy_sp[m][1] - a[1]) for m in part(q)}, turn)
+                xy_sp.update({m: (a[0] + x, a[1] + y) for m, (x, y) in turned.items()})
+            for end, deg in ((lmp, 180.0), (rmp, 0.0)):
+                u = vec(deg)
+                xy_sp[end] = (a[0] + u[0], a[1] + u[1])
+
+        def tidy_pendants(left, right):
+            """Fold the side groups in over the repeat unit: the part of a side group beyond one of its open-chain single
+            bonds is mirrored across that bond (lengths and angles kept) while that brings the ink that stands out past
+            the two atoms of the continuation bonds in, and no atom comes nearer than POLY_FOLD_CLEAR to another, so the
+            brackets and the continuation bonds stay short."""
+            adj = collections.defaultdict(set)
+            for e in g['bonds']:
+                u, v = g['atoms'][e['a']]['map'], g['atoms'][e['b']]['map']
+                if u in xy_sp and v in xy_sp and lmp not in (u, v) and rmp not in (u, v):
+                    adj[u].add(v)
+                    adj[v].add(u)
+            order = {frozenset((g['atoms'][e['a']]['map'], g['atoms'][e['b']]['map'])): e['order'] for e in g['bonds']}
+            path = [mol_map for mol_map in (self.mol[sid].map[i] for i in self.mol[sid].polymer_path()) if mol_map in adj]
+            on_path = set(path)
+
+            def beyond(u, v):
+                seen, todo = {v}, [v]
+                while todo:
+                    x = todo.pop()
+                    for y in adj[x]:
+                        if y != u and y not in seen:
+                            seen.add(y)
+                            todo.append(y)
+                return seen
+
+            def overhang(xy):
+                xs = []
+                for mp in adj:
+                    if _su.label_text(self.sp[sid], g['atoms'][m2i[mp]], xy):
+                        bx = self.label_box(sid, mp, xy)
+                        xs += [bx[0], bx[2]]
+                    else:
+                        xs.append(xy[mp][0])
+                return max(0.0, xy[left][0] - min(xs)) + max(0.0, max(xs) - xy[right][0])
+
+            def crowded(xy):
+                return sum(1 for u in adj for v in adj if u < v and v not in adj[u] and dist(xy[u], xy[v]) < POLY_FOLD_CLEAR)
+
+            folds = []
+            for u in adj:
+                for v in adj[u]:
+                    if v in on_path or order.get(frozenset((u, v))) != 1 or self.mol[sid].in_ring[self.mol[sid].idx[v]] \
+                            and self.mol[sid].in_ring[self.mol[sid].idx[u]]:
+                        continue
+                    part = beyond(u, v)
+                    if len(part) > 1 and not part & on_path:
+                        folds.append((u, v, part))
+            for _ in range(len(folds)):
+                now, crowd = overhang(xy_sp), crowded(xy_sp)
+                best = None
+                for u, v, part in folds:
+                    p0, p1 = xy_sp[u], xy_sp[v]
+                    dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+                    d2 = dx * dx + dy * dy or 1.0
+                    trial = dict(xy_sp)
+                    for m in part:
+                        q = xy_sp[m]
+                        t = ((q[0] - p0[0]) * dx + (q[1] - p0[1]) * dy) / d2
+                        f = (p0[0] + t * dx, p0[1] + t * dy)
+                        trial[m] = (2 * f[0] - q[0], 2 * f[1] - q[1])
+                    gain = now - overhang(trial)
+                    if gain > 0.05 and crowded(trial) <= crowd and (best is None or gain > best[0]):
+                        best = (gain, trial)
+                if best is None:
+                    break
+                xy_sp.update(best[1])
+
+        def outward(anchor, end, side):
+            """The continuation bond takes the most outward seat of its atom (side -1: left, 1: right): a one-atom group
+            there (an F, a methyl, an O) changes seats with it, so the atom's bonds keep their directions."""
+            a = xy_sp[anchor]
+            nbrs = [g['atoms'][e['b' if e['a'] == m2i[anchor] else 'a']]['map'] for e in g['bonds'] if m2i[anchor] in (e['a'], e['b'])]
+            degree = lambda q: sum(1 for e in g['bonds'] if m2i[q] in (e['a'], e['b'])
+                                   and g['atoms'][e['b' if e['a'] == m2i[q] else 'a']]['map'] in xy_sp)
+            seats = [q for q in nbrs if q in xy_sp and (q == end or (degree(q) == 1 and q not in (lmp, rmp)))]
+            unit = lambda q: (lambda d: ((xy_sp[q][0] - a[0]) / d, (xy_sp[q][1] - a[1]) / d))(dist(xy_sp[q], a) or 1.0)
+            best = max(seats, key=lambda q: (round(side * unit(q)[0], 6), -abs(unit(q)[1])))
+            if best != end and side * unit(best)[0] > side * unit(end)[0] + 1e-6:
+                ue, ub = unit(end), unit(best)
+                xy_sp[best] = (a[0] + ue[0] * dist(xy_sp[best], a), a[1] + ue[1] * dist(xy_sp[best], a))
+                xy_sp[end] = (a[0] + ub[0], a[1] + ub[1])
+        if la == ra:
+            cross_single(la)
+        tidy_pendants(la, ra)
+        outward(la, lmp, -1)
+        outward(ra, rmp, 1)
+        x_l, x_la = xy_sp[lmp][0], xy_sp[la][0]
+        x_ra, x_r = xy_sp[ra][0], xy_sp[rmp][0]
+        interior = [mp for mp in xy_sp if mp not in (lmp, rmp)]
+        min_ix = min(xy_sp[mp][0] for mp in interior)
+        max_ix = max(xy_sp[mp][0] for mp in interior)
+        min_iy = min(xy_sp[mp][1] for mp in interior)
+        max_iy = max(xy_sp[mp][1] for mp in interior)
+        # Place left/right bracket bars crossing the continuation bonds while clearing interior atoms/labels.
+        def _ink(mp):
+            """(left, right) the bars keep clear of at atom mp: its label's box as drawn (H2N reaches left of the N)
+            POLY_LABEL_CLEAR apart, or the vertex."""
+            if _su.label_text(self.sp[sid], g['atoms'][m2i[mp]], xy_sp):
+                bx = self.label_box(sid, mp, xy_sp)
+                return bx[0] - POLY_LABEL_CLEAR, bx[2] + POLY_LABEL_CLEAR
+            return xy_sp[mp][0] - 0.23, xy_sp[mp][0] + 0.23
+        x1 = min([(x_l + x_la) / 2.0] + [_ink(mp)[0] for mp in interior])
+        x2 = max([(x_ra + x_r) / 2.0] + [_ink(mp)[1] for mp in interior])
+        if x1 > x2:
+            x1, x2 = x2, x1
+        # Solve bracket crossing + short outside segment s=0.38 ALONG the continuation bond.
+        # Only keep sloping continuation bonds when |ux| >= 0.6 (i.e. +-30 deg zig-zag); steep +-60/+-120 deg
+        # stubs off horizontal rings (Kevlar NH, PET/PBT/PESU/PPE O, PET/PBT/PTT/Kevlar C=O) snap cleanly horizontal.
+        def _vertical_carbonyl(anchor_mp, end_mp):
+            a_idx = m2i[anchor_mp]
+            e_idx = m2i[end_mp]
+            inc = [e for e in g['bonds'] if a_idx in (e['a'], e['b']) and e_idx not in (e['a'], e['b'])]
+            if len(inc) == 2:
+                for e in inc:
+                    if e['order'] == 2:
+                        o_idx = e['b'] if e['a'] == a_idx else e['a']
+                        o_mp = g['atoms'][o_idx]['map']
+                        if sum(o_idx in (x['a'], x['b']) for x in g['bonds']) == 1:
+                            sign_y = -1.0 if xy_sp[o_mp][1] <= xy_sp[anchor_mp][1] else 1.0
+                            xy_sp[o_mp] = (xy_sp[anchor_mp][0], xy_sp[anchor_mp][1] + sign_y)
+    
+        def spread(anchor, end, at):
+            """Degrees between the continuation bond anchor-end (end at `at`) and the nearest other bond of the anchor."""
+            a = xy_sp[anchor]
+            others = [xy_sp[q] for q in (g['atoms'][e['b' if e['a'] == m2i[anchor] else 'a']]['map'] for e in g['bonds']
+                                          if m2i[anchor] in (e['a'], e['b']) and m2i[end] not in (e['a'], e['b'])) if q in xy_sp]
+            return min([adiff(ang(at[0] - a[0], at[1] - a[1]), ang(q[0] - a[0], q[1] - a[1])) for q in others] or [180.0])
+
+        def free_end(anchor, end, bar, side, before):
+            """A fitted end on another bond of its atom (a level end over a methyl drawn level) goes back, the carbonyl O
+            turned with it too, and takes the direction on the 30-degree lattice, outward, at least POLY_SPREAD from the
+            atom's other bonds, that crosses the bar soonest."""
+            if spread(anchor, end, xy_sp[end]) >= POLY_SPREAD:
+                return
+            fitted = dict(xy_sp)
+            xy_sp.update(before)
+            a = xy_sp[anchor]
+            best = None
+            for deg in range(0, 360, 30):
+                ux, uy = vec(deg)
+                if side * ux < 0.5:
+                    continue
+                t_end = max(1.0, (bar - a[0]) / ux + 0.38)
+                at = (a[0] + ux * t_end, a[1] + uy * t_end)
+                if spread(anchor, end, at) >= POLY_SPREAD and (best is None or t_end < best[0]):
+                    best = (t_end, at)
+            if best is None:
+                xy_sp.update(fitted)
+            else:
+                xy_sp[end] = best[1]
+
+        before = dict(xy_sp)
+        v_l = (xy_sp[lmp][0] - xy_sp[la][0], xy_sp[lmp][1] - xy_sp[la][1])
+        len_l = math.hypot(*v_l) or 1.0
+        ux_l, uy_l = v_l[0] / len_l, v_l[1] / len_l
+        if x_l > x1 - 0.25 or -ux_l < 0.6 or (-ux_l >= 0.6 and (x_la - x1) / (-ux_l) + 0.38 > len_l):
+            t_cross_l = (x_la - x1) / (-ux_l) if -ux_l >= 0.6 else 99.0
+            t_end_l = max(1.0, t_cross_l + 0.38)
+            if -ux_l >= 0.6 and t_end_l <= 2.1:
+                new_l = (xy_sp[la][0] + ux_l * t_end_l, xy_sp[la][1] + uy_l * t_end_l)
+            else:
+                new_l = (min(x_l, x1 - 0.38), xy_sp[la][1])
+                _vertical_carbonyl(la, lmp)
+            xy_sp[lmp] = new_l
+        free_end(la, lmp, x1, -1, before)
+        before = dict(xy_sp)
+        v_r = (xy_sp[rmp][0] - xy_sp[ra][0], xy_sp[rmp][1] - xy_sp[ra][1])
+        len_r = math.hypot(*v_r) or 1.0
+        ux_r, uy_r = v_r[0] / len_r, v_r[1] / len_r
+        if x_r < x2 + 0.25 or ux_r < 0.6 or (ux_r >= 0.6 and (x2 - x_ra) / ux_r + 0.38 > len_r):
+            t_cross_r = (x2 - x_ra) / ux_r if ux_r >= 0.6 else 99.0
+            t_end_r = max(1.0, t_cross_r + 0.38)
+            if ux_r >= 0.6 and t_end_r <= 2.2:
+                new_r = (xy_sp[ra][0] + ux_r * t_end_r, xy_sp[ra][1] + uy_r * t_end_r)
+            else:
+                new_r = (max(x_r, x2 + 0.38), xy_sp[ra][1])
+                _vertical_carbonyl(ra, rmp)
+            xy_sp[rmp] = new_r
+        free_end(ra, rmp, x2, 1, before)
+        pad_y = max(float(b.get('pad', 0.45)), 0.62)
+        rmp_bot = 0.78 if poly.get('end_style') == 'cut' else (0.55 if xy_sp[rmp][1] > xy_sp[ra][1] + 0.05 else 0.35)
+        y1 = min(min_iy - pad_y, xy_sp[lmp][1] - 0.35, xy_sp[rmp][1] - 0.35)
+        y2 = max(max_iy + pad_y, xy_sp[lmp][1] + 0.35, xy_sp[rmp][1] + rmp_bot)
+        return (x1, y1, x2, y2)
+
     def arrange(self):
         spec = self.spec
         bpt = self.style['bond_length_pt']
@@ -3485,6 +3932,7 @@ class Layout(object):
                 p['plus'] = list(p.get('plus', [])) + [[a, b]]
             self.plus_room(p)
             self.name_room(p)
+            self.poly_frames[p['id']] = {bi: self.polymer_frame(b) for bi, b in enumerate(p['boxes']) if b.get('polymer')}
             sids = ['%s.%s' % (p['id'], k) for k in p['species']]
             box = self.bbox(sids) if sids else (0.0, -0.5, 2.0, 0.5)
             ptexts[p['id']] = self.place_texts(p['id'])
@@ -3508,12 +3956,20 @@ class Layout(object):
             for b in low:
                 box = (box[0], box[1], box[2], max(box[3], b[3] + desc))
             pboxes[p['id']] = box
-            for frame in p['boxes']:
+            for fi, frame in enumerate(p['boxes']):
                 if frame.get('ts'):
                     bx = self.bbox(['%s.%s' % (p['id'], k) for k in frame['species']])
                     # Reserve room for brackets and the upper-right double dagger.
                     box = (min(box[0], bx[0] - .4), min(box[1], bx[1] - 1.0),
                            max(box[2], bx[2] + 1.0), max(box[3], bx[3] + .4))
+                elif frame.get('polymer'):
+                    # the brackets, and the subscript to the right of the lower end of the right bar (octet_draw.py: its
+                    # capitals' middle 0.05 below that end, at 0.85 of the label size), its descenders included
+                    x1, y1, x2, y2 = self.poly_frames[p['id']][fi]
+                    sub = _plain(frame['polymer']['subscript'])
+                    sub_pt = size * 0.85
+                    low = y2 + 0.05 + CAP * sub_pt / bpt / 2.0 + (DESCENT * sub_pt / bpt if re.search('[gjpqy]', sub) else 0.0)
+                    box = (min(box[0], x1), min(box[1], y1), max(box[2], x2 + 0.30 + text_width(sub, sub_pt, bpt)), max(box[3], low))
             pboxes[p['id']] = box
         # reaction arrows: length per row = longest label + margins (at least ARROW_MIN)
         arrows = spec['reaction_arrows']
@@ -3706,11 +4162,16 @@ class Layout(object):
             texts = [{'text': t['text'], 'x': t['x'] + ox, 'y': t['y'] + oy, 'size': t['size'], 'align': t['align'],
                       **({'near': t['near']} if t.get('near') else {})} for t in ptexts[pid]]
             boxes = []
-            for b in p['boxes']:
+            for bi, b in enumerate(p['boxes']):
                 sids = ['%s.%s' % (pid, k) for k in b['species']]
-                bx = self.bbox(sids)
-                boxes.append({'x1': bx[0] + ox - b['pad'], 'y1': bx[1] + oy - b['pad'], 'x2': bx[2] + ox + b['pad'], 'y2': bx[3] + oy + b['pad'], 'kind': b.get('kind', 'box'),
-                              **({'ts': b['ts'], 'ts_species': sids} if b.get('ts') else {})})
+                if b.get('polymer'):
+                    x1, y1, x2, y2 = self.poly_frames[pid][bi]
+                    boxes.append({'x1': x1 + ox, 'y1': y1 + oy, 'x2': x2 + ox, 'y2': y2 + oy, 'kind': 'brackets',
+                                  'polymer': dict(b['polymer'], atoms=sids)})
+                else:
+                    bx = self.bbox(sids)
+                    boxes.append({'x1': bx[0] + ox - b['pad'], 'y1': bx[1] + oy - b['pad'], 'x2': bx[2] + ox + b['pad'], 'y2': bx[3] + oy + b['pad'], 'kind': b.get('kind', 'box'),
+                                  **({'ts': b['ts'], 'ts_species': sids} if b.get('ts') else {})})
             out_panels[pid] = {'title': titles.get(pid), 'texts': texts, 'boxes': boxes,
                                'bbox': (pboxes[pid][0] + ox, pboxes[pid][1] + oy, pboxes[pid][2] + ox, pboxes[pid][3] + oy),
                                'offset': offsets[pid]}

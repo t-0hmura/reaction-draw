@@ -454,7 +454,8 @@ V2_TOP_KEYS = {'format', 'name', 'source', 'style', 'rows', 'numbers', 'colors',
 V2_PANEL_KEYS = {'id', 'title', 'species', 'arrows', 'hbonds', 'lone_pairs', 'boxes', 'texts', 'plus', 'angle_exceptions',
                  'eta', 'pseudobonds', 'polyhedron'}
 V2_SPECIES_KEYS = {'id', 'smiles', 'abbrev', 'residue', 'cut', 'show', 'label', 'xy', 'near', 'flip', 'rotate', 'offset',
-                   'bond_style', 'note', 'expected_stereo', 'ts', 'radicals', 'oxidation', 'geometry', 'keep_h', 'radical_angles'}
+                   'bond_style', 'note', 'expected_stereo', 'ts', 'radicals', 'oxidation', 'geometry', 'keep_h', 'radical_angles',
+                   'polymer'}
 
 
 def parse_ref(text, panel=None, where='reference'):
@@ -662,6 +663,105 @@ def stereo_hydrogens(data):
     return out
 
 
+def normalize_polymer(raw, graph, maps, abbrev, residue, cut, where='polymer'):
+    """Validate and normalize a species's "polymer" config -> ({left, right, subscript, end_style}, errors).
+    Checks keys, types, dummy-atom degree-1 endpoints, non-empty interior, and connectivity between left and right."""
+    if raw is None or raw is False:
+        return None, []
+    if raw is True:
+        raw = {}
+    errors = []
+    if not isinstance(raw, dict):
+        return None, [(where, 'must be true or an object {"left", "right", "subscript", "end_style"}')]
+    unknown = sorted(set(raw) - {'left', 'right', 'subscript', 'end_style'})
+    if unknown:
+        errors.append((where, 'unknown key(s) %s (known: left, right, subscript, end_style)' % unknown))
+    end_style = raw.get('end_style', 'bond')
+    if end_style not in ('bond', 'cut'):
+        errors.append((where + '.end_style', 'must be "bond" or "cut"'))
+    sub = raw.get('subscript', 'n')
+    if not isinstance(sub, str) or not sub.strip():
+        errors.append((where + '.subscript', 'must be a non-empty string such as "n"'))
+    else:
+        try:
+            _label_text(sub, where + '.subscript')
+        except SpecError as exc:
+            errors.append((where + '.subscript', str(exc)))
+    cut_set = set(cut or ())
+    abbrev_keys = {int(k) for k in abbrev if str(k).isdigit()}
+    residue_keys = {int(k) for k in residue if str(k).isdigit()}
+    atoms = graph['atoms']
+    bonds = graph['bonds']
+    left_mp, right_mp = raw.get('left'), raw.get('right')
+    if left_mp is None and right_mp is None:
+        unannotated = [a['map'] for a in atoms if a['dummy']
+                       and a['map'] not in abbrev_keys and a['map'] not in residue_keys
+                       and (end_style == 'cut' or a['map'] not in cut_set)]
+        if len(unannotated) == 2:
+            left_mp, right_mp = unannotated[0], unannotated[1]
+        else:
+            errors.append((where, 'specify "left" and "right" dummy atom maps (found %d unannotated dummy atoms)' % len(unannotated)))
+    elif left_mp is None or right_mp is None:
+        errors.append((where, 'specify both "left" and "right" atom maps, or omit both to auto-detect'))
+    ends_ok = True
+    if left_mp is not None and right_mp is not None:
+        for side, mp in (('left', left_mp), ('right', right_mp)):
+            if isinstance(mp, bool) or not isinstance(mp, int) or mp not in maps:
+                errors.append((where + '.' + side, 'unknown atom map %r; must be a mapped dummy atom [*:%s]' % (mp, mp)))
+                ends_ok = False
+                continue
+            idx = maps[mp] if isinstance(maps[mp], int) else maps[mp]['i']
+            atom = atoms[idx]
+            if not atom['dummy']:
+                errors.append((where + '.' + side, 'atom %d must be a dummy atom [*:%d]' % (mp, mp)))
+                ends_ok = False
+            elif mp in abbrev_keys or mp in residue_keys:
+                errors.append((where + '.' + side, 'dummy atom [*:%d] already has an abbrev or residue label' % mp))
+                ends_ok = False
+            elif end_style == 'bond' and mp in cut_set:
+                errors.append((where + '.' + side, 'dummy atom [*:%d] is in "cut"; omit from "cut" or use end_style: "cut"' % mp))
+                ends_ok = False
+            elif sum(idx in (b['a'], b['b']) for b in bonds) != 1:
+                errors.append((where + '.' + side, 'attachment atom [*:%d] must have exactly one bond' % mp))
+                ends_ok = False
+        if left_mp == right_mp:
+            errors.append((where, '"left" and "right" must be distinct atom maps'))
+            ends_ok = False
+        if ends_ok:
+            l_idx = maps[left_mp] if isinstance(maps[left_mp], int) else maps[left_mp]['i']
+            r_idx = maps[right_mp] if isinstance(maps[right_mp], int) else maps[right_mp]['i']
+            adj = collections.defaultdict(list)
+            for b in bonds:
+                adj[b['a']].append(b['b'])
+                adj[b['b']].append(b['a'])
+            prev = {l_idx: None}
+            q = collections.deque([l_idx])
+            while q:
+                x = q.popleft()
+                for y in adj[x]:
+                    if y not in prev:
+                        prev[y] = x
+                        q.append(y)
+            if r_idx not in prev:
+                errors.append((where, 'attachment atoms [*:%d] and [*:%d] are in disconnected components' % (left_mp, right_mp)))
+                ends_ok = False
+            elif len(prev) != len(atoms):
+                errors.append((where, 'polymer species must be a single connected component (%d atom(s) disconnected from repeat unit)' % (len(atoms) - len(prev))))
+                ends_ok = False
+            else:
+                path_len = 0
+                w = r_idx
+                while w is not None:
+                    path_len += 1
+                    w = prev[w]
+                if path_len < 3:
+                    errors.append((where, 'repeat unit between [*:%d] and [*:%d] has no interior atoms' % (left_mp, right_mp)))
+                    ends_ok = False
+    if errors:
+        return None, errors
+    return {'left': left_mp, 'right': right_mp, 'subscript': sub, 'end_style': end_style}, []
+
+
 def load_spec_v2(data, path=None):
     """Check and normalize a spec.  Returns {'format': 2, 'name', 'style', 'rows', 'panels', 'species', 'species_by_id',
     'reaction_arrows', 'numbers', 'colors', 'colors_raw', 'source', 'raw'}; every species gets 'id' = "<panel>.<species>",
@@ -754,9 +854,20 @@ def load_spec_v2(data, path=None):
                     raise SpecError('%s (%s): dummy atom [*:%d] is a cut; it takes no "abbrev" or "residue"' % (sw, sid, mp))
                 if sum(maps[mp] in (b['a'], b['b']) for b in graph['bonds']) != 1:
                     raise SpecError('%s (%s): cut [*:%d] must have exactly one bond' % (sw, sid, mp))
+            poly_cfg, poly_errs = normalize_polymer(s.get('polymer'), graph, maps, abbrev, residue, cut, '%s (%s) polymer' % (sw, sid))
+            if poly_errs:
+                raise SpecError('%s: %s' % poly_errs[0])
+            poly_ends = ()
+            if poly_cfg:
+                if poly_cfg['end_style'] == 'cut':
+                    for mp in (poly_cfg['left'], poly_cfg['right']):
+                        if mp not in cut:
+                            cut.append(mp)
+                else:
+                    poly_ends = (poly_cfg['left'], poly_cfg['right'])
             for a in graph['atoms']:
-                if a['dummy'] and a['map'] not in abbrev and a['map'] not in residue and a['map'] not in cut:
-                    raise SpecError('%s (%s): dummy atom [*:%d] needs an "abbrev", "residue" or "cut" entry' % (sw, sid, a['map']))
+                if a['dummy'] and a['map'] not in abbrev and a['map'] not in residue and a['map'] not in cut and a['map'] not in poly_ends:
+                    raise SpecError('%s (%s): dummy atom [*:%d] needs an "abbrev", "residue", "cut" or "polymer" entry' % (sw, sid, a['map']))
             show = []
             for mp in s.get('show') or []:
                 if not isinstance(mp, int) or mp not in maps:
@@ -793,7 +904,7 @@ def load_spec_v2(data, path=None):
                   'graph': graph, 'map_to_index': maps, 'abbrev': abbrev, 'residue': residue, 'cut': cut, 'show': show,
                   'label': keyed('label', lambda v, w: _label_text(str(v), w)), 'xy': keyed('xy', _xy), 'near': near, 'flip': flip,
                   'rotate': float(rot), 'offset': _xy(s['offset'], '%s offset' % sw) if s.get('offset') is not None else None,
-                  'bond_style': bond_style, 'ts': s.get('ts', False)}
+                  'bond_style': bond_style, 'ts': s.get('ts', False), 'polymer': poly_cfg, 'polymer_ends': poly_ends}
             iupac_features.prepare_species(sp, s)
             species.append(sp)
             by_id[sid] = sp
@@ -885,13 +996,17 @@ def load_spec_v2(data, path=None):
                 raise SpecError('panel %s boxes[%d]: "kind" must be box, rounded, oval or brackets' % (pid, bi))
             panel['boxes'].append({'species': list(b['species']), 'pad': float(b.get('pad', 0.35)), 'kind': kind})
         for key in panel['species']:
-            if by_id['%s.%s' % (pid, key)].get('ts'):
+            sp_ = by_id['%s.%s' % (pid, key)]
+            if sp_.get('ts'):
                 # the brackets hold the molecules hydrogen-bonded to the transition state too, so that no dotted line
                 # crosses them
                 partners = [h[1 - i]['species'] for h in panel['hbonds'] for i in (0, 1)
                             if h[i]['species'] == key and h[1 - i]['species'] != key]
                 panel['boxes'].append({'species': [key] + list(dict.fromkeys(partners)), 'pad': 0.4, 'kind': 'brackets',
                                        'ts': '%s.%s' % (pid, key)})
+            if sp_.get('polymer'):
+                panel['boxes'].append({'species': [key], 'pad': 0.45, 'kind': 'brackets',
+                                       'polymer': dict(sp_['polymer'], sid=sp_['id'])})
         panel['texts'] = []
         for ti, t in enumerate(p.get('texts') or []):
             where = 'panel %s texts[%d]' % (pid, ti)
@@ -1016,9 +1131,15 @@ def _is_monatomic_ion(sp, a):
 
 
 def atom_kind(sp, a):
-    """'abbrev', 'residue', 'cut' or 'atom'."""
+    """'abbrev', 'residue', 'cut', 'polymer_end' or 'atom'."""
     if a['dummy']:
-        return 'abbrev' if a['map'] in sp['abbrev'] else 'cut' if a['map'] in sp.get('cut', ()) else 'residue'
+        if a['map'] in sp['abbrev']:
+            return 'abbrev'
+        if a['map'] in sp.get('cut', ()):
+            return 'cut'
+        if a['map'] in sp.get('polymer_ends', ()):
+            return 'polymer_end'
+        return 'residue'
     return 'atom'
 
 
@@ -1030,7 +1151,11 @@ def label_text(sp, a, xy):
     if a.get('hidden_h'):
         return None
     if a['dummy']:
-        return sp['abbrev'][mp]['text'] if mp in sp['abbrev'] else None if mp in sp.get('cut', ()) else sp['residue'][mp]
+        if mp in sp['abbrev']:
+            return sp['abbrev'][mp]['text']
+        if mp in sp.get('cut', ()) or mp in sp.get('polymer_ends', ()):
+            return None
+        return sp['residue'][mp]
     if mp in sp['label']:
         return sp['label'][mp]
     sym, h = a['symbol'], a.get('display_h', a['h']) or 0
