@@ -830,6 +830,55 @@ def _seg_cross(u, v, p, q):
     return t, math.degrees(math.acos(min(1.0, c))), (u[0] + s_ * d1[0], u[1] + s_ * d1[1])
 
 
+ALONG_DEG = 20.0        # a curved arrow that runs within this angle of a line that is not its own,
+ALONG_NEAR = 0.3        # closer than this many bond lengths to it,
+ALONG_LEN = 0.3         # over this many bond lengths of its course,
+ALONG_BODY = 0.1        # this many of them on its body before the head, reads as part of that line (a contact)
+
+
+def _runs_along(f, aid, shapes):
+    """[(ink, length in pt)]: bond lines that curved arrow aid runs along (ALONG_*): its course, from the middles of its
+    stroke pieces to its end, stays nearly parallel to and close to the line of a bond not between its own atoms, and
+    not only along its head (a head that alone lies beside a line still points at its atom)."""
+    c = next((x for x in f.report['curved'] if x['id'] == aid), None)
+    arrow = next((x for x in f.curved if x['id'] == aid), None)
+    if not c or not c.get('end') or not arrow:
+        return []
+    own = set(arrow['from'].get('refs') or []) | set(arrow['to'].get('refs') or [])
+    end = tuple(c['end'])
+    body = [s for s in shapes if not (s.closed and any(math.dist(q, end) < 0.1 for q in s.pts))]
+    course = [(sum(p[0] for p in s.pts) / len(s.pts), sum(p[1] for p in s.pts) / len(s.pts)) for s in body] + [end]
+    near, need = ALONG_NEAR * f.bond_pt, ALONG_LEN * f.bond_pt
+    box = _union_bbox(shapes)
+    out = []
+    for s in f.scene()['bonds']:
+        if not s.owner or s.owner[0] != 'bond' or set(s.owner[1]) <= own or (box and _far(box, s.bbox, near)):
+            continue
+        p, q = s.ends()[1]
+        lq = math.dist(p, q)
+        if lq < 1e-6:
+            continue
+        run = on_body = 0.0
+        steps = list(zip(course, course[1:]))
+        for j, (u, v) in enumerate(steps):
+            lu = math.dist(u, v)
+            if lu < 1e-6:
+                continue
+            cos = abs((v[0] - u[0]) * (q[0] - p[0]) + (v[1] - u[1]) * (q[1] - p[1])) / (lu * lq)
+            if math.degrees(math.acos(min(1.0, cos))) > ALONG_DEG:
+                continue
+            k = 4
+            for i in range(k):
+                m = (u[0] + (i + 0.5) / k * (v[0] - u[0]), u[1] + (i + 0.5) / k * (v[1] - u[1]))
+                t = ((m[0] - p[0]) * (q[0] - p[0]) + (m[1] - p[1]) * (q[1] - p[1])) / (lq * lq)
+                if 0.0 <= t <= 1.0 and co.dist_pt_seg(m[0], m[1], p[0], p[1], q[0], q[1]) < near:
+                    run += lu / k
+                    on_body += lu / k if j < len(steps) - 1 else 0.0
+        if run >= need and on_body >= ALONG_BODY * f.bond_pt:
+            out.append((s, run))
+    return out
+
+
 def _arrow_crossings(f, aid, shapes):
     """{(kind, frozenset of its atoms): (point, angle)} of the lines of bonds and hydrogen bonds the body of curved arrow
     aid crosses cleanly: once, through the middle of the line, at CROSS_DEG or more, no letter near the crossing.
@@ -908,6 +957,10 @@ def det_overlap_arrow_bond(f):
                     out.append('arrow %s crosses %s at its own atom %s (%.2f pt)' % (aid, _ink_name(hull), pivot, c))
                 else:
                     out.append('arrow %s touches %s (%.2f pt)' % (aid, _ink_name(hull), c))
+        # an arrow that runs close beside a line, nearly parallel to it, reads as a second line of that bond
+        for s, run in _runs_along(f, aid, shapes):
+            if not any(o.startswith('arrow %s ' % aid) and _ink_name(s) in o for o in out):
+                out.append('arrow %s runs along %s for %.1f pt' % (aid, _ink_name(s), run))
     return out
 
 
