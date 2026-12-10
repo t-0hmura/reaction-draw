@@ -28,6 +28,7 @@ Run the scripts using this folder's path, and keep both the input JSON file ([fo
 - Use the dedicated [input keys](references/input-more.md) for radicals, coordination bonds, η/π ligands, oxidation states, and isotopes; never simulate them with charges, extra bonds, or free text.
 - Omit `+` signs between species within a panel, as the panel title already identifies them. Use `plus` (never free text) only when the source explicitly shows a `+`.
 - Draw transition states only on request: use `"ts": true` with `partial` or `1.5` bonds ([template](templates/ts_diels_alder.json)).
+- Draw a polymer (reactant or product) as its repeating unit: a separate species with a dummy atom at each end and `"polymer": true`, e.g., `[*:90][CH2:1][CH2:2][*:91]` for polyethylene. The script adds the brackets and *n*; never write them as free text ([key](references/input-more.md)).
 - Arrange the figure to flow left to right (wrapping into rows), with reactants oriented so electron pushing also proceeds left to right. Use another arrangement only when it reads better or is requested.
 - The scripts automatically enforce ACS dimensions and checkable IUPAC rules; consult [unautomated IUPAC rules](references/iupac-rules.md) when a drawing choice is not covered here or a `FIX` line is unclear.
 
