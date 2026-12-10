@@ -4004,6 +4004,10 @@ class Layout(object):
         column_arrows = {(r['from'], r['to']) for r in arrows
                          if abs(row_of[r['from']] - row_of[r['to']]) == 1
                          and col_of[r['from']] == col_of[r['to']]}
+        for r in arrows:                               # a vertical arrow's labels stand beside it: their height, not
+            if (r['from'], r['to']) in column_arrows and r.get('length') is None:   # their width, sets its length
+                lines = max([len(str(t).split('\n')) for t in (r.get('above'), r.get('below')) if t] or [0])
+                need[(r['from'], r['to'])] = max(ARROW_MIN, lines * TEXT_LINE * size / bpt + 0.8)
         for row in rows:                               # an arrow without a given length grows to keep the titles apart
             for prev, pid in zip(row, row[1:]):
                 for r in arrows:
@@ -4011,7 +4015,8 @@ class Layout(object):
                         need[(r['from'], r['to'])] = max(need[(r['from'], r['to'])], title_gap(prev, pid) - 2 * ARROW_GAP)
         row_len = {}                                   # every arrow of a row gets the same length
         for (a, b), L in need.items():
-            row_len[row_of[b]] = max(row_len.get(row_of[b], 0.0), L)
+            if (a, b) not in column_arrows:            # (a vertical arrow into the row is not one of them)
+                row_len[row_of[b]] = max(row_len.get(row_of[b], 0.0), L)
         offsets = {}
         y_cursor = 0.0
         row_boxes = []

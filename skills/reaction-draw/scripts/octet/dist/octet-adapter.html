@@ -9172,7 +9172,11 @@ window.checkEnvironment = () => {
   return { ...font, ok: font.checked && Math.abs(font.ratio - 1) <= FONT_WIDTH_TOL };
 };
 var atomPxOf = (mol) => mol.atoms.map((a) => [a.location[0] * L, -a.location[1] * L]);
-var fittedArrows = (mol, ctx) => fitArrows(mol, L, (c) => Math.max(...c.text.split("\n").map((t, j) => ctx.capWidth(t, c, j))), ctx.pt);
+var steepArrow = (a) => Math.abs(a.to[0] - a.from[0]) < 0.5 * Math.hypot(a.to[0] - a.from[0], a.to[1] - a.from[1]);
+var fittedArrows = (mol, ctx) => {
+  const steep = new Set((mol.arrows ?? []).filter(steepArrow).map((a) => a.id));
+  return fitArrows(mol, L, (c) => steep.has(c.on?.arrow) ? 0 : Math.max(...c.text.split("\n").map((t, j) => ctx.capWidth(t, c, j))), ctx.pt);
+};
 var FISHHOOK_HEAD = { length: 6, centre: 5.25, width: 2 };
 function drawnShapes(a, f, L2) {
   const shapes = arrowShapes(a, f, L2);

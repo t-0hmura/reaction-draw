@@ -224,7 +224,13 @@ function fontCheck(ctx: Ctx) {
   return {...font, ok: font.checked && Math.abs(font.ratio - 1) <= FONT_WIDTH_TOL};
 };
 const atomPxOf = (mol: any): Pt[] => mol.atoms.map((a: any) => [a.location[0] * L, -a.location[1] * L] as Pt);
-const fittedArrows = (mol: any, ctx: Ctx) => fitArrows(mol, L, (c: any) => Math.max(...c.text.split('\n').map((t: string, j: number) => ctx.capWidth(t, c, j))), ctx.pt);
+// Octet stretches a reaction arrow to the width of its text.  The text of a steep arrow stands beside it, level with its
+// middle (Octet's rule: under half its length across), so its width says nothing of the length: the layout sets that.
+const steepArrow = (a: any) => Math.abs(a.to[0] - a.from[0]) < 0.5 * Math.hypot(a.to[0] - a.from[0], a.to[1] - a.from[1]);
+const fittedArrows = (mol: any, ctx: Ctx) => {
+  const steep = new Set((mol.arrows ?? []).filter(steepArrow).map((a: any) => a.id));
+  return fitArrows(mol, L, (c: any) => steep.has(c.on?.arrow) ? 0 : Math.max(...c.text.split('\n').map((t: string, j: number) => ctx.capWidth(t, c, j))), ctx.pt);
+};
 // The drawn shapes of an arrow.  Octet runs the shaft of a half head (a fishhook) on to the tip and lays the barb beside
 // it, so the head reads as sitting on the line, and it shrinks the head of a short unbent arrow to its length, so the
 // heads of one figure differ in size.  Here every half head has one size (FISHHOOK_HEAD, in line widths, three quarters
