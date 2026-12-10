@@ -896,6 +896,49 @@ def det_overlap_arrow_bond(f):
                     out.append('arrow %s crosses %s at its own atom %s (%.2f pt)' % (aid, _ink_name(s), pivot, c))
                 else:
                     out.append('arrow %s touches %s (%.2f pt)' % (aid, _ink_name(s), c))
+        # a hashed bond is read as its whole outline: an arrow that slips between its strokes still runs over the bond
+        arrow = next((x for x in f.curved if x['id'] == aid), None)
+        ends = [set(arrow[k].get('refs') or []) for k in ('from', 'to')] if arrow else []
+        for key, hull in _hash_hulls(f):
+            if set(key) in ends or any(o.startswith('arrow %s ' % aid) and key[0] in o and key[1] in o for o in out):
+                continue                                # the arrow's own bond, or a contact named above already
+            c = min([shape_clear(a, hull, overlap_only=True) for a in shapes if not _far(a.bbox, hull.bbox, SLACK)] or [99.0])
+            if c <= 0.0:
+                if pivot and pivot in key:
+                    out.append('arrow %s crosses %s at its own atom %s (%.2f pt)' % (aid, _ink_name(hull), pivot, c))
+                else:
+                    out.append('arrow %s touches %s (%.2f pt)' % (aid, _ink_name(hull), c))
+    return out
+
+
+def _hash_hulls(f):
+    """[(bond atoms, Shape)]: the hull of the strokes of each hashed bond drawn with two strokes or more."""
+    cache = f.__dict__.setdefault('_hash_hulls', None)
+    if cache is not None:
+        return cache
+    hashed = {frozenset((b['a'], b['b'])): (b['a'], b['b']) for b in f.bonds if b.get('style') == 'hash'}
+    pieces = {}
+    for s in f.scene()['bonds']:
+        if s.owner and s.owner[0] == 'bond' and frozenset(s.owner[1]) in hashed:
+            pieces.setdefault(frozenset(s.owner[1]), []).append(s)
+    out = []
+    for k, part in pieces.items():
+        if len(part) < 2:
+            continue
+        pts = sorted({v for s in part for v in s.pts})
+
+        def half(seq):
+            h = []
+            for p in seq:
+                while len(h) >= 2 and (h[-1][0] - h[-2][0]) * (p[1] - h[-2][1]) - (h[-1][1] - h[-2][1]) * (p[0] - h[-2][0]) <= 0:
+                    h.pop()
+                h.append(p)
+            return h
+        hull = half(pts)[:-1] + half(pts[::-1])[:-1]
+        shape = co.Shape('bond', 'poly', hull, True, True, 0.0, 'hashed bond')
+        shape.owner = ('bond', hashed[k])
+        out.append((hashed[k], shape))
+    f._hash_hulls = out
     return out
 
 
