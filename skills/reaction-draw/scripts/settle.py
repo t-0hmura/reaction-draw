@@ -109,8 +109,9 @@ def _seg_box(a, b, box):
     x1, y1, x2, y2 = box[..., 0], box[..., 1], box[..., 2], box[..., 3]
     inside = ((x1 <= a[..., 0]) & (a[..., 0] <= x2) & (y1 <= a[..., 1]) & (a[..., 1] <= y2)) | \
              ((x1 <= b[..., 0]) & (b[..., 0] <= x2) & (y1 <= b[..., 1]) & (b[..., 1] <= y2))
-    corners = [np.stack(c, -1) for c in ((x1, y1), (x2, y1), (x2, y2), (x1, y2))]
-    d = np.minimum.reduce([_seg_seg(a, b, corners[k], corners[(k + 1) % 4]) for k in range(4)])
+    # the four sides at once, on a last axis
+    c0 = np.stack([np.stack(c, -1) for c in ((x1, y1), (x2, y1), (x2, y2), (x1, y2))], -2)
+    d = _seg_seg(a[..., None, :], b[..., None, :], c0, np.roll(c0, -1, axis=-2)).min(axis=-1)
     return np.where(inside, 0.0, d)
 
 
@@ -150,11 +151,12 @@ def _arc_blocked(a, b, P, Q, B, W=None, WB=None):
             break
         arc = _arc(a[rows], b[rows], bend)
         count = np.zeros(len(rows))
+        s0, s1 = arc[:, :-1, None], arc[:, 1:, None]          # every segment of the arc at once: (rows, steps, 1, 2)
         if P is not None:
-            d = np.min([_seg_seg(arc[:, k, None], arc[:, k + 1, None], P[rows], Q[rows]) for k in range(ARC_STEPS)], axis=0)
+            d = _seg_seg(s0, s1, P[rows][:, None], Q[rows][:, None]).min(axis=1)
             count += (d < W).sum(axis=1)
         if B is not None:
-            d = np.min([_seg_box(arc[:, k, None], arc[:, k + 1, None], B[rows]) for k in range(ARC_STEPS)], axis=0)
+            d = _seg_box(s0, s1, B[rows][:, None]).min(axis=1)
             count += (d < WB).sum(axis=1)
         best[rows] = np.minimum(best[rows], count)
     return best

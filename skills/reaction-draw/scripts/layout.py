@@ -12,6 +12,8 @@ import itertools
 import math
 import re
 
+import numpy as np
+
 CONTACT_BASE = 1.3          # distance between the two atoms of a contact (bond lengths), +0.2 per labeled atom
 FISHHOOK_ROOM = 1.0         # more between two species a fishhook joins: its tail sits on a dot, and its half head meets the other fishhook's tip there
 HBOND_WEIGHT = 1.5          # weight of a hydrogen-bond contact (contacts)
@@ -3339,6 +3341,7 @@ class Layout(object):
                     path.append(prev[path[-1]])
                 path.reverse()                                # h ... acc
                 others = [q for s2 in self.xy if s2 != sid and self.sp[s2]['panel'] == panel['id'] for q in self.xy[s2].values()]
+                others_a = np.array(others, dtype=float).reshape(-1, 2)
                 bonded = {frozenset(e) for e in mol.order}
                 def crossed(p1, p2, q1, q2):
                     def side(o, a_, b_):
@@ -3359,12 +3362,20 @@ class Layout(object):
                     w = wanted(xy)
                     crowd = 0.0
                     maps = list(xy)
+                    # only the pairs nearer than 0.75 (0.9 to another molecule) add: an array pass finds them (with a
+                    # little to spare for rounding), and each is measured and added as before, in the same order
+                    pa_ = np.array([xy[m] for m in maps], dtype=float).reshape(-1, 2)
+                    d2 = (pa_[:, None, 0] - pa_[None, :, 0]) ** 2 + (pa_[:, None, 1] - pa_[None, :, 1]) ** 2
+                    close = d2 < (0.75 * (1 + 1e-9)) ** 2
+                    close_o = ((pa_[:, None, 0] - others_a[None, :, 0]) ** 2 + (pa_[:, None, 1] - others_a[None, :, 1]) ** 2
+                               < (0.9 * (1 + 1e-9)) ** 2)
                     for i, m in enumerate(maps):
-                        for n in maps[i + 1:]:
+                        for j in np.nonzero(close[i, i + 1:])[0].tolist():
+                            n = maps[i + 1 + j]
                             if {m, n} == {a['atom'], b['atom']} or frozenset((mol.idx[m], mol.idx[n])) in bonded:
                                 continue
                             crowd += max(0.0, 0.75 - dist(xy[m], xy[n])) * 20
-                        crowd += sum(max(0.0, 0.9 - dist(xy[m], q)) * 20 for q in others)
+                        crowd += sum(max(0.0, 0.9 - dist(xy[m], others[k])) * 20 for k in np.nonzero(close_o[i])[0].tolist())
                     # the dotted line crosses no bond of this species
                     ends = (xy[a['atom']], xy[b['atom']])
                     crowd += 10 * sum(crossed(ends[0], ends[1], xy[mol.map[i]], xy[mol.map[j]])
@@ -3625,10 +3636,27 @@ class Layout(object):
                     own_pts = [q for q, _ in self.points_of(r['sid'], self.xy[r['sid']])] \
                         if r['sid'] in self.xy and any(ch.isalnum() for ch in plain(t['text'])) else []
                     other_pts = [q for sid in sids if sid != r['sid'] for q, _ in self.points_of(sid, self.xy[sid])]
+                    own_a, other_a, labeled_a, apt_a = (np.array(qs, dtype=float).reshape(-1, 2)
+                                                        for qs in (own_pts, other_pts, labeled, [apt]))
 
                     def gap_to(b, qs):
-                        return min((math.hypot(max(b[0] - q[0], 0.0, q[0] - b[2]), max(b[1] - q[1], 0.0, q[1] - b[3]))
-                                    for q in qs), default=float('inf'))
+                        # the nearest of the points qs ((n, 2)) to box b: the few within rounding of the least squared
+                        # distance are measured as one point is (math.hypot), so the value is the same
+                        if not len(qs):
+                            return float('inf')
+                        dx = np.maximum(np.maximum(b[0] - qs[:, 0], 0.0), qs[:, 0] - b[2])
+                        dy = np.maximum(np.maximum(b[1] - qs[:, 1], 0.0), qs[:, 1] - b[3])
+                        d2 = dx * dx + dy * dy
+                        return min(math.hypot(float(dx[k]), float(dy[k])) for k in np.nonzero(d2 <= d2.min() * (1 + 1e-9))[0])
+                    # the panel's points and boxes as arrays: each place is measured against all of them at once, and
+                    # what each one adds is summed in their order
+                    px_a = np.array([q[0] for q, _ in pts], dtype=float)
+                    py_a = np.array([q[1] for q, _ in pts], dtype=float)
+                    need_l = [0.45 if lab else 0.25 for _, lab in pts]
+                    need_a = np.array(need_l, dtype=float)
+                    ink_a = np.array(boxes + [o['box'] for o in out], dtype=float).reshape(-1, 4)
+                    box_a = np.array(boxes, dtype=float).reshape(-1, 4)
+                    wide_a = box_a[:, 2] - box_a[:, 0] > 0.3
                     if ruled:
                         d = TEXT_NEAR_GAP
                         v = (apt[0] - centre[0], apt[1] - centre[1]) if centre else (0.0, 0.0)
@@ -3647,28 +3675,25 @@ class Layout(object):
                             c = add(apt, u, dd + abs(u[0]) * w / 2.0 + abs(u[1]) * h / 2.0)
                             b = box_at(c)
                             coll, near = 0.0, 0.0
-                            for q, lab in pts:
-                                g = max(b[0] - q[0], q[0] - b[2], b[1] - q[1], q[1] - b[3])
-                                need = 0.45 if lab else 0.25
-                                if g < need:
-                                    coll += (need - g) ** 2
-                            for b2 in boxes + [o['box'] for o in out]:
-                                ox = min(b[2], b2[2]) - max(b[0], b2[0])
-                                oy = min(b[3], b2[3]) - max(b[1], b2[1])
-                                if ox > -0.15 and oy > -0.15:
-                                    coll += (ox + 0.15) * (oy + 0.15) * 4
+                            g = np.maximum(np.maximum(b[0] - px_a, px_a - b[2]), np.maximum(b[1] - py_a, py_a - b[3]))
+                            for i in np.nonzero(g < need_a)[0].tolist():
+                                coll += (need_l[i] - float(g[i])) ** 2
+                            ox = np.minimum(b[2], ink_a[:, 2]) - np.maximum(b[0], ink_a[:, 0])
+                            oy = np.minimum(b[3], ink_a[:, 3]) - np.maximum(b[1], ink_a[:, 1])
+                            for i in np.nonzero((ox > -0.15) & (oy > -0.15))[0].tolist():
+                                coll += (float(ox[i]) + 0.15) * (float(oy[i]) + 0.15) * 4
                             # other names (texts, residue names) TEXT_APART away, and atom labels at its height (read on
                             # as one string with it), wished but not required
                             for b2 in names + [o['box'] for o in out if o['text'] != '+']:
                                 near += max(0.0, TEXT_APART - _box_gap(b, b2)) ** 2
-                            for b2 in boxes:
-                                if b2[2] - b2[0] > 0.3 and min(b[3], b2[3]) - max(b[1], b2[1]) > 0:
-                                    near += max(0.0, TEXT_APART - _box_gap(b, b2)) ** 2
+                            level = wide_a & (np.minimum(b[3], box_a[:, 3]) - np.maximum(b[1], box_a[:, 1]) > 0)
+                            for i in np.nonzero(level)[0].tolist():
+                                near += max(0.0, TEXT_APART - _box_gap(b, boxes[i])) ** 2
                             # a free place nearest the asked one, apart from other names if any place is; when every place
                             # touches something, the least touched
-                            foreign = bool(own_pts) and gap_to(b, other_pts) < gap_to(b, own_pts) - 1e-6
+                            foreign = bool(own_pts) and gap_to(b, other_a) < gap_to(b, own_a) - 1e-6
                             # a name much nearer another atom's letters than its own atom reads as that atom's name
-                            misread = ruled and gap_to(b, labeled) + TEXT_MISREAD < gap_to(b, [apt])
+                            misread = ruled and gap_to(b, labeled_a) + TEXT_MISREAD < gap_to(b, apt_a)
                             key = (coll > 1e-9, round(coll, 6) if coll > 1e-9 else 0.0, foreign, misread, near > 1e-9,
                                    round(near, 6) if near > 1e-9 else 0.0, k + j, k)
                             if best is None or key < best[0]:

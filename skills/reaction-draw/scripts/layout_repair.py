@@ -1643,17 +1643,20 @@ def _letter_shortfall(lay, sid, gap):
     _, _, labels, bonds = _species_part(lay, sid)
     nbr = {sid + ':' + str(mol.map[i]): {sid + ':' + str(mol.map[j]) for j in mol.adj[i]} for i in range(mol.n)}
     total = 0.0
-    for (ra, a), (rb, b) in itertools.combinations(labels, 2):
-        if rb in nbr[ra] or nbr[ra] & nbr[rb]:
-            continue
-        g = float(_box_gaps(np.array(a, dtype=float), np.array(b, dtype=float)))
-        total += max(0.0, gap - g) ** 2
-    t = np.linspace(0.0, 1.0, 21)
-    for ref, box in labels:
-        for ra, rb, p, q in bonds:
-            if ref in (ra, rb) or ra in nbr[ref] or rb in nbr[ref]:
-                continue
-            g = float(np.min(_pt_box_gaps(p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1]), np.array(box, dtype=float))))
+    # every pair measured in one array call, the shortfalls summed in the order of the pairs
+    pairs = [(a, b) for (ra, a), (rb, b) in itertools.combinations(labels, 2) if not (rb in nbr[ra] or nbr[ra] & nbr[rb])]
+    if pairs:
+        for g in _box_gaps(np.array([a for a, _ in pairs], dtype=float), np.array([b for _, b in pairs], dtype=float)).tolist():
+            total += max(0.0, gap - g) ** 2
+    near = [(box, p, q) for ref, box in labels for ra, rb, p, q in bonds
+            if not (ref in (ra, rb) or ra in nbr[ref] or rb in nbr[ref])]
+    if near:
+        t = np.linspace(0.0, 1.0, 21)
+        p, q = np.array([x[1] for x in near], dtype=float), np.array([x[2] for x in near], dtype=float)
+        xs = p[:, 0, None] + t * (q[:, 0, None] - p[:, 0, None])
+        ys = p[:, 1, None] + t * (q[:, 1, None] - p[:, 1, None])
+        boxes = np.array([x[0] for x in near], dtype=float)[:, None, :]
+        for g in _pt_box_gaps(xs, ys, boxes).min(axis=(1, 2)).tolist():
             total += max(0.0, gap - g) ** 2
     return total
 
