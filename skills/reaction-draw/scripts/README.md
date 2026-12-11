@@ -82,7 +82,7 @@ For a forming bond, use `"to": ["nuc:1", "electrophile:2"]`. The head of a two-e
 
 ### Atom numbers
 
-`"numbers": {"7": "7", "6": "6", "11": "1"}` displays atom numbers for the specified maps across all species; keys may also be scoped as `"species:map"` or `"panel.species:map"`. Bare digits automatically receive prime marks based on the atom's origin species in the first panel: none for the first species (main substrate), `'` for the second, `''` for the third, and so on (e.g., in BezA, carbon 11 comes from SAM, so `"1"` renders as `1'`). Write `"1′"` to specify the exact string manually. Numbering an H atom drawn as a letter is rejected (number the heavy atom instead).
+`"numbers": {"7": "7", "6": "6", "11": "1"}` displays atom numbers for the specified maps across all species; keys may also be scoped as `"species:map"` or `"panel.species:map"`. Bare digits automatically receive prime marks based on the atom's origin species, counted among the species that carry such numbers: none for the first (the main substrate when it is numbered), `'` for the second, `''` for the third, and so on (e.g., in BezA, carbon 11 comes from SAM, so `"1"` renders as `1'`). Write `"1′"` to specify the exact string manually. Numbering an H atom drawn as a letter is rejected (number the heavy atom instead).
 
 ### Expected stereo and the stereo report
 

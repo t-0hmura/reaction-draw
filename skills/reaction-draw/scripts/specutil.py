@@ -1092,8 +1092,9 @@ def load_spec_v2(data, path=None):
 
 def _assign_numbers(spec):
     """Number texts per atom: spec['number_of'] = {(species id, map): text}.  A bare digit string gets the prime of the
-    molecule the atom comes from: none for the first species of the first panel (the main substrate), ' for the second
-    species, '' for the third, in the order the species first appear; a text that already has a mark is used as it is."""
+    molecule the atom comes from, counted among the molecules that carry such numbers: none for the first of them (the
+    main substrate when it is numbered), ' for the second, '' for the third, in the order the species first appear; a
+    text that already has a mark is used as it is."""
     order = []
     origin_key = {}
     for panel in spec['panels']:
@@ -1103,19 +1104,24 @@ def _assign_numbers(spec):
             sp = spec['species_by_id']['%s.%s' % (panel['id'], key)]
             for mp in sp['map_to_index']:
                 origin_key.setdefault(mp, key)
-    number_of = {}
+    keyed = []
     for k, text in spec['numbers'].items():
         m = re.match(r'^(?:(?P<panel>[^.:]+)\.)?(?:(?P<species>[^.:]+):)?(?P<map>\d+)$', k)
         if not m:
             raise SpecError('"numbers": key %r must be an atom map, "species:map" or "panel.species:map"' % k)
         mp = int(m.group('map'))
+        keyed.append((k, text, m, mp, m.group('species') or origin_key.get(mp)))
+    numbered = sorted({key for _, text, _, _, key in keyed if re.match(r'^\d+$', text) and key in order},
+                      key=order.index)
+    number_of = {}
+    for k, text, m, mp, key in keyed:
         targets = [sp for sp in spec['species'] if mp in sp['map_to_index']
                    and (m.group('species') is None or sp['key'] == m.group('species'))
                    and (m.group('panel') is None or sp['panel'] == m.group('panel'))]
         if not targets:
             raise SpecError('"numbers": %r names no atom of the input' % k)
         if re.match(r'^\d+$', text):
-            rank = order.index(origin_key[mp]) if m.group('species') is None else order.index(m.group('species'))
+            rank = numbered.index(key)
             text = text + (PRIMES[rank] if rank < len(PRIMES) else "'" * rank)
         for sp in targets:
             a = sp['graph']['atoms'][sp['map_to_index'][mp]]
