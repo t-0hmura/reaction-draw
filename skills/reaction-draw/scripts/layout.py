@@ -2496,9 +2496,15 @@ class Layout(object):
             if h[0]['sid'] != h[1]['sid']:
                 out.append((h[0]['sid'], (h[0]['atom'], None), h[1]['sid'], (h[1]['atom'], None), HBOND_WEIGHT))
         have = {frozenset(((sa, ea), (sb, eb))) for sa, ea, sb, eb, _ in out}
-        for sa, ma, sb, mb in self.open_gaps(pid):
+        forming = []                # bonds an arrow forms between two molecules, whichever atom it lists first
+        for ar in panel['arrows']:
+            ms = ar['to'].get('members') or []
+            if len(ms) == 2 and ms[0]['sid'] != ms[1]['sid']:
+                forming.append((ms[0]['sid'], ms[0]['atom'], ms[1]['sid'], ms[1]['atom']))
+        for sa, ma, sb, mb in self.open_gaps(pid) + forming:
             if frozenset(((sa, (ma, None)), (sb, (mb, None)))) not in have:
                 out.append((sa, (ma, None), sb, (mb, None), 3.0))
+                have.add(frozenset(((sa, (ma, None)), (sb, (mb, None)))))
         return out
 
     def end_point(self, sid, end, xy):
