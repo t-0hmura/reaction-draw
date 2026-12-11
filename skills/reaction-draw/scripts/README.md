@@ -30,7 +30,7 @@ Example structure (full example: [`templates/beza.json`](../templates/beza.json)
 | `reaction_arrows` | Straight arrows between panels (see [Reaction arrows](#reaction-arrows)) |
 | `numbers` | Atom numbers to display (see [Atom numbers](#atom-numbers)) |
 | `expected_stereo` | Optional R/S or E/Z labels from the source (see [below](#expected-stereo-and-the-stereo-report)) |
-| `drawing` | Figure-wide defaults: `{"charge_circles": true, "partial_bonds": "dashed", "dpi": 600}`. Set `charge_circles` to `false` only if the source draws uncircled charges on structure atoms, and `partial_bonds` to `"dotted"` for dotted TS/1.5 partial bonds (hydrogen bonds are always dotted). Use a single consistent style throughout the figure |
+| `drawing` | Figure-wide defaults: `{"charge_circles": true, "partial_bonds": "dashed", "dpi": 600, "last_panel_below": false}`. Set `charge_circles` to `false` only if the source draws uncircled charges on structure atoms, and `partial_bonds` to `"dotted"` for dotted TS/1.5 partial bonds (hydrogen bonds are always dotted). Use a single consistent style throughout the figure. Set `last_panel_below` to `true` to put a last row of one panel under the last panel of the row above, joined by a vertical arrow |
 | `colors` | Optional color settings ([more keys](../references/input-more.md#color)); default is black |
 
 ### Panels

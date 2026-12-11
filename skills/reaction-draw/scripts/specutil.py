@@ -50,14 +50,15 @@ class SpecError(ValueError):
 
 
 def drawing_options(raw=None):
-    defaults = {'charge_circles': True, 'partial_bonds': 'dashed', 'dpi': 600}
+    defaults = {'charge_circles': True, 'partial_bonds': 'dashed', 'dpi': 600, 'last_panel_below': False}
     if raw is None:
         return defaults
     if not isinstance(raw, dict) or set(raw) - set(defaults):
-        raise SpecError('drawing: use figure-wide charge_circles, partial_bonds and dpi only')
+        raise SpecError('drawing: use figure-wide charge_circles, partial_bonds, dpi and last_panel_below only')
     out = dict(defaults, **raw)
-    if not isinstance(out['charge_circles'], bool) or out['partial_bonds'] not in ('dotted', 'dashed'):
-        raise SpecError('drawing: charge_circles must be true/false and partial_bonds dotted/dashed')
+    if not isinstance(out['charge_circles'], bool) or out['partial_bonds'] not in ('dotted', 'dashed') \
+            or not isinstance(out['last_panel_below'], bool):
+        raise SpecError('drawing: charge_circles and last_panel_below must be true/false and partial_bonds dotted/dashed')
     if isinstance(out['dpi'], bool) or not isinstance(out['dpi'], (int, float)) or not 72 <= out['dpi'] <= 2400:
         raise SpecError('drawing: dpi must be a number from 72 to 2400')
     return out

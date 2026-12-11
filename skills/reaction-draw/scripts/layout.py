@@ -4007,6 +4007,13 @@ class Layout(object):
         rows = spec['rows'] if (spec.get('raw') or {}).get('rows') else self.wrap_rows(spec['rows'][0], pboxes, need, title_gap)
         row_of = {pid: ri for ri, row in enumerate(rows) for pid in row}
         col_of = {pid: ci for row in rows for ci, pid in enumerate(row)}
+        # drawing.last_panel_below: a last row of one panel stands under the last panel of the row above it, and the
+        # arrow between them runs down (by default it stays at the end of the upper row, as the ACS Style Guide asks)
+        below = None
+        if spec.get('drawing', {}).get('last_panel_below') and len(rows) > 1 and len(rows[-1]) == 1:
+            lp, lq = rows[-1][0], rows[-2][-1]
+            if any(r['from'] == lq and r['to'] == lp and 'from_pt' not in r for r in arrows):
+                col_of[lp], below = col_of[lq], (lp, lq)
         column_arrows = {(r['from'], r['to']) for r in arrows
                          if abs(row_of[r['from']] - row_of[r['to']]) == 1
                          and col_of[r['from']] == col_of[r['to']]}
@@ -4077,6 +4084,10 @@ class Layout(object):
                 elif left_arrow is not None:
                     x_cursor = 2 * ARROW_GAP + row_len.get(ri, ARROW_MIN)
                 offsets[pid] = (x_cursor - box[0], dy + drop[pid])
+                if below and pid == below[0]:          # centered under the panel it comes from
+                    lq = below[1]
+                    cx = offsets[lq][0] + (pboxes[lq][0] + pboxes[lq][2]) / 2.0
+                    offsets[pid] = (cx - (box[0] + box[2]) / 2.0, dy + drop[pid])
             row_boxes.append((top + dy, bottom + dy))
             # A vertical arrow needs its full length below the title and above the next panel.
             column_lengths = [need[(a, b)] for a, b in column_arrows if min(row_of[a], row_of[b]) == ri]
