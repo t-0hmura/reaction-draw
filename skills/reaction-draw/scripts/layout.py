@@ -1680,9 +1680,39 @@ class Layout(object):
                     score = (self.letter_shortfall(sid, turned), self.head_lane_shortfall(sid, turned))
                     if score[0] < now[0] - 1e-9 and score[1] <= now[1] + 1e-9 and (best is None or score < best[0]):
                         best = (score, turned)
+        if best is not None:
+            self.notes.append('%s: the branch holding both ends of a curved arrow turned over (tail and head trade sides)' % sid)
+            xy = best[1]
+        # still crossed: a branch that holds one end only (the O- of a carbonate whose other O stands lower) turned over
+        # at its root bond, when that takes bonds out of the way with no more letter shortfall and no narrower head lanes
+        crossings = lambda z: sum(self.head_way_crossings(sid, z, [a]) for a in blocked)
+        now = (crossings(xy), self.letter_shortfall(sid, xy), self.head_lane_shortfall(sid, xy))
+        if not now[0]:
+            return xy
+        best = None
+        for tail, head in blocked:
+            ends = {mol.idx[m] for m in tail} | {mol.idx[head]}
+            for c in range(mol.n):
+                for r in mol.adj[c]:
+                    side = mol.subtree(c, r)
+                    if r in side or not ends.intersection(side) or ends <= set(side) or hand.intersection(side) \
+                            or any(mol.in_ring[k] for k in side) or mol.order[frozenset((r, c))] != 1:
+                        continue
+                    p, q = xy[mol.map[r]], xy[mol.map[c]]
+                    length = dist(p, q)
+                    ux, uy = (q[0] - p[0]) / length, (q[1] - p[1]) / length
+                    turned = dict(xy)
+                    for k in side:
+                        x, y = xy[mol.map[k]][0] - p[0], xy[mol.map[k]][1] - p[1]
+                        projection = x * ux + y * uy
+                        turned[mol.map[k]] = (p[0] + 2 * projection * ux - x, p[1] + 2 * projection * uy - y)
+                    score = (crossings(turned), self.letter_shortfall(sid, turned), self.head_lane_shortfall(sid, turned))
+                    if score[0] < now[0] and score[1] <= now[1] + 1e-9 and score[2] <= now[2] + 1e-9 \
+                            and (best is None or score < best[0]):
+                        best = (score, turned)
         if best is None:
             return xy
-        self.notes.append('%s: the branch holding both ends of a curved arrow turned over (tail and head trade sides)' % sid)
+        self.notes.append('%s: a branch holding one end of a curved arrow turned over (the arrow no longer crosses a bond)' % sid)
         return best[1]
 
     def bbox(self, sids):
