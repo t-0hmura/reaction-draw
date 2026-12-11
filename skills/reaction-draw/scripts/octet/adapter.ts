@@ -1414,6 +1414,10 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
         a.src.kind !== 'atom' && b.src.kind === 'atom') { requests[i] = b; requests[j] = a; }
   }
   for (const req of requests) {
+    // the first of the two fishhooks of one forming bond: its head stays near the middle of the gap, where the second
+    // meets it tip to tip; it ends off the middle only when no head near the middle can be drawn
+    const pairFirst = req.electrons === 1 && req.snk.kind === 'gap' && requests.some((q) => q !== req && q.electrons === 1 &&
+      q.snk.kind === 'gap' && req.snk.atoms.every((i) => q.snk.atoms.includes(i)) && !done.some((d) => d.req === q));
     const offMiddle = (end: End, nat: [number, number] | undefined) => {
       if (end.kind !== 'bond' || !nat) return false;
       const bi = bondIndex(end.atoms[0], end.atoms[1]);
@@ -1602,7 +1606,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
         const meet = (p: Pt) => (meetAt ? Math.max(0, dist(p, meetAt) - MEET * L) * 60 : 0);
         for (const t of fractions) for (const off of offsets) {
           const p: Pt = [a[0] + dx * t - dy / len * off, a[1] + dy * t + dx / len * off];
-          out.push({p, tag: `gap:${t}:${off}`, t, tm: .5, ex: 0, pen: Math.abs(t - .5) * 60 + meet(p) + aim(p, side)});
+          out.push({p, tag: `gap:${t}:${off}`, t, tm: .5, ex: 0, pen: Math.abs(t - .5) * 60 + (pairFirst && Math.abs(t - .5) > .1 ? 1e5 : 0) + meet(p) + aim(p, side)});
         }
         if (meetAt) for (const r of [.06, .08, .1]) for (const ang of radial(16)) {
           const p: Pt = [meetAt[0] + r * L * Math.cos(ang), meetAt[1] + r * L * Math.sin(ang)];

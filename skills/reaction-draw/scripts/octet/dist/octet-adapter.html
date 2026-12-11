@@ -10300,6 +10300,7 @@ function routeArrows(mol, ctx, job, seats = []) {
     }
   }
   for (const req of requests) {
+    const pairFirst = req.electrons === 1 && req.snk.kind === "gap" && requests.some((q) => q !== req && q.electrons === 1 && q.snk.kind === "gap" && req.snk.atoms.every((i) => q.snk.atoms.includes(i)) && !done.some((d) => d.req === q));
     const offMiddle = (end, nat) => {
       if (end.kind !== "bond" || !nat) return false;
       const bi = bondIndex(end.atoms[0], end.atoms[1]);
@@ -10513,7 +10514,7 @@ function routeArrows(mol, ctx, job, seats = []) {
           const meet2 = (p) => meetAt ? Math.max(0, dist(p, meetAt) - MEET * L) * 60 : 0;
           for (const t of fractions) for (const off of offsets) {
             const p = [a[0] + dx * t - dy / len3 * off, a[1] + dy * t + dx / len3 * off];
-            out.push({ p, tag: `gap:${t}:${off}`, t, tm: 0.5, ex: 0, pen: Math.abs(t - 0.5) * 60 + meet2(p) + aim(p, side) });
+            out.push({ p, tag: `gap:${t}:${off}`, t, tm: 0.5, ex: 0, pen: Math.abs(t - 0.5) * 60 + (pairFirst && Math.abs(t - 0.5) > 0.1 ? 1e5 : 0) + meet2(p) + aim(p, side) });
           }
           if (meetAt) for (const r of [0.06, 0.08, 0.1]) for (const ang of radial(16)) {
             const p = [meetAt[0] + r * L * Math.cos(ang), meetAt[1] + r * L * Math.sin(ang)];
