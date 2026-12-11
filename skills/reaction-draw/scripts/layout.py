@@ -1622,6 +1622,9 @@ class Layout(object):
         out = []
         for ar in self.panels[self.pidx[self.sp[sid]['panel']]]['arrows']:
             t, e = ar['from'], ar['to']      # the head's atom (a forming bond lists both its atoms as members)
+            far = [x for x in e.get('members') or [] if not (x.get('sid') == t.get('sid') and x.get('atom') in (t.get('atom'), t.get('atom2')))]
+            if len(far) == 1:                # a bond the tail's atom forms, whichever atom it lists first: its partner
+                e = far[0]
             if not t.get('members') and t.get('sid') == sid and e.get('sid') == sid and e.get('atom2') is None \
                     and e.get('atom') in mol.idx and t.get('atom') in mol.idx and t.get('atom2') in (None, *mol.idx):
                 out.append(([m for m in (t['atom'], t.get('atom2')) if m is not None], e['atom']))
