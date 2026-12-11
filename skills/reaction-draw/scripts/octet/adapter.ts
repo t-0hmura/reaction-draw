@@ -658,7 +658,8 @@ function placeCharges(mol: any, ctx: Ctx, job: any, only?: number): {rows: any[]
         return dx || dy ? Math.hypot(dx, dy) : -Math.min(c[0] - b[0], b[2] - c[0], c[1] - b[1], b[3] - c[1]);
       };
       const gap = (j: number) => pcs[j].length ? Math.min(...pcs[j].map((p) => pg(p.ink))) - Rout : dist(c, px[j]) - Rout;
-      const own = gap(i), other = Math.min(...px.map((_, j) => j === i ? Infinity : gap(j)));
+      // other atoms, and the captions (residue names) that check_rules.det_charge_own_atom measures too
+      const own = gap(i), other = Math.min(...px.map((_, j) => j === i ? Infinity : gap(j)), ...capBoxes.map((b) => pg(b) - Rout));
       const symbols = pcs[i].filter((p) => !p.sign && p.text === mol.atoms[i].label);
       const symbol = symbols.length ? symbols.reduce((a, b) => boxDist(px[i], a.ink) < boxDist(px[i], b.ink) ? a : b).ink : null;
       // Match the saved-drawing check's whole hydrogen tail, not just its separate glyphs.

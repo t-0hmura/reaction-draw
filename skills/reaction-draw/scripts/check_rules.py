@@ -1762,6 +1762,9 @@ def det_charge_own_atom(f):
             return math.hypot(ctr[0] - f.xy(x)[0], ctr[1] - f.xy(x)[1]) - r
         own = gap_to(ref)
         others = sorted((gap_to(x), x) for x in f.atoms if x != ref)
+        residues = {r for r, _ in f.residue_atoms()}
+        others = sorted(others + [(pt_box_gap(ctr, box) - r, '%s (%s)' % (o, t)) for o, k, t, box in f.texts()
+                                  if k == 'text' and o in residues and o != ref])     # a residue name beside it
         if others and others[0][0] < own:
             out.append('%s: the circle is nearer to %s (%.1f pt) than to its own atom (%.1f pt)' % (ref, others[0][1], others[0][0], own))
             continue

@@ -9597,7 +9597,7 @@ function placeCharges(mol, ctx, job, only) {
         return dx || dy ? Math.hypot(dx, dy) : -Math.min(c[0] - b[0], b[2] - c[0], c[1] - b[1], b[3] - c[1]);
       };
       const gap = (j) => pcs[j].length ? Math.min(...pcs[j].map((p) => pg(p.ink))) - Rout : dist(c, px[j]) - Rout;
-      const own = gap(i), other = Math.min(...px.map((_, j) => j === i ? Infinity : gap(j)));
+      const own = gap(i), other = Math.min(...px.map((_, j) => j === i ? Infinity : gap(j)), ...capBoxes.map((b) => pg(b) - Rout));
       const symbols = pcs[i].filter((p) => !p.sign && p.text === mol.atoms[i].label);
       const symbol2 = symbols.length ? symbols.reduce((a, b) => boxDist(px[i], a.ink) < boxDist(px[i], b.ink) ? a : b).ink : null;
       const box = base.label[i], tail = !box || !symbol2 ? null : box[2] - symbol2[2] > 2 * ctx.pt ? [symbol2[2], box[1], box[2], box[3]] : symbol2[0] - box[0] > 2 * ctx.pt ? [box[0], box[1], symbol2[0], box[3]] : null;
