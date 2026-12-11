@@ -10768,6 +10768,7 @@ function routeArrows(mol, ctx, job, seats = []) {
             if (meetAt && dist(e.p, meetAt) > R.MEET_BONDS * L) broken.push("fishhook heads apart");
             if (s.fail || e.fail) broken.push("end off the middle of its bond");
             if (e.atom !== void 0 && !ownHook && headDev > R.HEAD_BESIDE_DEG) broken.push("head beside its atom");
+            if (e.atom !== void 0 && box && pcs[e.atom].some((q) => !q.sign) && rayBox(e.p, uHead, box) === null && boxDist(e.p, box) > R.HEAD_AIM_REACH_PT * ctx.pt && headDev > R.HEAD_AIM_DEG) broken.push("head points away");
             if (e.atom !== void 0 && !ownHook && headPoly) {
               const lines2 = mol.bonds.map((b, bi) => b.type !== HBOND2 && b.atoms.includes(e.atom) ? drawnLines(bi) : []).flat();
               let g = 1e9;

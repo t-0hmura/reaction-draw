@@ -1267,8 +1267,8 @@ HEAD_BESIDE_DEG = RULES['HEAD_BESIDE_DEG'] # degrees: a head at an atom points w
 HOOK_DEV_MAX = RULES['HOOK_DEV_MAX'] # degrees: a bond's electrons onto its own atom reach it within this of the bond's direction
 BOND_END_OFF = RULES['BOND_END_OFF']  # an arrow's tail or head at a bond lies within this (fraction of the drawn line) of its middle
 MEET_BONDS = RULES['MEET_BONDS'] # the tips of the two fishhooks of one forming bond end within this (bond lengths) of each other
-HEAD_AIM_DEG = 90     # an arrow head that stops HEAD_AIM_REACH_PT or more from the symbol it ends at points within
-HEAD_AIM_REACH_PT = 3.5   # this of the symbol's middle (a nearer head may arrive from the side)
+HEAD_AIM_DEG = RULES['HEAD_AIM_DEG'] # an arrow head that stops HEAD_AIM_REACH_PT or more from the symbol it ends at points
+HEAD_AIM_REACH_PT = RULES['HEAD_AIM_REACH_PT'] # within this of the symbol's middle (a nearer head may arrive from the side)
 HEAD_REACH_PT = 5.0   # an arrow head ends within this of the symbol of the atom it points at
 BARE_HEAD_REACH = 0.25   # bond lengths: an arrow head ends within this of a bare vertex it points at
 

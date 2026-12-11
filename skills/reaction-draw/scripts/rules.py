@@ -21,6 +21,8 @@ RULES = {
     'CROSS_TEXT_PT': 2.0,            # with no letter within this of the crossing
     'HEAD_BOND_PT': 1.0,             # a head at an atom stays this clear of that atom's own bonds
     'HEAD_BESIDE_DEG': 45,           # a head at an atom points within this of the middle of its symbol
+    'HEAD_AIM_DEG': 90,              # a head that stops HEAD_AIM_REACH_PT or more short of its atom's symbol points
+    'HEAD_AIM_REACH_PT': 3.5,        # within HEAD_AIM_DEG of the symbol's middle (a nearer head may arrive from the side)
     'HOOK_DEV_MAX': 70,              # a bond's electrons onto its own atom reach it within this of the bond's direction
     'BOND_END_OFF': 0.25,            # an arrow's tail or head at a bond lies within this (fraction of the drawn line)
                                      # of its middle

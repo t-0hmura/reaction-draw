@@ -1884,6 +1884,9 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
         if (meetAt && dist(e.p, meetAt) > R.MEET_BONDS * L) broken.push('fishhook heads apart');            // electron_flow
         if (s.fail || e.fail) broken.push('end off the middle of its bond');                              // arrows_ends
         if (e.atom !== undefined && !ownHook && headDev > R.HEAD_BESIDE_DEG) broken.push('head beside its atom'); // _head_beside
+        // a head that stops short of its atom's letters and points away from them reaches no atom, own hooks included
+        if (e.atom !== undefined && box && pcs[e.atom].some((q) => !q.sign) && rayBox(e.p, uHead, box) === null
+            && boxDist(e.p, box) > R.HEAD_AIM_REACH_PT * ctx.pt && headDev > R.HEAD_AIM_DEG) broken.push('head points away'); // arrows_ends
         if (e.atom !== undefined && !ownHook && headPoly) {                                               // _head_on_bond
           const lines = mol.bonds.map((b: any, bi: number) => (b.type !== HBOND && b.atoms.includes(e.atom) ? drawnLines(bi) : [])).flat();
           let g = 1e9;
