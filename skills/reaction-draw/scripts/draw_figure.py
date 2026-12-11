@@ -559,9 +559,9 @@ SETTLE_CHECKS = ('overlap_text_bond', 'overlap_text_text', 'overlap_arrow_bond',
 SPACING_CHECKS = ('overlap_text_text', 'overlap_text_bond', 'overlap_charge')
 FIRST_RANKS = (3, 7)     # settle's next layouts scored for the panels the first drawing names: ranks 1-3, then 4-7 for
                          # the panels still failing a check
-GAP_MARGINS = (0.1, 0.35, 0.6)   # bonds asked beyond the shortfall the drawing showed for two molecules closer than half a
-                                 # bond, one layout each (settle's estimate of the letters may differ from the drawing by
-                                 # more than the shortfall)
+GAP_MARGINS = (0.1, 0.2, 0.35, 0.6)   # bonds asked beyond the shortfall the drawing showed for two molecules closer
+                                      # than half a bond, one layout each (settle's estimate of the letters may differ from
+                                      # the drawing by more than the shortfall)
 SECOND_ROUNDS = 2        # rounds of structural candidates (the layout search, a branch or a molecule moved) after those
 SECOND_SIZE = 8          # candidates scored in one such round, taken from the three makers in turn
 

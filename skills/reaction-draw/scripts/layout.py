@@ -171,7 +171,8 @@ def shape_defects(mol, xy, ts=False, excused=(), polymer=False):
     SHAPE_CHAIN_DEG off 120 (at an atom off rings with two or three drawn bonds, not linear, no metal next to it, not in a
     repeat unit, not excused in the input), a ring angle more than SHAPE_RING_DEG off the regular polygon's, a ring atom
     whose ring bonds stand SHAPE_STRAIGHT_DEG or straighter, and two bonds of one atom closer than SHAPE_OVERLAP_DEG.  A
-    transition state is held to the last two only (its partial bonds are often drawn in perspective)."""
+    transition state is held to the straight ring atom only (its partial bonds are often drawn in perspective, a forming
+    bond close beside a ring bond)."""
     from iupac_features import METALS
     drawn = [i for i in range(mol.n) if mol.map[i] in xy and not mol.atoms[i].get('hidden_h')]
     on = set(drawn)
@@ -183,7 +184,7 @@ def shape_defects(mol, xy, ts=False, excused=(), polymer=False):
     out = []
     for i in drawn:
         ds = [towards(i, j) for j in nbrs[i]]
-        if any(adiff(ds[a], ds[b]) < SHAPE_OVERLAP_DEG for a in range(len(ds)) for b in range(a + 1, len(ds))):
+        if not ts and any(adiff(ds[a], ds[b]) < SHAPE_OVERLAP_DEG for a in range(len(ds)) for b in range(a + 1, len(ds))):
             out.append(('overlap', mol.map[i], min(adiff(ds[a], ds[b]) for a in range(len(ds)) for b in range(a + 1, len(ds)))))
         if ts or polymer or mol.in_ring[i] or len(ds) not in (2, 3) or mol.is_linear(i) or mol.atoms[i]['dummy'] \
                 or mol.atoms[i]['symbol'] in METALS or mol.map[i] in excused \
@@ -2354,11 +2355,9 @@ class Layout(object):
                 for m in todo:
                     pos[m] = shape[m]
                 break
-        if any(abs(dist(pos[mol.map[i]], pos[mol.map[j]]) - 1.0) > 0.45 for i, j in map(tuple, mol.order)) \
-                and (not mol.sp.get('ts') or shape_defects(mol, pos, ts=True)):
+        if not mol.sp.get('ts') and any(abs(dist(pos[mol.map[i]], pos[mol.map[j]]) - 1.0) > 0.45 for i, j in map(tuple, mol.order)):
             # a bond formed between atoms that were far apart (a rearrangement): draw the molecule anew and lay it over
-            # the reference by the atoms whose neighbors did not change (a transition state, whose partial bonds may
-            # stand long, only when the kept places stand a ring straight or two bonds on each other)
+            # the reference by the atoms whose neighbors did not change
             kept = [m for m in common if m not in reacting]
             return self.keep_ez(sid, self.keep_sides(sid, rmol, self.refit(sid, {m: ref[m] for m in (kept if len(kept) >= 2 else common)})))
         return self.keep_ez(sid, self.keep_sides(sid, rmol, pos))
