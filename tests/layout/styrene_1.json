@@ -1,0 +1,353 @@
+{
+ "format": 2,
+ "name": "styrene_AIBN_radical_polymerization",
+ "source": "Standard textbook mechanism of AIBN-initiated free-radical polymerization of styrene",
+ "panels": [
+  {
+   "id": "A",
+   "title": "Initiation (1): AIBN homolysis",
+   "species": [
+    {
+     "id": "aibn",
+     "smiles": "[*:11][C:1]([CH3:12])([CH3:13])/[N:2]=[N:3]/[C:4]([CH3:15])([CH3:16])[*:14]",
+     "abbrev": {
+      "11": "CN",
+      "14": "CN"
+     },
+     "rotate": 30
+    }
+   ],
+   "arrows": [
+    {
+     "id": "a1",
+     "from": "aibn:1-2",
+     "to": "aibn:1",
+     "electrons": 1
+    },
+    {
+     "id": "a2",
+     "from": "aibn:1-2",
+     "to": [
+      "aibn:2",
+      "aibn:3"
+     ],
+     "electrons": 1
+    },
+    {
+     "id": "a3",
+     "from": "aibn:4-3",
+     "to": [
+      "aibn:2",
+      "aibn:3"
+     ],
+     "electrons": 1
+    },
+    {
+     "id": "a4",
+     "from": "aibn:4-3",
+     "to": "aibn:4",
+     "electrons": 1
+    }
+   ]
+  },
+  {
+   "id": "B",
+   "title": "Two 2-cyanoprop-2-yl radicals + N_{2}",
+   "species": [
+    {
+     "id": "rad",
+     "smiles": "[*:11][C:1]([CH3:12])[CH3:13]",
+     "abbrev": {
+      "11": "CN"
+     },
+     "radicals": {
+      "1": 1
+     }
+    },
+    {
+     "id": "n2",
+     "smiles": "[N:2]#[N:3]"
+    },
+    {
+     "id": "rad2",
+     "smiles": "[*:14][C:4]([CH3:15])[CH3:16]",
+     "abbrev": {
+      "14": "CN"
+     },
+     "radicals": {
+      "4": 1
+     }
+    }
+   ]
+  },
+  {
+   "id": "C",
+   "title": "Initiation (2): addition to styrene",
+   "species": [
+    {
+     "id": "rad",
+     "smiles": "[*:11][C:1]([CH3:12])[CH3:13]",
+     "abbrev": {
+      "11": "CN"
+     },
+     "radicals": {
+      "1": 1
+     }
+    },
+    {
+     "id": "sty",
+     "smiles": "[CH2:21]=[CH:22][*:23]",
+     "abbrev": {
+      "23": "Ph"
+     }
+    }
+   ],
+   "arrows": [
+    {
+     "id": "b1",
+     "from": "rad:1",
+     "to": [
+      "rad:1",
+      "sty:21"
+     ],
+     "electrons": 1
+    },
+    {
+     "id": "b2",
+     "from": "sty:21=22",
+     "to": [
+      "rad:1",
+      "sty:21"
+     ],
+     "electrons": 1
+    },
+    {
+     "id": "b3",
+     "from": "sty:21=22",
+     "to": "sty:22",
+     "electrons": 1
+    }
+   ]
+  },
+  {
+   "id": "D",
+   "title": "Benzylic radical",
+   "species": [
+    {
+     "id": "adduct",
+     "smiles": "[*:11][C:1]([CH3:12])([CH3:13])[CH2:21][CH:22][*:23]",
+     "abbrev": {
+      "11": "CN",
+      "23": "Ph"
+     },
+     "radicals": {
+      "22": 1
+     },
+     "rotate": -30
+    }
+   ]
+  },
+  {
+   "id": "E",
+   "title": "Propagation",
+   "species": [
+    {
+     "id": "chain",
+     "smiles": "[*:30][CH2:31][CH:32][*:33]",
+     "abbrev": {
+      "30": "R",
+      "33": "Ph"
+     },
+     "radicals": {
+      "32": 1
+     }
+    },
+    {
+     "id": "mono",
+     "smiles": "[CH2:41]=[CH:42][*:43]",
+     "abbrev": {
+      "43": "Ph"
+     }
+    }
+   ],
+   "arrows": [
+    {
+     "id": "c1",
+     "from": "chain:32",
+     "to": [
+      "chain:32",
+      "mono:41"
+     ],
+     "electrons": 1
+    },
+    {
+     "id": "c2",
+     "from": "mono:41=42",
+     "to": [
+      "chain:32",
+      "mono:41"
+     ],
+     "electrons": 1
+    },
+    {
+     "id": "c3",
+     "from": "mono:41=42",
+     "to": "mono:42",
+     "electrons": 1
+    }
+   ]
+  },
+  {
+   "id": "F",
+   "title": "Chain longer by one unit",
+   "species": [
+    {
+     "id": "longer",
+     "smiles": "[*:30][CH2:31][CH:32]([*:33])[CH2:41][CH:42][*:43]",
+     "abbrev": {
+      "30": "R",
+      "33": "Ph",
+      "43": "Ph"
+     },
+     "radicals": {
+      "42": 1
+     },
+     "expected_stereo": {
+      "32": "unspecified"
+     }
+    }
+   ]
+  },
+  {
+   "id": "G",
+   "title": "Termination by combination",
+   "species": [
+    {
+     "id": "left",
+     "smiles": "[*:50][CH2:51][CH:52][*:53]",
+     "abbrev": {
+      "50": "R",
+      "53": "Ph"
+     },
+     "radicals": {
+      "52": 1
+     }
+    },
+    {
+     "id": "right",
+     "smiles": "[*:60][CH2:61][CH:62][*:63]",
+     "abbrev": {
+      "60": "R′",
+      "63": "Ph"
+     },
+     "radicals": {
+      "62": 1
+     },
+     "flip": "x"
+    }
+   ],
+   "arrows": [
+    {
+     "id": "d1",
+     "from": "left:52",
+     "to": [
+      "left:52",
+      "right:62"
+     ],
+     "electrons": 1
+    },
+    {
+     "id": "d2",
+     "from": "right:62",
+     "to": [
+      "left:52",
+      "right:62"
+     ],
+     "electrons": 1
+    }
+   ]
+  },
+  {
+   "id": "H",
+   "title": "Dead polymer chain",
+   "species": [
+    {
+     "id": "dead",
+     "smiles": "[*:50][CH2:51][CH:52]([*:53])[CH:62]([*:63])[CH2:61][*:60]",
+     "abbrev": {
+      "50": "R",
+      "53": "Ph",
+      "60": "R′",
+      "63": "Ph"
+     },
+     "expected_stereo": {
+      "52": "unspecified",
+      "62": "unspecified"
+     }
+    }
+   ]
+  },
+  {
+   "id": "I",
+   "title": "Polystyrene (repeating unit)",
+   "species": [
+    {
+     "id": "ps",
+     "smiles": "[*:90][CH2:71][CH:72]([*:73])[*:91]",
+     "abbrev": {
+      "73": "Ph"
+     },
+     "polymer": {
+      "left": 90,
+      "right": 91
+     },
+     "expected_stereo": {
+      "72": "unspecified"
+     }
+    }
+   ]
+  }
+ ],
+ "rows": [
+  [
+   "A",
+   "B"
+  ],
+  [
+   "C",
+   "D"
+  ],
+  [
+   "E",
+   "F"
+  ],
+  [
+   "G",
+   "H",
+   "I"
+  ]
+ ],
+ "expected_stereo": {
+  "A.aibn:2=3": "E"
+ },
+ "reaction_arrows": [
+  {
+   "from": "A",
+   "to": "B",
+   "above": "Δ"
+  },
+  {
+   "from": "C",
+   "to": "D"
+  },
+  {
+   "from": "E",
+   "to": "F",
+   "above": "repeat"
+  },
+  {
+   "from": "G",
+   "to": "H"
+  }
+ ]
+}

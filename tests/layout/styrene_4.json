@@ -1,0 +1,224 @@
+{
+  "format": 2,
+  "name": "styrene_aibn_radical_polymerization",
+  "source": "Standard textbook mechanism for AIBN-initiated free-radical polymerization of styrene; no single source figure specified.",
+  "panels": [
+    {
+      "id": "D",
+      "title": "Initiator decomposition",
+      "species": [
+        {
+          "id": "aibn",
+          "smiles": "[CH3:1][C:2]([CH3:3])([C:4]#[N:5])[N:6]=[N:7][C:8]([CH3:9])([CH3:10])[C:11]#[N:12]"
+        }
+      ],
+      "arrows": [
+        {
+          "id": "D1",
+          "from": "aibn:2-6",
+          "to": "aibn:2",
+          "electrons": 1
+        },
+        {
+          "id": "D2",
+          "from": "aibn:2-6",
+          "to": [
+            "aibn:6",
+            "aibn:7"
+          ],
+          "electrons": 1
+        },
+        {
+          "id": "D3",
+          "from": "aibn:7-8",
+          "to": "aibn:8",
+          "electrons": 1
+        },
+        {
+          "id": "D4",
+          "from": "aibn:7-8",
+          "to": [
+            "aibn:6",
+            "aibn:7"
+          ],
+          "electrons": 1
+        }
+      ]
+    },
+    {
+      "id": "I",
+      "title": "Initiation",
+      "species": [
+        {
+          "id": "initrad",
+          "smiles": "[C:2]([CH3:1])([CH3:3])([C:4]#[N:5])",
+          "radicals": {
+            "2": 1
+          }
+        },
+        {
+          "id": "styrene1",
+          "smiles": "[CH2:13]=[CH:14][c:15]1[cH:16][cH:17][cH:18][cH:19][cH:20]1"
+        },
+        {
+          "id": "secondrad",
+          "smiles": "[C:8]([CH3:9])([CH3:10])([C:11]#[N:12])",
+          "radicals": {
+            "8": 1
+          }
+        },
+        {
+          "id": "n2",
+          "smiles": "[N:6]#[N:7]"
+        }
+      ],
+      "arrows": [
+        {
+          "id": "I1",
+          "from": "initrad:2",
+          "to": [
+            "initrad:2",
+            "styrene1:13"
+          ],
+          "electrons": 1
+        },
+        {
+          "id": "I2",
+          "from": "styrene1:13=14",
+          "to": "styrene1:14",
+          "electrons": 1
+        }
+      ]
+    },
+    {
+      "id": "P",
+      "title": "Propagation",
+      "species": [
+        {
+          "id": "chain1",
+          "smiles": "[C:2]([CH3:1])([CH3:3])([C:4]#[N:5])[CH2:13][CH:14]([c:15]1[cH:16][cH:17][cH:18][cH:19][cH:20]1)",
+          "radicals": {
+            "14": 1
+          }
+        },
+        {
+          "id": "styrene2",
+          "smiles": "[CH2:21]=[CH:22][c:23]1[cH:24][cH:25][cH:26][cH:27][cH:28]1"
+        },
+        {
+          "id": "secondrad",
+          "smiles": "[C:8]([CH3:9])([CH3:10])([C:11]#[N:12])",
+          "radicals": {
+            "8": 1
+          }
+        },
+        {
+          "id": "n2",
+          "smiles": "[N:6]#[N:7]"
+        }
+      ],
+      "arrows": [
+        {
+          "id": "P1",
+          "from": "chain1:14",
+          "to": [
+            "chain1:14",
+            "styrene2:21"
+          ],
+          "electrons": 1
+        },
+        {
+          "id": "P2",
+          "from": "styrene2:21=22",
+          "to": "styrene2:22",
+          "electrons": 1
+        }
+      ]
+    },
+    {
+      "id": "T",
+      "title": "Termination by combination",
+      "species": [
+        {
+          "id": "chain1",
+          "smiles": "[C:2]([CH3:1])([CH3:3])([C:4]#[N:5])[CH2:13][CH:14]([c:15]1[cH:16][cH:17][cH:18][cH:19][cH:20]1)[CH2:21][CH:22]([c:23]1[cH:24][cH:25][cH:26][cH:27][cH:28]1)",
+          "radicals": {
+            "22": 1
+          }
+        },
+        {
+          "id": "otherchain",
+          "smiles": "[*:90][CH2:31][CH:32]([c:33]1[cH:34][cH:35][cH:36][cH:37][cH:38]1)",
+          "abbrev": {
+            "90": "R"
+          },
+          "radicals": {
+            "32": 1
+          }
+        },
+        {
+          "id": "n2",
+          "smiles": "[N:6]#[N:7]"
+        }
+      ],
+      "arrows": [
+        {
+          "id": "T1",
+          "from": "chain1:22",
+          "to": [
+            "chain1:22",
+            "otherchain:32"
+          ],
+          "electrons": 1
+        },
+        {
+          "id": "T2",
+          "from": "otherchain:32",
+          "to": [
+            "chain1:22",
+            "otherchain:32"
+          ],
+          "electrons": 1
+        }
+      ]
+    },
+    {
+      "id": "F",
+      "title": "Coupled polystyryl chains",
+      "species": [
+        {
+          "id": "coupled",
+          "smiles": "[C:2]([CH3:1])([CH3:3])([C:4]#[N:5])[CH2:13][CH:14]([c:15]1[cH:16][cH:17][cH:18][cH:19][cH:20]1)[CH2:21][CH:22]([c:23]1[cH:24][cH:25][cH:26][cH:27][cH:28]1)[CH:32]([c:33]1[cH:34][cH:35][cH:36][cH:37][cH:38]1)[CH2:31][*:90]",
+          "abbrev": {
+            "90": "R"
+          }
+        }
+      ]
+    }
+  ],
+  "reaction_arrows": [
+    {
+      "from": "D",
+      "to": "I",
+      "above": "heat"
+    },
+    {
+      "from": "I",
+      "to": "P"
+    },
+    {
+      "from": "P",
+      "to": "T"
+    },
+    {
+      "from": "T",
+      "to": "F"
+    }
+  ],
+  "expected_stereo": {
+    "T.chain1:14": "unspecified",
+    "F.coupled:14": "unspecified",
+    "F.coupled:22": "unspecified",
+    "F.coupled:32": "unspecified"
+  }
+}

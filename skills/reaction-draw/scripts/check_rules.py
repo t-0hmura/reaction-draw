@@ -396,6 +396,7 @@ class Figure(object):
         self.unrouted = {m[1] for problem in (report or {}).get('problems', [])
                          if (m := re.fullmatch(r'arrow (\S+): no route found', problem)) and m[1] not in reported}
         self.report = self._norm_report(report or {})
+        self.problems = list((report or {}).get('problems', []))        # the backend's own notes on routes it could not keep clean
         self.routes = {r.get('id'): r for r in (report or {}).get('routes', [])}   # the router's own measures, by arrow
         self.reload = self._norm_reload(reload or {})
         self.svg_text = svg_text
@@ -3741,7 +3742,38 @@ def run_checks(f, input_only=False):
     failed = [n for n in DETECTORS if not res[n]['ok']]
     return {'figure': f.name, 'features': sorted(f.features), 'applicable': applicable,
             'not_applicable': [n for n in DETECTORS if n not in applicable],
-            'checks': res, 'ok': not failed, 'failed': failed, 'tables': tables}
+            'checks': res, 'ok': not failed, 'failed': failed, 'tables': tables,
+            'signals': [] if input_only else layout_signals(f, res, angles_rows)}
+
+
+SIGNAL_ANGLE = 30.0     # degrees off 120 beyond which a chain angle counts as a layout defect (the checks only warn from ANGLE_TOL;
+                        # 30 itself is the script's own 30-degree turn, a layout the retries may choose)
+
+
+def layout_signals(f, res, angles_rows=()):
+    """Layout defects the checks pass with a warning at most, which the layout search still removes when it can:
+    an arrow within ARROW_CLEAR_BOND of other ink (arrows_clear), an arrow whose best route breaks a rule the checks
+    judge (the backend's "no route keeps every rule", or "no route found"), and a chain angle more than SIGNAL_ANGLE off
+    120 degrees at an atom with no metal neighbour, outside a repeat unit and not excused in the input.  A local arrow
+    kept on its proper side across its own atom's bond (an overlap_arrow_bond warning "at its own atom") is not one.
+    Returns [(kind, arrow id or atom ref, size)]: the gap in pt for arrows_clear, 1 for a route, the degrees off."""
+    from iupac_features import METALS
+    out = []
+    for w in res.get('arrows_clear', {}).get('warnings', []):
+        m = re.match(r'arrow (\S+): ([0-9.]+) pt from ', w)
+        if m:
+            out.append(('arrows_clear', m[1], float(m[2])))
+    own = ' '.join(w for w in res.get('overlap_arrow_bond', {}).get('warnings', []) if ' at its own atom ' in w)
+    for p in getattr(f, 'problems', []):
+        m = re.fullmatch(r'arrow (\S+): (?:no route keeps every rule \(.*\)|no route found)', p)
+        if m and not re.search(r'(?<![\w.:-])%s(?![\w.-])' % re.escape(m[1]), own):
+            out.append(('route', m[1], 1.0))
+    poly = {end.rsplit(':', 1)[0] for end in _polymer_crossing_refs(f)}
+    for ref, _, dev in angles_rows:
+        if dev > SIGNAL_ANGLE and f.exceptions.get(ref) is None and ref.rsplit(':', 1)[0] not in poly \
+                and not any(f.atoms[n]['el'] in METALS for n in f.nbrs.get(ref, ())):
+            out.append(('chain_angle', ref, round(dev, 1)))
+    return out
 
 
 # ------------------------------------------------------------------------------------------ command line

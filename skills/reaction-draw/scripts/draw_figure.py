@@ -1762,7 +1762,8 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
         result = check_rules.run_checks(fig)
         # the first drawing's verdict, before any automatic fix: how far the layout alone got
         first_drawing = {'failed': list(result['failed']),
-                         'findings': {n: result['checks'][n]['findings'] for n in result['failed']}}
+                         'findings': {n: result['checks'][n]['findings'] for n in result['failed']},
+                         'signals': list(result.get('signals', []))}
         short, hooks_fig = {}, None
         if native_backend:
             retry_counts['retry_short_hooks'] = {'draws': 0}

@@ -1,0 +1,99 @@
+{
+  "format": 2,
+  "name": "chymotrypsin_peptide_hydrolysis",
+  "source": "Standard textbook mechanism for chymotrypsin-catalyzed peptide-bond hydrolysis; catalytic residues Ser195, His57, Asp102 and Gly193 oxyanion-hole donor shown.",
+  "expected_stereo": {"tet1:2": "unspecified", "tet2:2": "unspecified"},
+  "rows": [["A", "B", "C"], ["D", "E"]],
+  "panels": [
+    {
+      "id": "A",
+      "title": "Acylation: attack",
+      "species": [
+        {"id": "pep", "smiles": "[CH3:1][C:2](=[O:3])[NH:4][C:5](=[O:6])[*:7]", "abbrev": {"7": "P1′"}},
+        {"id": "ser", "smiles": "[*:30][CH2:31][O:32][H:33]", "residue": {"30": "Ser195"}},
+        {"id": "his", "smiles": "[*:20][CH2:21][C:22]1=[CH:23][N:24]=[CH:25][NH:26]1", "residue": {"20": "His57"}},
+        {"id": "asp", "smiles": "[*:40][CH2:41][C:43](=[O:44])[O-:45]", "residue": {"40": "Asp102"}},
+        {"id": "gly", "smiles": "[*:50][NH:51][C:52](=[O:53])[*:54]", "residue": {"50": "Gly193"}, "cut": [54]}
+      ],
+      "hbonds": [["gly:51", "pep:3"], ["his:26", "asp:45"]],
+      "arrows": [
+        {"id": "A1", "from": "his:24", "to": "ser:33"},
+        {"id": "A2", "from": "ser:32-33", "to": "ser:32"},
+        {"id": "A3", "from": "ser:32", "to": "pep:2"},
+        {"id": "A4", "from": "pep:2=3", "to": "pep:3"}
+      ]
+    },
+    {
+      "id": "B",
+      "title": "Oxyanion-hole-stabilized TI",
+      "species": [
+        {"id": "tet1", "smiles": "[CH3:1][C:2]([O-:3])([NH:4][C:5](=[O:6])[*:7])[O:32][CH2:31][*:30]", "abbrev": {"7": "P1′", "30": "Ser195"}},
+        {"id": "his", "smiles": "[*:20][CH2:21][C:22]1=[CH:23][N+:24]([H:33])=[CH:25][NH:26]1", "residue": {"20": "His57"}},
+        {"id": "asp", "smiles": "[*:40][CH2:41][C:43](=[O:44])[O-:45]", "residue": {"40": "Asp102"}},
+        {"id": "gly", "smiles": "[*:50][NH:51][C:52](=[O:53])[*:54]", "residue": {"50": "Gly193"}, "cut": [54]}
+      ],
+      "hbonds": [["gly:51", "tet1:3"], ["his:26", "asp:45"]],
+      "arrows": [
+        {"id": "B1", "from": "tet1:3", "to": "tet1:2-3"},
+        {"id": "B2", "from": "tet1:2-4", "to": "tet1:4"},
+        {"id": "B3", "from": "his:24-33", "to": "his:24"},
+        {"id": "B4", "from": "tet1:4", "to": "his:33"}
+      ]
+    },
+    {
+      "id": "C",
+      "title": "Acyl-enzyme + amine",
+      "species": [
+        {"id": "acyl", "smiles": "[CH3:1][C:2](=[O:3])[O:32][CH2:31][*:30]", "abbrev": {"30": "Ser195"}},
+        {"id": "amine", "smiles": "[H:33][NH:4][C:5](=[O:6])[*:7]", "abbrev": {"7": "P1′"}},
+        {"id": "his", "smiles": "[*:20][CH2:21][C:22]1=[CH:23][N:24]=[CH:25][NH:26]1", "residue": {"20": "His57"}},
+        {"id": "asp", "smiles": "[*:40][CH2:41][C:43](=[O:44])[O-:45]", "residue": {"40": "Asp102"}},
+        {"id": "gly", "smiles": "[*:50][NH:51][C:52](=[O:53])[*:54]", "residue": {"50": "Gly193"}, "cut": [54]},
+        {"id": "water", "smiles": "[O:60]([H:61])[H:62]"}
+      ],
+      "hbonds": [["his:26", "asp:45"]],
+      "arrows": [
+        {"id": "C1", "from": "his:24", "to": "water:61"},
+        {"id": "C2", "from": "water:60-61", "to": "water:60"},
+        {"id": "C3", "from": "water:60", "to": "acyl:2"},
+        {"id": "C4", "from": "acyl:2=3", "to": "acyl:3"}
+      ]
+    },
+    {
+      "id": "D",
+      "title": "Deacylation: water attack",
+      "species": [
+        {"id": "tet2", "smiles": "[CH3:1][C:2]([O-:3])([O:32][CH2:31][*:30])[O:60][H:62]", "abbrev": {"30": "Ser195"}},
+        {"id": "his", "smiles": "[*:20][CH2:21][C:22]1=[CH:23][N+:24]([H:61])=[CH:25][NH:26]1", "residue": {"20": "His57"}},
+        {"id": "asp", "smiles": "[*:40][CH2:41][C:43](=[O:44])[O-:45]", "residue": {"40": "Asp102"}},
+        {"id": "gly", "smiles": "[*:50][NH:51][C:52](=[O:53])[*:54]", "residue": {"50": "Gly193"}, "cut": [54]}
+      ],
+      "hbonds": [["gly:51", "tet2:3"], ["his:26", "asp:45"]],
+      "arrows": [
+        {"id": "D1", "from": "tet2:3", "to": "tet2:2-3"},
+        {"id": "D2", "from": "tet2:2-32", "to": "tet2:32"},
+        {"id": "D3", "from": "tet2:32", "to": "his:61"},
+        {"id": "D4", "from": "his:24-61", "to": "his:24"}
+      ]
+    },
+    {
+      "id": "E",
+      "title": "Products + regenerated enzyme",
+      "species": [
+        {"id": "acid", "smiles": "[CH3:1][C:2](=[O:3])[O:60][H:62]"},
+        {"id": "ser", "smiles": "[*:30][CH2:31][O:32][H:61]", "residue": {"30": "Ser195"}},
+        {"id": "his", "smiles": "[*:20][CH2:21][C:22]1=[CH:23][N:24]=[CH:25][NH:26]1", "residue": {"20": "His57"}},
+        {"id": "asp", "smiles": "[*:40][CH2:41][C:43](=[O:44])[O-:45]", "residue": {"40": "Asp102"}},
+        {"id": "gly", "smiles": "[*:50][NH:51][C:52](=[O:53])[*:54]", "residue": {"50": "Gly193"}, "cut": [54]}
+      ],
+      "hbonds": [["his:26", "asp:45"]]
+    }
+  ],
+  "reaction_arrows": [
+    {"from": "A", "to": "B", "above": "addition / proton transfer"},
+    {"from": "B", "to": "C", "above": "collapse / amine release"},
+    {"from": "C", "to": "D", "above": "addition / proton transfer"},
+    {"from": "D", "to": "E", "above": "collapse / enzyme regeneration"}
+  ],
+  "drawing": {"dpi": 600}
+}

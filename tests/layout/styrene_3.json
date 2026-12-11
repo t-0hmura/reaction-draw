@@ -1,0 +1,221 @@
+{
+  "format": 2,
+  "name": "styrene_aibn_radical_polymerization",
+  "source": "Standard textbook free-radical chain polymerization of styrene initiated by AIBN; conventional fishhook electron flow.",
+  "panels": [
+    {
+      "id": "A",
+      "title": "AIBN thermolysis",
+      "species": [
+        {
+          "id": "aibn",
+          "smiles": "[C:1]([CH3:2])([CH3:3])([C:4]#[N:5])[N:6]=[N:7][C:8]([CH3:9])([CH3:10])[C:11]#[N:12]"
+        }
+      ],
+      "arrows": [
+        {
+          "id": "a1",
+          "from": "aibn:1-6",
+          "to": "aibn:1",
+          "electrons": 1
+        },
+        {
+          "id": "a2",
+          "from": "aibn:1-6",
+          "to": "aibn:6",
+          "electrons": 1
+        },
+        {
+          "id": "a3",
+          "from": "aibn:7-8",
+          "to": "aibn:7",
+          "electrons": 1
+        },
+        {
+          "id": "a4",
+          "from": "aibn:7-8",
+          "to": "aibn:8",
+          "electrons": 1
+        }
+      ]
+    },
+    {
+      "id": "B",
+      "title": "Initiation",
+      "species": [
+        {
+          "id": "initL",
+          "smiles": "[C:1]([CH3:2])([CH3:3])[C:4]#[N:5]",
+          "radicals": {
+            "1": 1
+          }
+        },
+        {
+          "id": "n2",
+          "smiles": "[N:6]#[N:7]"
+        },
+        {
+          "id": "initR",
+          "smiles": "[C:8]([CH3:9])([CH3:10])[C:11]#[N:12]",
+          "radicals": {
+            "8": 1
+          }
+        },
+        {
+          "id": "sty",
+          "smiles": "[CH2:20]=[CH:21][c:22]1[cH:23][cH:24][cH:25][cH:26][cH:27]1"
+        }
+      ],
+      "arrows": [
+        {
+          "id": "b1",
+          "from": "initL:1",
+          "to": [
+            "initL:1",
+            "sty:20"
+          ],
+          "electrons": 1
+        },
+        {
+          "id": "b2",
+          "from": "sty:20=21",
+          "to": "sty:21",
+          "electrons": 1
+        }
+      ]
+    },
+    {
+      "id": "C",
+      "title": "Propagation",
+      "species": [
+        {
+          "id": "chain",
+          "smiles": "[*:90][CH2:20][CH:21]([c:22]1[cH:23][cH:24][cH:25][cH:26][cH:27]1)[CH2:30][CH:31]([c:32]1[cH:33][cH:34][cH:35][cH:36][cH:37]1)",
+          "radicals": {
+            "31": 1
+          },
+          "abbrev": {
+            "90": "R"
+          }
+        },
+        {
+          "id": "sty2",
+          "smiles": "[CH2:40]=[CH:41][c:42]1[cH:43][cH:44][cH:45][cH:46][cH:47]1"
+        }
+      ],
+      "arrows": [
+        {
+          "id": "c1",
+          "from": "chain:31",
+          "to": [
+            "chain:31",
+            "sty2:40"
+          ],
+          "electrons": 1
+        },
+        {
+          "id": "c2",
+          "from": "sty2:40=41",
+          "to": "sty2:41",
+          "electrons": 1
+        }
+      ]
+    },
+    {
+      "id": "D",
+      "title": "Termination by combination",
+      "species": [
+        {
+          "id": "left",
+          "smiles": "[*:90][CH2:50][CH:51]([c:52]1[cH:53][cH:54][cH:55][cH:56][cH:57]1)",
+          "radicals": {
+            "51": 1
+          },
+          "xy": {
+            "50": [
+              0,
+              0
+            ]
+          },
+          "abbrev": {
+            "90": "R"
+          }
+        },
+        {
+          "id": "right",
+          "smiles": "[*:91][CH2:60][CH:61]([c:62]1[cH:63][cH:64][cH:65][cH:66][cH:67]1)",
+          "radicals": {
+            "61": 1
+          },
+          "xy": {
+            "60": [
+              5,
+              0
+            ]
+          },
+          "abbrev": {
+            "91": "R"
+          }
+        }
+      ],
+      "arrows": [
+        {
+          "id": "d1",
+          "from": "left:51",
+          "to": [
+            "left:51",
+            "right:61"
+          ],
+          "electrons": 1
+        },
+        {
+          "id": "d2",
+          "from": "right:61",
+          "to": [
+            "left:51",
+            "right:61"
+          ],
+          "electrons": 1
+        }
+      ]
+    },
+    {
+      "id": "E",
+      "title": "Polystyrene",
+      "species": [
+        {
+          "id": "ps",
+          "smiles": "[*:90][CH2:1][CH:2]([c:3]1[cH:4][cH:5][cH:6][cH:7][cH:8]1)[*:91]",
+          "polymer": true
+        }
+      ]
+    }
+  ],
+  "reaction_arrows": [
+    {
+      "from": "A",
+      "to": "B",
+      "above": "\u0394; N\u2082 loss",
+      "summary": true
+    },
+    {
+      "from": "B",
+      "to": "C",
+      "above": "styrene addition"
+    },
+    {
+      "from": "C",
+      "to": "D",
+      "above": "chain growth"
+    },
+    {
+      "from": "D",
+      "to": "E",
+      "above": "combination"
+    }
+  ],
+  "expected_stereo": {
+    "chain:21": "unspecified",
+    "ps:2": "unspecified"
+  }
+}

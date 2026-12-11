@@ -1,0 +1,119 @@
+{
+  "format": 2,
+  "name": "chymotrypsin_peptide_hydrolysis",
+  "source": "Textbook mechanism of chymotrypsin peptide-bond hydrolysis (Ser195-His57-Asp102 triad; oxyanion hole from Gly193 and Ser195 backbone N-H). Generic peptide R-CO-NH-R'. No specific paper figure; proposed mechanism.",
+  "expected_stereo": {"ser:64": "S"},
+  "rows": [["R", "I", "TI1"], ["AE", "TI2", "P"]],
+  "panels": [
+    {
+      "id": "R",
+      "title": "Michaelis complex",
+      "species": [
+        {"id": "sub", "smiles": "[*:5][C:2](=[O:3])[NH:4][*:7]", "abbrev": {"5": "R", "7": "R′"}},
+        {"id": "ser", "smiles": "[*:61][N:62]([H:63])[C@@H:64]([CH2:65][O:66][H:11])[C:68](=[O:69])[*:70]", "cut": [61, 70]},
+        {"id": "gly", "smiles": "[*:41][N:42]([H:43])[CH2:44][C:46](=[O:45])[*:47]", "cut": [41, 47]},
+        {"id": "his", "smiles": "[*:80][CH2:81][C:82]1=[CH:83][N:84]=[CH:85][N:86]1[H:87]", "residue": {"80": "His57"}},
+        {"id": "asp", "smiles": "[*:95][CH2:96][C:97](=[O:98])[O-:99]", "residue": {"95": "Asp102"}}
+      ],
+      "hbonds": [["gly:43", "sub:3"], ["ser:63", "sub:3"], ["his:87", "asp:99"]],
+      "arrows": [
+        {"id": "A1", "from": "his:84", "to": "ser:11"},
+        {"id": "A2", "from": "ser:66-11", "to": "ser:66"}
+      ],
+      "texts": [{"text": "Gly193", "near": "gly:44"}, {"text": "Ser195", "near": "ser:64"}]
+    },
+    {
+      "id": "I",
+      "title": "Ser195 alkoxide",
+      "species": [
+        {"id": "sub", "smiles": "[*:5][C:2](=[O:3])[NH:4][*:7]", "abbrev": {"5": "R", "7": "R′"}},
+        {"id": "ser", "smiles": "[*:61][N:62]([H:63])[C@@H:64]([CH2:65][O-:66])[C:68](=[O:69])[*:70]", "cut": [61, 70]},
+        {"id": "gly", "smiles": "[*:41][N:42]([H:43])[CH2:44][C:46](=[O:45])[*:47]", "cut": [41, 47]},
+        {"id": "his", "smiles": "[*:80][CH2:81][C:82]1=[CH:83][N+:84]([H:11])=[CH:85][N:86]1[H:87]", "residue": {"80": "His57"}},
+        {"id": "asp", "smiles": "[*:95][CH2:96][C:97](=[O:98])[O-:99]", "residue": {"95": "Asp102"}}
+      ],
+      "hbonds": [["gly:43", "sub:3"], ["ser:63", "sub:3"], ["his:87", "asp:99"]],
+      "arrows": [
+        {"id": "A3", "from": "ser:66", "to": "sub:2"},
+        {"id": "A4", "from": "sub:2=3", "to": "sub:3"}
+      ],
+      "texts": [{"text": "Gly193", "near": "gly:44"}, {"text": "Ser195", "near": "ser:64"}]
+    },
+    {
+      "id": "TI1",
+      "title": "Tetrahedral intermediate 1",
+      "species": [
+        {"id": "ser", "smiles": "[*:61][N:62]([H:63])[C@@H:64]([CH2:65][O:66][C:2]([O-:3])([NH:4][*:7])[*:5])[C:68](=[O:69])[*:70]", "cut": [61, 70], "abbrev": {"5": "R", "7": "R′"}, "expected_stereo": {"2": "unspecified"}},
+        {"id": "gly", "smiles": "[*:41][N:42]([H:43])[CH2:44][C:46](=[O:45])[*:47]", "cut": [41, 47]},
+        {"id": "his", "smiles": "[*:80][CH2:81][C:82]1=[CH:83][N+:84]([H:11])=[CH:85][N:86]1[H:87]", "residue": {"80": "His57"}},
+        {"id": "asp", "smiles": "[*:95][CH2:96][C:97](=[O:98])[O-:99]", "residue": {"95": "Asp102"}}
+      ],
+      "hbonds": [["gly:43", "ser:3"], ["ser:63", "ser:3"], ["his:87", "asp:99"]],
+      "arrows": [
+        {"id": "A5", "from": "ser:3", "to": "ser:2-3"},
+        {"id": "A6", "from": "ser:2-4", "to": "ser:4"},
+        {"id": "A7", "from": "ser:4", "to": "his:11"},
+        {"id": "A8", "from": "his:84-11", "to": "his:84"}
+      ],
+      "texts": [{"text": "Gly193", "near": "gly:44"}, {"text": "Ser195", "near": "ser:64"}]
+    },
+    {
+      "id": "AE",
+      "title": "Acyl-enzyme + amine",
+      "species": [
+        {"id": "ser", "smiles": "[*:61][N:62]([H:63])[C@@H:64]([CH2:65][O:66][C:2](=[O:3])[*:5])[C:68](=[O:69])[*:70]", "cut": [61, 70], "abbrev": {"5": "R"}},
+        {"id": "amine", "smiles": "[NH:4]([H:11])[*:7]", "abbrev": {"7": "R′"}},
+        {"id": "gly", "smiles": "[*:41][N:42]([H:43])[CH2:44][C:46](=[O:45])[*:47]", "cut": [41, 47]},
+        {"id": "his", "smiles": "[*:80][CH2:81][C:82]1=[CH:83][N:84]=[CH:85][N:86]1[H:87]", "residue": {"80": "His57"}},
+        {"id": "asp", "smiles": "[*:95][CH2:96][C:97](=[O:98])[O-:99]", "residue": {"95": "Asp102"}},
+        {"id": "h2o", "smiles": "[O:10]([H:12])[H:13]"}
+      ],
+      "hbonds": [["gly:43", "ser:3"], ["ser:63", "ser:3"], ["his:87", "asp:99"]],
+      "arrows": [
+        {"id": "A9", "from": "his:84", "to": "h2o:12"},
+        {"id": "A10", "from": "h2o:10-12", "to": "h2o:10"},
+        {"id": "A11", "from": "h2o:10", "to": "ser:2"},
+        {"id": "A12", "from": "ser:2=3", "to": "ser:3"}
+      ],
+      "texts": [{"text": "Gly193", "near": "gly:44"}, {"text": "Ser195", "near": "ser:64"}]
+    },
+    {
+      "id": "TI2",
+      "title": "Tetrahedral intermediate 2",
+      "species": [
+        {"id": "ser", "smiles": "[*:61][N:62]([H:63])[C@@H:64]([CH2:65][O:66][C:2]([O-:3])([O:10][H:13])[*:5])[C:68](=[O:69])[*:70]", "cut": [61, 70], "abbrev": {"5": "R"}, "expected_stereo": {"2": "unspecified"}},
+        {"id": "gly", "smiles": "[*:41][N:42]([H:43])[CH2:44][C:46](=[O:45])[*:47]", "cut": [41, 47]},
+        {"id": "his", "smiles": "[*:80][CH2:81][C:82]1=[CH:83][N+:84]([H:12])=[CH:85][N:86]1[H:87]", "residue": {"80": "His57"}},
+        {"id": "asp", "smiles": "[*:95][CH2:96][C:97](=[O:98])[O-:99]", "residue": {"95": "Asp102"}}
+      ],
+      "hbonds": [["gly:43", "ser:3"], ["ser:63", "ser:3"], ["his:87", "asp:99"]],
+      "arrows": [
+        {"id": "A13", "from": "ser:3", "to": "ser:2-3"},
+        {"id": "A14", "from": "ser:2-66", "to": "ser:66"},
+        {"id": "A15", "from": "ser:66", "to": "his:12"},
+        {"id": "A16", "from": "his:84-12", "to": "his:84"}
+      ],
+      "texts": [{"text": "Gly193", "near": "gly:44"}, {"text": "Ser195", "near": "ser:64"}]
+    },
+    {
+      "id": "P",
+      "title": "Acid + regenerated enzyme",
+      "species": [
+        {"id": "acid", "smiles": "[*:5][C:2](=[O:3])[O:10][H:13]", "abbrev": {"5": "R"}},
+        {"id": "ser", "smiles": "[*:61][N:62]([H:63])[C@@H:64]([CH2:65][O:66][H:12])[C:68](=[O:69])[*:70]", "cut": [61, 70]},
+        {"id": "gly", "smiles": "[*:41][N:42]([H:43])[CH2:44][C:46](=[O:45])[*:47]", "cut": [41, 47]},
+        {"id": "his", "smiles": "[*:80][CH2:81][C:82]1=[CH:83][N:84]=[CH:85][N:86]1[H:87]", "residue": {"80": "His57"}},
+        {"id": "asp", "smiles": "[*:95][CH2:96][C:97](=[O:98])[O-:99]", "residue": {"95": "Asp102"}}
+      ],
+      "hbonds": [["his:87", "asp:99"]],
+      "texts": [{"text": "Gly193", "near": "gly:44"}, {"text": "Ser195", "near": "ser:64"}]
+    }
+  ],
+  "reaction_arrows": [
+    {"from": "R", "to": "I", "above": "His57 proton transfer"},
+    {"from": "I", "to": "TI1", "above": "nucleophilic attack"},
+    {"from": "TI1", "to": "AE", "above": "C-N cleavage"},
+    {"from": "AE", "to": "TI2", "above": "H2O attack"},
+    {"from": "TI2", "to": "P", "above": "C-O cleavage"}
+  ]
+}

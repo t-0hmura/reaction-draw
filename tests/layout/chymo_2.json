@@ -1,0 +1,378 @@
+{
+  "format": 2,
+  "name": "chymotrypsin_peptide_hydrolysis",
+  "source": "Canonical textbook chymotrypsin mechanism, drawn from the user's description; stepwise catalytic-triad mechanism with the Gly193/Ser195 oxyanion hole.",
+  "numbers": {
+    "site:2": "1",
+    "site:4": "2"
+  },
+  "panels": [
+    {
+      "id": "R",
+      "title": "Acylation: substrate binding and Ser195 activation",
+      "species": [
+        {
+          "id": "site",
+          "smiles": "[CH3:1][C:2](=[O:3])[NH:4][*:5].[*:91][N:92]([H:93])[C@@H:94]([CH2:95][O:96][H:100])[C:97](=[O:98])[*:99].[*:51][CH2:52][c:54]1[n:55][cH:56][cH:57][nH:58]1.[*:61][CH2:62][C:63](=[O:64])[O-:65].[*:71][N:72]([H:73])[C:74](=[O:75])[*:76]",
+          "cut": [
+            71,
+            76,
+            91,
+            99
+          ],
+          "residue": {
+            "61": "Asp102"
+          },
+          "abbrev": {
+            "5": "R",
+            "51": "His57"
+          }
+        }
+      ],
+      "hbonds": [
+        [
+          "site:73",
+          "site:3"
+        ],
+        [
+          "site:93",
+          "site:3"
+        ],
+        [
+          "site:65",
+          "site:55"
+        ]
+      ],
+      "arrows": [
+        {
+          "id": "A1",
+          "from": "site:55",
+          "to": "site:100"
+        },
+        {
+          "id": "A2",
+          "from": "site:96-100",
+          "to": "site:96"
+        },
+        {
+          "id": "A3",
+          "from": "site:96",
+          "to": [
+            "site:96",
+            "site:2"
+          ]
+        },
+        {
+          "id": "A4",
+          "from": "site:2=3",
+          "to": "site:3"
+        }
+      ],
+      "texts": [
+        {
+          "text": "Ser195",
+          "near": "site:94"
+        },
+        {
+          "text": "Gly193",
+          "near": "site:74"
+        }
+      ]
+    },
+    {
+      "id": "T1",
+      "title": "First tetrahedral oxyanion intermediate",
+      "species": [
+        {
+          "id": "site",
+          "smiles": "[CH3:1][C:2]([O-:3])([NH:4][*:5])[O:96][CH2:95][C@H:94]([N:92]([H:93])[*:91])[C:97](=[O:98])[*:99].[*:51][CH2:52][c:54]1[n+:55]([H:100])[cH:56][cH:57][nH:58]1.[*:61][CH2:62][C:63](=[O:64])[O-:65].[*:71][N:72]([H:73])[C:74](=[O:75])[*:76]",
+          "cut": [
+            71,
+            76,
+            91,
+            99
+          ],
+          "residue": {
+            "61": "Asp102"
+          },
+          "abbrev": {
+            "5": "R",
+            "51": "His57"
+          }
+        }
+      ],
+      "hbonds": [
+        [
+          "site:73",
+          "site:3"
+        ],
+        [
+          "site:93",
+          "site:3"
+        ],
+        [
+          "site:65",
+          "site:55"
+        ]
+      ],
+      "arrows": [
+        {
+          "id": "A5",
+          "from": "site:3",
+          "to": "site:2-3"
+        },
+        {
+          "id": "A6",
+          "from": "site:2-4",
+          "to": "site:4"
+        },
+        {
+          "id": "A7",
+          "from": "site:4",
+          "to": "site:100"
+        },
+        {
+          "id": "A8",
+          "from": "site:55-100",
+          "to": "site:55"
+        }
+      ],
+      "texts": [
+        {
+          "text": "Ser195",
+          "near": "site:94"
+        },
+        {
+          "text": "Gly193",
+          "near": "site:74"
+        }
+      ]
+    },
+    {
+      "id": "AE",
+      "title": "Acyl enzyme and amine product",
+      "species": [
+        {
+          "id": "site",
+          "smiles": "[CH3:1][C:2](=[O:3])[O:96][CH2:95][C@H:94]([N:92]([H:93])[*:91])[C:97](=[O:98])[*:99].[*:51][CH2:52][c:54]1[n:55][cH:56][cH:57][nH:58]1.[*:61][CH2:62][C:63](=[O:64])[O-:65].[*:71][N:72]([H:73])[C:74](=[O:75])[*:76].[O:106]([H:107])[H:108]",
+          "cut": [
+            71,
+            76,
+            91,
+            99
+          ],
+          "residue": {
+            "61": "Asp102"
+          },
+          "abbrev": {
+            "51": "His57"
+          }
+        },
+        {
+          "id": "amine",
+          "smiles": "[NH:4]([H:100])[*:5]",
+          "abbrev": {
+            "5": "R"
+          }
+        }
+      ],
+      "hbonds": [
+        [
+          "site:73",
+          "site:3"
+        ],
+        [
+          "site:93",
+          "site:3"
+        ],
+        [
+          "site:65",
+          "site:55"
+        ]
+      ],
+      "arrows": [
+        {
+          "id": "A12",
+          "from": "site:55",
+          "to": "site:107"
+        },
+        {
+          "id": "A13",
+          "from": "site:106-107",
+          "to": "site:106"
+        },
+        {
+          "id": "A14",
+          "from": "site:106",
+          "to": [
+            "site:106",
+            "site:2"
+          ]
+        },
+        {
+          "id": "A15",
+          "from": "site:2=3",
+          "to": "site:3"
+        }
+      ],
+      "texts": [
+        {
+          "text": "Ser195",
+          "near": "site:94"
+        },
+        {
+          "text": "Gly193",
+          "near": "site:74"
+        }
+      ]
+    },
+    {
+      "id": "T2",
+      "title": "Deacylation: water attack and second oxyanion",
+      "species": [
+        {
+          "id": "site",
+          "smiles": "[CH3:1][C:2]([O-:3])([O:96][CH2:95][C@H:94]([N:92]([H:93])[*:91])[C:97](=[O:98])[*:99])[O:106][H:108].[*:51][CH2:52][c:54]1[n+:55]([H:107])[cH:56][cH:57][nH:58]1.[*:61][CH2:62][C:63](=[O:64])[O-:65].[*:71][N:72]([H:73])[C:74](=[O:75])[*:76]",
+          "cut": [
+            71,
+            76,
+            91,
+            99
+          ],
+          "residue": {
+            "61": "Asp102"
+          },
+          "abbrev": {
+            "51": "His57"
+          }
+        }
+      ],
+      "hbonds": [
+        [
+          "site:73",
+          "site:3"
+        ],
+        [
+          "site:93",
+          "site:3"
+        ],
+        [
+          "site:65",
+          "site:55"
+        ]
+      ],
+      "arrows": [
+        {
+          "id": "A16",
+          "from": "site:3",
+          "to": "site:2-3"
+        },
+        {
+          "id": "A17",
+          "from": "site:2-96",
+          "to": "site:96"
+        },
+        {
+          "id": "A18",
+          "from": "site:96",
+          "to": "site:107"
+        },
+        {
+          "id": "A19",
+          "from": "site:55-107",
+          "to": "site:55"
+        }
+      ],
+      "texts": [
+        {
+          "text": "Ser195",
+          "near": "site:94"
+        },
+        {
+          "text": "Gly193",
+          "near": "site:74"
+        }
+      ]
+    },
+    {
+      "id": "P",
+      "title": "Products and regenerated catalytic triad",
+      "species": [
+        {
+          "id": "site",
+          "smiles": "[CH3:1][C:2](=[O:3])[O:106][H:108].[*:91][N:92]([H:93])[C@@H:94]([CH2:95][O:96][H:107])[C:97](=[O:98])[*:99].[*:51][CH2:52][c:54]1[n:55][cH:56][cH:57][nH:58]1.[*:61][CH2:62][C:63](=[O:64])[O-:65].[*:71][N:72]([H:73])[C:74](=[O:75])[*:76]",
+          "cut": [
+            71,
+            76,
+            91,
+            99
+          ],
+          "residue": {
+            "61": "Asp102"
+          },
+          "abbrev": {
+            "51": "His57"
+          }
+        },
+        {
+          "id": "amine",
+          "smiles": "[NH:4]([H:100])[*:5]",
+          "abbrev": {
+            "5": "R"
+          }
+        }
+      ],
+      "hbonds": [
+        [
+          "site:73",
+          "site:3"
+        ],
+        [
+          "site:93",
+          "site:3"
+        ],
+        [
+          "site:65",
+          "site:55"
+        ]
+      ],
+      "texts": [
+        {
+          "text": "Ser195",
+          "near": "site:94"
+        },
+        {
+          "text": "Gly193",
+          "near": "site:74"
+        }
+      ]
+    }
+  ],
+  "reaction_arrows": [
+    {
+      "from": "R",
+      "to": "T1",
+      "above": "activation and addition"
+    },
+    {
+      "from": "T1",
+      "to": "AE",
+      "above": "collapse and proton transfer"
+    },
+    {
+      "from": "AE",
+      "to": "T2",
+      "above": "water addition"
+    },
+    {
+      "from": "T2",
+      "to": "P",
+      "above": "collapse and regeneration"
+    }
+  ],
+  "expected_stereo": {
+    "site:94": "S",
+    "T1.site:2": "unspecified",
+    "T2.site:2": "unspecified"
+  }
+}

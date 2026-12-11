@@ -1,0 +1,151 @@
+{
+  "format": 2,
+  "name": "chorismate_mutase_claisen_rearrangement",
+  "source": "Ranaghan et al., Org. Biomol. Chem. 2004, 2, 968\u2013980, Fig. 1 (doi:10.1039/b313759g); chorismate numbering follows Fig. 2. Concerted Claisen rearrangement; chair-like TS is schematic.",
+  "numbers": {
+    "sub:3": "3",
+    "sub:9": "9"
+  },
+  "expected_stereo": {
+    "R.sub:1": "S",
+    "R.sub:4": "S",
+    "P.sub:3": "S",
+    "P.sub:4": "R"
+  },
+  "drawing": {
+    "partial_bonds": "dashed",
+    "dpi": 600
+  },
+  "panels": [
+    {
+      "id": "R",
+      "title": "Chorismate",
+      "species": [
+        {
+          "id": "sub",
+          "smiles": "[C@H:1]1([O:15][C:7](=[CH2:9])[C:8](=[O:10])[O-:11])[CH:2]=[CH:3][C@H:4]([OH:16])[CH:5]=[C:6]1[C:12](=[O:13])[O-:14]",
+          "show": [
+            7,
+            8,
+            9
+          ],
+          "label": {
+            "15": "O3"
+          },
+          "note": "Mapped chorismate skeleton; reactive C1\u2013O3, C2=C3, and C7=C9 bonds follow the Claisen electron flow."
+        }
+      ],
+      "arrows": [
+        {
+          "id": "A1",
+          "from": "sub:2=3",
+          "to": "sub:1-2"
+        },
+        {
+          "id": "A2",
+          "from": "sub:1-15",
+          "to": "sub:15-7"
+        },
+        {
+          "id": "A3",
+          "from": "sub:7=9",
+          "to": [
+            "sub:3",
+            "sub:9"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "TS",
+      "title": "Chair-like transition state",
+      "species": [
+        {
+          "id": "sub",
+          "smiles": "[CH:1]1([O:15][C:7]([CH2:9]2)[C:8](=[O:10])[O-:11])[CH:2][CH:3]2[CH:4]([OH:16])[CH:5]=[C:6]1[C:12](=[O:13])[O-:14]",
+          "show": [
+            7,
+            8,
+            9
+          ],
+          "ts": true,
+          "bond_style": {
+            "1-15": "partial",
+            "3-9": "partial",
+            "1-2": "partial",
+            "2-3": "partial",
+            "7-15": "partial",
+            "7-9": "partial"
+          },
+          "note": "Schematic six-membered cyclic transition state; forming C3\u2013C9 and breaking C1\u2013O3 are partial.",
+          "xy": {
+            "1": [
+              0,
+              0
+            ],
+            "2": [
+              1,
+              0
+            ],
+            "3": [
+              2,
+              0
+            ],
+            "9": [
+              3,
+              1
+            ],
+            "7": [
+              2,
+              2
+            ],
+            "15": [
+              1,
+              1
+            ],
+            "4": [
+              2,
+              -1
+            ],
+            "5": [
+              1,
+              -2
+            ],
+            "6": [
+              0,
+              -1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "P",
+      "title": "Prephenate",
+      "species": [
+        {
+          "id": "sub",
+          "smiles": "[CH:1]1=[CH:2][C@H:3]([CH2:9][C:7](=[O:15])[C:8](=[O:10])[O-:11])[C@@H:4]([OH:16])[CH:5]=[C:6]1[C:12](=[O:13])[O-:14]",
+          "show": [
+            7,
+            8,
+            9
+          ],
+          "label": {
+            "15": "O3"
+          }
+        }
+      ]
+    }
+  ],
+  "reaction_arrows": [
+    {
+      "from": "R",
+      "to": "TS"
+    },
+    {
+      "from": "TS",
+      "to": "P"
+    }
+  ]
+}

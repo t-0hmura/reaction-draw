@@ -1,0 +1,66 @@
+{
+  "format": 2,
+  "name": "ca2_co2_hydration",
+  "source": "Generic textbook mechanism for human carbonic anhydrase II (Zn2+ ligands His94, His96, His119 as specified in the request); proposed, not taken from a specific figure. His64 proton shuttle omitted; H+ shown released to solvent.",
+  "rows": [["R", "I", "P"], ["Q", "S"]],
+  "panels": [
+    {"id": "R", "title": "Zn-OH^{-} + CO_{2}",
+     "species": [
+       {"id": "zn", "smiles": "[*:21][Zn+2:1]([*:22])([*:23])[O-:4][H:9]",
+        "residue": {"21": "His94", "22": "His96", "23": "His119"},
+        "bond_style": {"21-1": "coord", "22-1": "coord", "23-1": "coord", "4-1": "coord"}},
+       {"id": "co2", "smiles": "[O:6]=[C:5]=[O:7]", "show": [5]}
+     ],
+     "arrows": [
+       {"id": "A1", "from": "zn:4", "to": ["zn:4", "co2:5"]},
+       {"id": "A2", "from": "co2:5=6", "to": "co2:6"}
+     ]},
+    {"id": "I", "title": "Zn-bound adduct",
+     "species": [
+       {"id": "zn", "smiles": "[*:21][Zn+2:1]([*:22])([*:23])[O:4]([H:9])[C:5](=[O:7])[O-:6]",
+        "residue": {"21": "His94", "22": "His96", "23": "His119"},
+        "show": [5],
+        "bond_style": {"21-1": "coord", "22-1": "coord", "23-1": "coord", "4-1": "coord"}}
+     ],
+     "arrows": [
+       {"id": "A3", "from": "zn:6", "to": "zn:9"},
+       {"id": "A4", "from": "zn:4-9", "to": "zn:4"}
+     ]},
+    {"id": "P", "title": "Zn-HCO_{3}^{-} + H_{2}O",
+     "species": [
+       {"id": "zn", "smiles": "[*:21][Zn+2:1]([*:22])([*:23])[O-:4][C:5](=[O:7])[O:6][H:9]",
+        "residue": {"21": "His94", "22": "His96", "23": "His119"},
+        "show": [5],
+        "bond_style": {"21-1": "coord", "22-1": "coord", "23-1": "coord", "4-1": "coord"}},
+       {"id": "water", "smiles": "[O:51]([H:52])[H:53]"}
+     ],
+     "arrows": [
+       {"id": "A5", "from": "water:51", "to": ["water:51", "zn:1"]},
+       {"id": "A6", "from": "zn:1-4", "to": "zn:4"}
+     ]},
+    {"id": "Q", "title": "Zn-H_{2}O + HCO_{3}^{-}",
+     "species": [
+       {"id": "zn", "smiles": "[*:21][Zn+2:1]([*:22])([*:23])[O:51]([H:52])[H:53]",
+        "residue": {"21": "His94", "22": "His96", "23": "His119"},
+        "bond_style": {"21-1": "coord", "22-1": "coord", "23-1": "coord", "51-1": "coord"}},
+       {"id": "hco3", "smiles": "[O-:4][C:5](=[O:7])[O:6][H:9]", "show": [5]}
+     ],
+     "arrows": [
+       {"id": "A7", "from": "zn:51-52", "to": "zn:51"}
+     ]},
+    {"id": "S", "title": "Zn-OH^{-} regenerated + HCO_{3}^{-} + H^{+}",
+     "species": [
+       {"id": "zn", "smiles": "[*:21][Zn+2:1]([*:22])([*:23])[O-:51][H:53]",
+        "residue": {"21": "His94", "22": "His96", "23": "His119"},
+        "bond_style": {"21-1": "coord", "22-1": "coord", "23-1": "coord", "51-1": "coord"}},
+       {"id": "hco3", "smiles": "[O-:4][C:5](=[O:7])[O:6][H:9]", "show": [5]},
+       {"id": "proton", "smiles": "[H+:52]"}
+     ]}
+  ],
+  "reaction_arrows": [
+    {"from": "R", "to": "I", "above": "nucleophilic attack"},
+    {"from": "I", "to": "P", "above": "proton transfer"},
+    {"from": "P", "to": "Q", "above": "H_{2}O binding, HCO_{3}^{-} release"},
+    {"from": "Q", "to": "S", "above": "deprotonation"}
+  ]
+}

@@ -1,0 +1,257 @@
+{
+  "format": 2,
+  "name": "hydroxide_aldol_condensation_acetaldehyde",
+  "source": "Standard textbook mechanism for base-catalysed aldol condensation of acetaldehyde; product shown as (E)-crotonaldehyde.",
+  "expected_stereo": {
+    "F.prod:1=9": "E",
+    "C.aldol:9": "unspecified",
+    "D.aldol:9": "unspecified",
+    "E.aldol:9": "unspecified"
+  },
+  "panels": [
+    {
+      "id": "A",
+      "title": "Enolate formation",
+      "species": [
+        {
+          "id": "a",
+          "smiles": "[CH2:1]([H:5])[C:2](=[O:3])[H:4]",
+          "show": [
+            1
+          ]
+        },
+        {
+          "id": "base",
+          "smiles": "[O-:6][H:7]"
+        }
+      ],
+      "arrows": [
+        {
+          "id": "A1",
+          "from": "base:6",
+          "to": "a:5"
+        },
+        {
+          "id": "A2",
+          "from": "a:1-5",
+          "to": "a:1-2"
+        },
+        {
+          "id": "A3",
+          "from": "a:2=3",
+          "to": "a:3"
+        }
+      ]
+    },
+    {
+      "id": "B",
+      "title": "Enolate adds to acetaldehyde",
+      "species": [
+        {
+          "id": "a",
+          "smiles": "[CH2:1]=[C:2]([O-:3])[H:4]",
+          "show": [
+            1
+          ]
+        },
+        {
+          "id": "b",
+          "smiles": "[CH3:8][C:9](=[O:10])[H:11]",
+          "show": [
+            8
+          ]
+        },
+        {
+          "id": "water",
+          "smiles": "[O:6]([H:5])[H:7]"
+        }
+      ],
+      "arrows": [
+        {
+          "id": "B1",
+          "from": "a:1=2",
+          "to": [
+            "a:1",
+            "b:9"
+          ]
+        },
+        {
+          "id": "B2",
+          "from": "b:9=10",
+          "to": "b:10"
+        },
+        {
+          "id": "B3",
+          "from": "a:3",
+          "to": "a:2-3"
+        }
+      ]
+    },
+    {
+      "id": "C",
+      "title": "Aldolate protonation",
+      "species": [
+        {
+          "id": "aldol",
+          "smiles": "[C:2](=[O:3])([H:4])[CH2:1][C:9]([O-:10])([H:11])[CH3:8]",
+          "show": [
+            8
+          ]
+        },
+        {
+          "id": "water",
+          "smiles": "[O:6]([H:5])[H:7]"
+        }
+      ],
+      "arrows": [
+        {
+          "id": "C1",
+          "from": "aldol:10",
+          "to": "water:5"
+        },
+        {
+          "id": "C2",
+          "from": "water:6-5",
+          "to": "water:6"
+        }
+      ]
+    },
+    {
+      "id": "D",
+      "title": "E1cb enolate formation",
+      "species": [
+        {
+          "id": "aldol",
+          "smiles": "[C:2](=[O:3])([H:4])[CH:1]([H:12])[C:9]([O:10][H:5])([H:11])[CH3:8]",
+          "show": [
+            8
+          ]
+        },
+        {
+          "id": "base",
+          "smiles": "[O-:6][H:7]"
+        }
+      ],
+      "arrows": [
+        {
+          "id": "D1",
+          "from": "base:6",
+          "to": "aldol:12"
+        },
+        {
+          "id": "D2",
+          "from": "aldol:1-12",
+          "to": "aldol:1-2"
+        },
+        {
+          "id": "D3",
+          "from": "aldol:2=3",
+          "to": "aldol:3"
+        }
+      ]
+    },
+    {
+      "id": "E",
+      "title": "Hydroxide elimination",
+      "species": [
+        {
+          "id": "aldol",
+          "smiles": "[C:2]([O-:3])([H:4])=[CH:1][C:9]([O:10][H:5])([H:11])[CH3:8]",
+          "show": [
+            8
+          ]
+        },
+        {
+          "id": "water",
+          "smiles": "[O:6]([H:7])[H:12]"
+        }
+      ],
+      "arrows": [
+        {
+          "id": "E1",
+          "from": "aldol:3",
+          "to": "aldol:2-3"
+        },
+        {
+          "id": "E2",
+          "from": "aldol:1-2",
+          "to": [
+            "aldol:1",
+            "aldol:9"
+          ]
+        },
+        {
+          "id": "E3",
+          "from": "aldol:9-10",
+          "to": "aldol:10"
+        }
+      ]
+    },
+    {
+      "id": "F",
+      "title": "Crotonaldehyde and hydroxide",
+      "species": [
+        {
+          "id": "prod",
+          "smiles": "[C:2](=[O:3])([H:4])/[CH:1]=[CH:9]/[CH3:8]",
+          "show": [
+            8
+          ]
+        },
+        {
+          "id": "water",
+          "smiles": "[O:6]([H:7])[H:12]"
+        },
+        {
+          "id": "hydroxide",
+          "smiles": "[O-:10][H:5]",
+          "near": "prod:9"
+        }
+      ],
+      "arrows": []
+    }
+  ],
+  "reaction_arrows": [
+    {
+      "from": "A",
+      "to": "B",
+      "above": "deprotonation"
+    },
+    {
+      "from": "B",
+      "to": "C",
+      "above": "C\u2013C bond formation"
+    },
+    {
+      "from": "C",
+      "to": "D",
+      "above": "proton transfer"
+    },
+    {
+      "from": "D",
+      "to": "E",
+      "above": "enolate formation"
+    },
+    {
+      "from": "E",
+      "to": "F",
+      "above": "elimination"
+    }
+  ],
+  "numbers": {
+    "1": "1",
+    "2": "2"
+  },
+  "rows": [
+    [
+      "A",
+      "B",
+      "C"
+    ],
+    [
+      "D",
+      "E",
+      "F"
+    ]
+  ]
+}

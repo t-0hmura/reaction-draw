@@ -1,0 +1,90 @@
+{
+  "format": 2,
+  "name": "peroxide_initiated_hbr_addition_to_propene",
+  "source": "Standard textbook peroxide-initiated radical chain addition of HBr to propene; hydrogen peroxide is shown as a simple peroxide initiator.",
+  "rows": [["I1R", "I1P", "I2R", "I2P"], ["P1R", "P1P", "P2R", "P2P"]],
+  "panels": [
+    {
+      "id": "I1R",
+      "title": "Initiation: O–O homolysis",
+      "species": [{"id": "peroxide", "smiles": "[OH:1][OH:2]"}],
+      "arrows": [
+        {"id": "A1", "from": "peroxide:1-2", "to": "peroxide:1", "electrons": 1},
+        {"id": "A2", "from": "peroxide:1-2", "to": "peroxide:2", "electrons": 1}
+      ]
+    },
+    {
+      "id": "I1P",
+      "title": "Two hydroxyl radicals",
+      "species": [
+        {"id": "oh_left", "smiles": "[OH:1]", "radicals": {"1": 1}},
+        {"id": "oh_right", "smiles": "[OH:2]", "radicals": {"2": 1}}
+      ]
+    },
+    {
+      "id": "I2R",
+      "title": "Br· generation",
+      "species": [
+        {"id": "oh", "smiles": "[OH:1]", "radicals": {"1": 1}},
+        {"id": "hbr", "smiles": "[H:3][Br:4]"}
+      ],
+      "arrows": [
+        {"id": "A3", "from": "oh:1", "to": ["oh:1", "hbr:3"], "electrons": 1},
+        {"id": "A4", "from": "hbr:3-4", "to": "hbr:4", "electrons": 1}
+      ]
+    },
+    {
+      "id": "I2P",
+      "title": "Water and bromine radical",
+      "species": [
+        {"id": "water", "smiles": "[OH:1][H:3]"},
+        {"id": "br", "smiles": "[Br:4]", "radicals": {"4": 1}}
+      ]
+    },
+    {
+      "id": "P1R",
+      "title": "Propagation 1: Br· addition",
+      "species": [
+        {"id": "propene", "smiles": "[CH2:11]=[CH:12][CH3:13]"},
+        {"id": "br", "smiles": "[Br:4]", "radicals": {"4": 1}}
+      ],
+      "arrows": [
+        {"id": "A5", "from": "br:4", "to": ["br:4", "propene:11"], "electrons": 1},
+        {"id": "A6", "from": "propene:11=12", "to": "propene:12", "electrons": 1}
+      ]
+    },
+    {
+      "id": "P1P",
+      "title": "Secondary carbon radical",
+      "species": [{"id": "intermediate", "smiles": "[CH2:11]([Br:4])[CH:12][CH3:13]", "radicals": {"12": 1}}]
+    },
+    {
+      "id": "P2R",
+      "title": "Propagation 2: H abstraction",
+      "species": [
+        {"id": "intermediate", "smiles": "[CH2:11]([Br:4])[CH:12][CH3:13]", "radicals": {"12": 1}},
+        {"id": "hbr2", "smiles": "[H:5][Br:6]"}
+      ],
+      "arrows": [
+        {"id": "A7", "from": "intermediate:12", "to": ["intermediate:12", "hbr2:5"], "electrons": 1},
+        {"id": "A8", "from": "hbr2:5-6", "to": "hbr2:6", "electrons": 1}
+      ]
+    },
+    {
+      "id": "P2P",
+      "title": "1-Bromopropane + Br·",
+      "species": [
+        {"id": "product", "smiles": "[CH2:11]([Br:4])[CH2:12][CH3:13]"},
+        {"id": "br_regenerated", "smiles": "[Br:6]", "radicals": {"6": 1}}
+      ]
+    }
+  ],
+  "reaction_arrows": [
+    {"from": "I1R", "to": "I1P", "above": "hν"},
+    {"from": "I1P", "to": "I2R", "above": "HBr abstraction", "summary": true},
+    {"from": "I2R", "to": "I2P"},
+    {"from": "P1R", "to": "P1P"},
+    {"from": "P1P", "to": "P2R", "above": "chain continues", "summary": true},
+    {"from": "P2R", "to": "P2P"}
+  ]
+}

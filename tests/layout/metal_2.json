@@ -1,0 +1,55 @@
+{
+  "format": 2,
+  "name": "ca2_co2_hydration",
+  "source": "Textbook zinc-hydroxide mechanism of CO2 hydration by carbonic anhydrase II (Zn2+ bound to His94, His96, His119). Proposed; the proton-shuttle residue (His64) and the exact proton acceptor are not specified and are represented by a generic water molecule.",
+  "panels": [
+    {"id": "R", "title": "Zn-bound OH^{-} + CO_{2}",
+     "species": [
+       {"id": "zn", "smiles": "[*:21][Zn+2:1]([*:22])([*:23])[O-:4][H:5]", "bond_style": {"1-4": "coord"}, "residue": {"21": "His94", "22": "His96", "23": "His119"}},
+       {"id": "co2", "smiles": "[O:7]=[C:6]=[O:8]", "show": [6]}
+     ],
+     "arrows": [
+       {"id": "A1", "from": "zn:4", "to": ["zn:4", "co2:6"]},
+       {"id": "A2", "from": "co2:6=7", "to": "co2:7"}
+     ]},
+    {"id": "I1", "title": "Tetrahedral adduct (zwitterion)",
+     "species": [
+       {"id": "zn", "smiles": "[*:21][Zn+2:1]([*:22])([*:23])[O:4]([H:5])[C:6](=[O:8])[O-:7]", "bond_style": {"1-4": "coord"}, "residue": {"21": "His94", "22": "His96", "23": "His119"}, "show": [6]}
+     ],
+     "arrows": [
+       {"id": "A3", "from": "zn:7", "to": ["zn:7", "zn:5"]},
+       {"id": "A4", "from": "zn:4-5", "to": "zn:4"}
+     ]},
+    {"id": "I2", "title": "Zn-bound bicarbonate",
+     "species": [
+       {"id": "zn", "smiles": "[*:21][Zn+2:1]([*:22])([*:23])[O-:4][C:6](=[O:8])[O:7][H:5]", "bond_style": {"1-4": "coord"}, "residue": {"21": "His94", "22": "His96", "23": "His119"}, "show": [6]},
+       {"id": "water", "smiles": "[O:9]([H:10])[H:11]"}
+     ],
+     "arrows": [
+       {"id": "A5", "from": "water:9", "to": ["water:9", "zn:1"]},
+       {"id": "A6", "from": "zn:1-4", "to": "zn:4"}
+     ]},
+    {"id": "I3", "title": "Zn-OH_{2}; HCO_{3}^{-} released",
+     "species": [
+       {"id": "zn", "smiles": "[*:21][Zn+2:1]([*:22])([*:23])[O:9]([H:10])[H:11]", "bond_style": {"1-9": "coord"}, "residue": {"21": "His94", "22": "His96", "23": "His119"}},
+       {"id": "hco3", "smiles": "[O-:4][C:6](=[O:8])[O:7][H:5]", "show": [6]},
+       {"id": "water2", "smiles": "[O:12]([H:13])[H:14]"}
+     ],
+     "arrows": [
+       {"id": "A7", "from": "water2:12", "to": ["water2:12", "zn:10"]},
+       {"id": "A8", "from": "zn:9-10", "to": "zn:9"}
+     ]},
+    {"id": "P", "title": "Zn-bound OH^{-} regenerated",
+     "species": [
+       {"id": "zn", "smiles": "[*:21][Zn+2:1]([*:22])([*:23])[O-:9][H:11]", "bond_style": {"1-9": "coord"}, "residue": {"21": "His94", "22": "His96", "23": "His119"}},
+       {"id": "hco3", "smiles": "[O-:4][C:6](=[O:8])[O:7][H:5]", "show": [6]},
+       {"id": "h3o", "smiles": "[H:10][O+:12]([H:13])[H:14]"}
+     ]}
+  ],
+  "reaction_arrows": [
+    {"from": "R", "to": "I1", "above": "nucleophilic addition"},
+    {"from": "I1", "to": "I2", "above": "proton transfer"},
+    {"from": "I2", "to": "I3", "above": "H_{2}O binds Zn^{2+}"},
+    {"from": "I3", "to": "P", "above": "H^{+} to H_{2}O"}
+  ]
+}

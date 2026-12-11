@@ -1,0 +1,479 @@
+{
+  "format": 2,
+  "name": "chymotrypsin_peptide_hydrolysis",
+  "source": "Standard proposed serine-protease mechanism; Lehninger Principles of Biochemistry, 4th ed., Fig. 6-21; M-CSA entry 387 (alpha-chymotrypsin). Generic peptide substrate; no stereocenter specified.",
+  "rows": [
+    [
+      "R",
+      "TI1",
+      "AC"
+    ],
+    [
+      "TI2",
+      "P"
+    ]
+  ],
+  "panels": [
+    {
+      "id": "R",
+      "title": "Acylation: Ser195 attack",
+      "species": [
+        {
+          "id": "sub",
+          "smiles": "[*:1][C:2](=[O:3])[NH:4][*:5]",
+          "abbrev": {
+            "1": "P1",
+            "5": "P1′"
+          }
+        },
+        {
+          "id": "ser",
+          "smiles": "[*:101][N:102]([H:117])[CH:103]([CH2:104][O:105][H:109])[C:106](=[O:107])[*:108]",
+          "cut": [
+            101,
+            108
+          ]
+        },
+        {
+          "id": "gly",
+          "smiles": "[*:111][N:112]([H:118])[CH2:113][C:114](=[O:115])[*:116]",
+          "cut": [
+            111,
+            116
+          ]
+        },
+        {
+          "id": "his",
+          "smiles": "[*:131][CH2:132][C:133]1=[CH:134][N:135]=[CH:136][NH:137]1",
+          "residue": {
+            "131": "His57"
+          }
+        },
+        {
+          "id": "asp",
+          "smiles": "[*:141][CH2:142][C:144](=[O:145])[O-:146]",
+          "residue": {
+            "141": "Asp102"
+          }
+        }
+      ],
+      "texts": [
+        {
+          "text": "Ser195",
+          "near": "ser:103"
+        },
+        {
+          "text": "Gly193",
+          "near": "gly:113"
+        }
+      ],
+      "hbonds": [
+        [
+          "ser:117",
+          "sub:3"
+        ],
+        [
+          "gly:118",
+          "sub:3"
+        ],
+        [
+          "his:137",
+          "asp:146"
+        ]
+      ],
+      "arrows": [
+        {
+          "id": "A1",
+          "from": "his:135",
+          "to": "ser:109"
+        },
+        {
+          "id": "A2",
+          "from": "ser:105-109",
+          "to": "ser:105"
+        },
+        {
+          "id": "A3",
+          "from": "ser:105",
+          "to": "sub:2"
+        },
+        {
+          "id": "A4",
+          "from": "sub:2=3",
+          "to": "sub:3"
+        }
+      ]
+    },
+    {
+      "id": "TI1",
+      "title": "Tetrahedral oxyanion intermediate",
+      "species": [
+        {
+          "id": "sub",
+          "smiles": "[*:1][C:2]([O-:3])([NH:4][*:5])[O:105][CH2:104][CH:103]([N:102]([H:117])[*:101])[C:106](=[O:107])[*:108]",
+          "abbrev": {
+            "1": "P1",
+            "5": "P1′"
+          },
+          "cut": [
+            101,
+            108
+          ]
+        },
+        {
+          "id": "gly",
+          "smiles": "[*:111][N:112]([H:118])[CH2:113][C:114](=[O:115])[*:116]",
+          "cut": [
+            111,
+            116
+          ]
+        },
+        {
+          "id": "his",
+          "smiles": "[*:131][CH2:132][C:133]1=[CH:134][N+:135]([H:109])=[CH:136][NH:137]1",
+          "residue": {
+            "131": "His57"
+          }
+        },
+        {
+          "id": "asp",
+          "smiles": "[*:141][CH2:142][C:144](=[O:145])[O-:146]",
+          "residue": {
+            "141": "Asp102"
+          }
+        }
+      ],
+      "texts": [
+        {
+          "text": "Ser195",
+          "near": "sub:103"
+        },
+        {
+          "text": "Gly193",
+          "near": "gly:113"
+        }
+      ],
+      "hbonds": [
+        [
+          "sub:117",
+          "sub:3"
+        ],
+        [
+          "gly:118",
+          "sub:3"
+        ],
+        [
+          "his:137",
+          "asp:146"
+        ]
+      ],
+      "arrows": [
+        {
+          "id": "A5",
+          "from": "sub:3",
+          "to": "sub:2-3"
+        },
+        {
+          "id": "A6",
+          "from": "sub:2-4",
+          "to": "sub:4"
+        },
+        {
+          "id": "A7",
+          "from": "sub:4",
+          "to": "his:109"
+        },
+        {
+          "id": "A8",
+          "from": "his:135-109",
+          "to": "his:135"
+        }
+      ]
+    },
+    {
+      "id": "AC",
+      "title": "Acyl enzyme + amine product",
+      "species": [
+        {
+          "id": "acyl",
+          "smiles": "[*:1][C:2](=[O:3])[O:105][CH2:104][CH:103]([N:102]([H:117])[*:101])[C:106](=[O:107])[*:108]",
+          "abbrev": {
+            "1": "P1"
+          },
+          "cut": [
+            101,
+            108
+          ]
+        },
+        {
+          "id": "amine",
+          "smiles": "[NH2:4][*:5]",
+          "abbrev": {
+            "5": "P1′"
+          }
+        },
+        {
+          "id": "water",
+          "smiles": "[O:51]([H:52])[H:53]"
+        },
+        {
+          "id": "gly",
+          "smiles": "[*:111][N:112]([H:118])[CH2:113][C:114](=[O:115])[*:116]",
+          "cut": [
+            111,
+            116
+          ]
+        },
+        {
+          "id": "his",
+          "smiles": "[*:131][CH2:132][C:133]1=[CH:134][N:135]=[CH:136][NH:137]1",
+          "residue": {
+            "131": "His57"
+          }
+        },
+        {
+          "id": "asp",
+          "smiles": "[*:141][CH2:142][C:144](=[O:145])[O-:146]",
+          "residue": {
+            "141": "Asp102"
+          }
+        }
+      ],
+      "texts": [
+        {
+          "text": "Ser195",
+          "near": "acyl:103"
+        },
+        {
+          "text": "Gly193",
+          "near": "gly:113"
+        }
+      ],
+      "hbonds": [
+        [
+          "acyl:117",
+          "acyl:3"
+        ],
+        [
+          "gly:118",
+          "acyl:3"
+        ],
+        [
+          "his:137",
+          "asp:146"
+        ]
+      ],
+      "arrows": [
+        {
+          "id": "A9",
+          "from": "his:135",
+          "to": "water:52"
+        },
+        {
+          "id": "A10",
+          "from": "water:51-52",
+          "to": "water:51"
+        },
+        {
+          "id": "A11",
+          "from": "water:51",
+          "to": "acyl:2"
+        },
+        {
+          "id": "A12",
+          "from": "acyl:2=3",
+          "to": "acyl:3"
+        }
+      ]
+    },
+    {
+      "id": "TI2",
+      "title": "Deacylation: water attack",
+      "species": [
+        {
+          "id": "acyl",
+          "smiles": "[*:1][C:2]([O-:3])([O:51][H:53])[O:105][CH2:104][CH:103]([N:102]([H:117])[*:101])[C:106](=[O:107])[*:108]",
+          "abbrev": {
+            "1": "P1"
+          },
+          "cut": [
+            101,
+            108
+          ]
+        },
+        {
+          "id": "amine",
+          "smiles": "[NH2:4][*:5]",
+          "abbrev": {
+            "5": "P1′"
+          }
+        },
+        {
+          "id": "gly",
+          "smiles": "[*:111][N:112]([H:118])[CH2:113][C:114](=[O:115])[*:116]",
+          "cut": [
+            111,
+            116
+          ]
+        },
+        {
+          "id": "his",
+          "smiles": "[*:131][CH2:132][C:133]1=[CH:134][N+:135]([H:52])=[CH:136][NH:137]1",
+          "residue": {
+            "131": "His57"
+          }
+        },
+        {
+          "id": "asp",
+          "smiles": "[*:141][CH2:142][C:144](=[O:145])[O-:146]",
+          "residue": {
+            "141": "Asp102"
+          }
+        }
+      ],
+      "texts": [
+        {
+          "text": "Ser195",
+          "near": "acyl:103"
+        },
+        {
+          "text": "Gly193",
+          "near": "gly:113"
+        }
+      ],
+      "hbonds": [
+        [
+          "acyl:117",
+          "acyl:3"
+        ],
+        [
+          "gly:118",
+          "acyl:3"
+        ],
+        [
+          "his:137",
+          "asp:146"
+        ]
+      ],
+      "arrows": [
+        {
+          "id": "A13",
+          "from": "acyl:3",
+          "to": "acyl:2-3"
+        },
+        {
+          "id": "A14",
+          "from": "acyl:2-105",
+          "to": "acyl:105"
+        },
+        {
+          "id": "A15",
+          "from": "his:135-52",
+          "to": "his:135"
+        },
+        {
+          "id": "A16",
+          "from": "acyl:105",
+          "to": "his:52"
+        }
+      ]
+    },
+    {
+      "id": "P",
+      "title": "Peptide products + regenerated enzyme",
+      "species": [
+        {
+          "id": "acid",
+          "smiles": "[*:1][C:2](=[O:3])[O:51][H:53]",
+          "abbrev": {
+            "1": "P1"
+          }
+        },
+        {
+          "id": "ser",
+          "smiles": "[*:101][N:102]([H:117])[CH:103]([CH2:104][O:105][H:52])[C:106](=[O:107])[*:108]",
+          "cut": [
+            101,
+            108
+          ]
+        },
+        {
+          "id": "amine",
+          "smiles": "[NH2:4][*:5]",
+          "abbrev": {
+            "5": "P1′"
+          }
+        },
+        {
+          "id": "gly",
+          "smiles": "[*:111][N:112]([H:118])[CH2:113][C:114](=[O:115])[*:116]",
+          "cut": [
+            111,
+            116
+          ]
+        },
+        {
+          "id": "his",
+          "smiles": "[*:131][CH2:132][C:133]1=[CH:134][N:135]=[CH:136][NH:137]1",
+          "residue": {
+            "131": "His57"
+          }
+        },
+        {
+          "id": "asp",
+          "smiles": "[*:141][CH2:142][C:144](=[O:145])[O-:146]",
+          "residue": {
+            "141": "Asp102"
+          }
+        }
+      ],
+      "texts": [
+        {
+          "text": "Ser195",
+          "near": "ser:103"
+        },
+        {
+          "text": "Gly193",
+          "near": "gly:113"
+        }
+      ],
+      "hbonds": [
+        [
+          "his:137",
+          "asp:146"
+        ]
+      ]
+    }
+  ],
+  "reaction_arrows": [
+    {
+      "from": "R",
+      "to": "TI1",
+      "above": "acylation"
+    },
+    {
+      "from": "TI1",
+      "to": "AC",
+      "above": "collapse / proton transfer"
+    },
+    {
+      "from": "AC",
+      "to": "TI2",
+      "above": "deacylation"
+    },
+    {
+      "from": "TI2",
+      "to": "P",
+      "above": "collapse / enzyme regeneration"
+    }
+  ],
+  "expected_stereo": {
+    "R.ser:103": "unspecified",
+    "TI1.sub:2": "unspecified",
+    "TI1.sub:103": "unspecified",
+    "AC.acyl:103": "unspecified",
+    "TI2.acyl:103": "unspecified",
+    "P.ser:103": "unspecified",
+    "TI2.acyl:2": "unspecified"
+  }
+}
