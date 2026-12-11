@@ -922,7 +922,8 @@ def load_spec_v2(data, path=None):
             if a['sid'] == b['sid']:
                 g = by_id[a['sid']]['graph']
                 if any({g['atoms'][e['a']]['map'], g['atoms'][e['b']]['map']} == {a['atom'], b['atom']} for e in g['bonds']):
-                    return dict(a, atom2=b['atom'])    # already bonded: the bond gains order, the head goes to the bond
+                    lo, hi = sorted((a['atom'], b['atom']))     # already bonded: the bond gains order, the head goes to
+                    return dict(a, atom=lo, atom2=hi)           # the bond, whichever atom the input wrote first
             return dict(members[0], members=members)
         p, k, a, b = parse_ref(text, pid, where)
         sid = '%s.%s' % (p, k)
@@ -1195,6 +1196,29 @@ def label_text(sp, a, xy):
     return sym + hs
 
 
+def order_forming_ends(spec):
+    """Put every forming bond an arrow points to in one order, whichever atom the input wrote first, so that each reader
+    finds the atom the arrow reaches in the end's own fields: the one atom of the bond outside the arrow's tail goes last
+    and gives the end its own fields (the H a radical takes, the atom a pair attacks); a bond with both or neither atom
+    in the tail is sorted by species and atom map, its last atom giving the end's own fields.  An electron pair's end with
+    one atom outside its tail is marked "receiver": its head goes to that atom (adapter.ts routeArrows and
+    check_rules._receiver read it the same way), where a fishhook's meets its partner's in the middle of the gap."""
+    for panel in spec['panels']:
+        for ar in panel['arrows']:
+            end = ar['to']
+            ms = end.get('members')
+            if not ms:
+                continue
+            f = ar['from']
+            tail = {(f['sid'], f['atom']), (f['sid'], f['atom2'])}
+            outside = [m for m in ms if (m['sid'], m['atom']) not in tail]
+            if len(outside) == 1:
+                ms = [m for m in ms if m is not outside[0]] + outside
+            else:
+                ms = sorted(ms, key=lambda m: (m['sid'], m['atom']))
+            ar['to'] = dict(ms[-1], members=ms, receiver=ar['electrons'] == 2 and len(outside) == 1)
+
+
 def resolve(spec):
     """Spec (a path or the result of load_spec) -> the resolved figure ("resolved/1"), a JSON-ready dict described
     under "The resolved figure" in the repository's docs/backend.md.  Coordinates are in bond lengths, x right, y down, one frame."""
@@ -1203,6 +1227,7 @@ def resolve(spec):
     import layout                                     # automatic layout (RDKit); local module next to this file
     import iupac_features
     iupac_features.resolve_new_bond_heads(spec)
+    order_forming_ends(spec)
     problems = [problem for panel in spec['panels']
                 for problem in iupac_features.electron_flow_errors(panel['arrows'], spec['species_by_id'],
                     pair_counts=collections.Counter('%s:%s' % (a['sid'], a['atom']) for a in panel['lone_pairs']))]
@@ -1223,6 +1248,7 @@ def resolve_candidates(spec, panels, count):
     if not isinstance(spec, dict):
         spec = load_spec(spec)
     iupac_features.resolve_new_bond_heads(spec)
+    order_forming_ends(spec)
     iupac_features.prepare_hydrogens(spec)
     keep = dict(settle.CHOICE)
     settle.CHOICE = dict(keep, **{p: keep.get(p, 0) for p in panels})

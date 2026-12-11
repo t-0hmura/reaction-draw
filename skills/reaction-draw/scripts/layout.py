@@ -1562,10 +1562,11 @@ class Layout(object):
         -1 label takes on any side (settle.CIRCLE_OFF + CIRCLE_HALF beyond its box; the atom's own circle steps aside)."""
         import settle
         from check_rules import HEAD_BESIDE_DEG
-        from layout_repair import _ends
         mol = self.mol[sid]
-        heads = {t['atom'] for ar in self.panels[self.pidx[self.sp[sid]['panel']]]['arrows'] for t in _ends(ar['to'])
-                 if t['sid'] == sid and t.get('atom2') is None and t['atom'] in mol.idx}
+        # the head's atom: an atom end, or the receiver of a forming bond (its own fields, specutil.order_forming_ends);
+        # the middle of a gap (a fishhook pair, a pair from a third atom) is no atom's lane
+        heads = {t['atom'] for ar in self.panels[self.pidx[self.sp[sid]['panel']]]['arrows'] for t in (ar['to'],)
+                 if t['sid'] == sid and t.get('atom2') is None and t['atom'] in mol.idx and (not t.get('members') or t['receiver'])}
         if not heads:
             return 0.0
         had, was = sid in self.xy, self.xy.get(sid)
@@ -2527,7 +2528,8 @@ class Layout(object):
                         out.append((sa, (a, None), sb, (b, None), 3.0))
         for ar in panel['arrows']:
             f, t = ar['from'], ar['to']
-            if f['sid'] != t['sid']:
+            # a forming bond the tail's molecule takes part in: below (forming), whichever atom is the end's own
+            if f['sid'] != t['sid'] and not any(m['sid'] == f['sid'] for m in t.get('members') or ()):
                 w = 2.0 if f['atom2'] is None and t['atom2'] is None else 1.0
                 out.append((f['sid'], (f['atom'], f['atom2']), t['sid'], (t['atom'], t['atom2']), w))
         for h in panel['hbonds']:
