@@ -11,6 +11,7 @@ Outputs, steps and options: the repository's docs/backend.md.  ../check_rules.py
 what it drew and what it could not do ("problems").  Exit status: 0 drawn, 2 bad input or the browser step failed.
 """
 import argparse
+import atexit
 import collections
 import hashlib
 import json
@@ -22,6 +23,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -885,9 +887,70 @@ def ring_side(ring, styles, cross, angle=None):
     return sum(cross(r) for r in ring)
 
 
+class _Session:
+    """One browser runner (octet_run.py --serve) kept for the jobs of one command: the process, the browser and, over
+    ssh, the connection start once instead of once a drawing."""
+    def __init__(self, browser_cmd, browser):
+        self.err = tempfile.TemporaryFile(mode='w+')
+        if browser_cmd:
+            cmd, shell = '%s %s --serve %s' % (browser_cmd, shlex.quote(str(RUNNER)), shlex.quote(browser)), True
+        else:
+            cmd, shell = [sys.executable, str(RUNNER), '--serve', browser], False
+        self.proc = subprocess.Popen(cmd, shell=shell, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.err,
+                                     text=True, encoding='utf-8', bufsize=1)
+
+    def ask(self, request):
+        try:
+            self.proc.stdin.write(json.dumps(request) + '\n')
+            self.proc.stdin.flush()
+            line = self.proc.stdout.readline()
+        except OSError:
+            line = ''
+        if not line:
+            self.close()
+            self.err.seek(0)
+            raise OctetError('browser step failed (exit %s): %s' % (self.proc.poll(), self.err.read().strip()[-3000:]))
+        status = json.loads(line)
+        if not status.get('ok'):
+            raise OctetError('browser step failed: %s' % status.get('error'))
+        return status
+
+    def close(self):
+        try:
+            self.proc.stdin.close()
+            self.proc.wait(timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            self.proc.kill()
+
+
+_IDLE, _IDLE_LOCK = {}, threading.Lock()      # (browser_cmd, browser) -> sessions free for the next job
+
+
+def _ask(browser_cmd, browser, request):
+    """Send one request to a free session (a new one when none is free), which stays for the next job."""
+    key = (browser_cmd or '', browser)
+    with _IDLE_LOCK:
+        session = _IDLE.get(key, []).pop() if _IDLE.get(key) else None
+    session = session or _Session(browser_cmd, browser)
+    status = session.ask(request)          # a failed session is closed and not kept
+    with _IDLE_LOCK:
+        _IDLE.setdefault(key, []).append(session)
+    return status
+
+
+@atexit.register
+def _close_sessions():
+    with _IDLE_LOCK:
+        sessions = [s for ss in _IDLE.values() for s in ss]
+        _IDLE.clear()
+    for s in sessions:
+        s.close()
+
+
 def draw(resolved, out_dir, png_width=None, octet_dir=None, node_modules=None, browser_cmd=None, small_dpi=150,
-         browser='auto', cache_dir=None, node='node', options=None, dpi=None):
-    """Keep browser exchange files temporary; retain four figure files and one state file."""
+         browser='auto', cache_dir=None, node='node', options=None, dpi=None, pngs=True):
+    """Keep browser exchange files temporary; retain four figure files and one state file.  pngs False: no PNG files
+    (a candidate that is only checked; make_pngs makes them if it is kept)."""
     out = Path(out_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
     if isinstance(resolved, (str, Path)):
@@ -895,7 +958,7 @@ def draw(resolved, out_dir, png_width=None, octet_dir=None, node_modules=None, b
     with tempfile.TemporaryDirectory(prefix='.octet-', dir=str(out)) as scratch:
         dest = Path(scratch)
         report = _draw(resolved, dest, png_width, octet_dir, node_modules, browser_cmd, small_dpi,
-                       browser, cache_dir, node, options, dpi)
+                       browser, cache_dir, node, options, dpi, pngs)
         reload = json.loads((dest / 'reload.json').read_text(encoding='utf-8')) if (dest / 'reload.json').is_file() else {}
         for name in ('figure.cdxml', 'figure.svg', 'figure.png', 'figure_small.png'):
             if (dest / name).is_file():
@@ -905,8 +968,23 @@ def draw(resolved, out_dir, png_width=None, octet_dir=None, node_modules=None, b
     return report
 
 
+def make_pngs(out_dir, resolved, png_width=None, browser_cmd=None, small_dpi=150, browser='auto', dpi=None, **_):
+    """figure.png and figure_small.png of out_dir/figure.svg, drawn from resolved with pngs=False (a candidate kept)."""
+    out = Path(out_dir).resolve()
+    dpi = dpi or resolved.get('drawing', {}).get('dpi', 600)
+    job = {'out_dir': str(out), 'dpi': dpi, 'png_width': png_width, 'small_dpi': small_dpi or 0}
+    fd, job_path = tempfile.mkstemp(prefix='.octet-png-', suffix='.json', dir=str(out))
+    with os.fdopen(fd, 'w', encoding='utf-8') as fh:
+        json.dump(job, fh)
+    try:
+        browser_cmd = browser_cmd if browser_cmd is not None else os.environ.get('OCTET_DRAW_BROWSER_CMD')
+        _ask(browser_cmd, browser, {'pngs': job_path})
+    finally:
+        os.unlink(job_path)
+
+
 def _draw(resolved, out_dir, png_width=None, octet_dir=None, node_modules=None, browser_cmd=None, small_dpi=150,
-          browser='auto', cache_dir=None, node='node', options=None, dpi=None):
+          browser='auto', cache_dir=None, node='node', options=None, dpi=None, pngs=True):
     """Draw a resolved figure with Octet into out_dir and return the report (dict); options: the repository's docs/backend.md."""
     t0 = time.perf_counter()
     timings = {}
@@ -926,21 +1004,14 @@ def _draw(resolved, out_dir, png_width=None, octet_dir=None, node_modules=None, 
     timings['bundle'] = time.perf_counter() - t
     browser_cmd = browser_cmd if browser_cmd is not None else os.environ.get('OCTET_DRAW_BROWSER_CMD')
     dpi = dpi or resolved.get('drawing', {}).get('dpi', 600)
-    job = {'html': str(html), 'out_dir': str(out), 'dpi': dpi, 'png_width': png_width, 'small_dpi': small_dpi or 0, 'browser': browser, 'page': page}
+    job = {'html': str(html), 'out_dir': str(out), 'dpi': dpi, 'png_width': png_width, 'small_dpi': small_dpi or 0, 'browser': browser,
+           'page': page, 'pngs': pngs}
     fd, job_path = tempfile.mkstemp(prefix='.octet-job-', suffix='.json', dir=str(out))
     with os.fdopen(fd, 'w', encoding='utf-8') as fh:
         json.dump(job, fh, ensure_ascii=False)
     t = time.perf_counter()
     try:
-        if browser_cmd:
-            r = subprocess.run('%s %s %s' % (browser_cmd, shlex.quote(str(RUNNER)), shlex.quote(job_path)), shell=True, capture_output=True, text=True)
-            if r.returncode != 0:
-                raise OctetError('browser step failed (exit %d): %s' % (r.returncode, (r.stderr or r.stdout).strip()[-3000:]))
-            status = json.loads(r.stdout.strip().splitlines()[-1])
-        else:
-            sys.path.insert(0, str(HERE))
-            import octet_run
-            status = octet_run.run_job(job_path)
+        status = _ask(browser_cmd, browser, {'job': job_path})
     finally:
         os.unlink(job_path)
     timings['browser_call'] = time.perf_counter() - t
@@ -959,7 +1030,7 @@ def _draw(resolved, out_dir, png_width=None, octet_dir=None, node_modules=None, 
     tm = report.setdefault('timings_s', {})
     tm.update({k: round(v, 3) for k, v in timings.items()})
     tm['bundle_built'] = built
-    tm['ssh_and_start'] = round(timings['browser_call'] - status.get('runner_s', 0.0), 3) if browser_cmd else 0.0
+    tm['ssh_and_start'] = round(timings['browser_call'] - status.get('runner_s', 0.0), 3)
     tm['total'] = round(time.perf_counter() - t0, 3)
     report['notes'] = notes + report.get('notes', [])
     report['adapter_page'] = {'file': html.name, 'source': source}       # (no local path: the report may be shared)

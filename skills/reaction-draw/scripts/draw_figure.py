@@ -263,7 +263,7 @@ def _candidates(jobs, out, fig, draw, draw_args, accept, stats, stage, keep_reso
     def draw_and_check(job, dest):
         _progress(stage)
         try:
-            draw(job[0], dest, options=job[1], **draw_args)
+            draw(job[0], dest, options=job[1], pngs=False, **draw_args)      # the PNGs only for the one kept
             candidate = check_rules.load_figure(dest)
             candidate.name = fig.name
             return candidate, check_rules.run_checks(candidate), None
@@ -283,6 +283,8 @@ def _candidates(jobs, out, fig, draw, draw_args, accept, stats, stage, keep_reso
              if error is None and accept(checked) and (fit is None or fit(candidate))), None)
         if pick is not None:
             dest = dests[pick]
+            import octet_draw
+            octet_draw.make_pngs(dest, check_rules.load_state(dest)['resolved'], **draw_args)
             if keep_resolved:
                 _write_state(dest, resolved=check_rules.load_state(out)['resolved'])
             for name in OUTPUTS:
