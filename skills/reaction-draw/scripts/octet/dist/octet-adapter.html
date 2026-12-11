@@ -9390,12 +9390,12 @@ function readEnd(mol, px, symbolBox, p) {
   const middle2 = bond >= 0 && along > 0.2 && along < 0.8;
   return { kind: middle2 && dB < dA ? "bond" : "atom", atom, bond, center, dA, dB, middle: middle2, along };
 }
-function branchSide(mol, start, across, cut) {
+function branchSide(mol, start, across, cut, skipPartial = false) {
   const seen = /* @__PURE__ */ new Set([start]), todo = [start];
   while (todo.length) {
     const i = todo.pop();
     mol.bonds.forEach((b, k) => {
-      if (k === cut || b.type === HBOND2 || !b.atoms.includes(i)) return;
+      if (k === cut || b.type === HBOND2 || skipPartial && b.type === 1 && b.display === "dashed" || !b.atoms.includes(i)) return;
       const j = b.atoms[0] === i ? b.atoms[1] : b.atoms[0];
       if (!seen.has(j)) {
         seen.add(j);
@@ -9411,13 +9411,14 @@ function lengthenLabelBonds(mol, ctx, job, extra = /* @__PURE__ */ new Set()) {
   const t0 = now(), rows = [], skipped = [], moveEnds = job.moveEnds ?? [];
   const bondOf = (e) => mol.bonds.findIndex((b) => b.type !== HBOND2 && b.atoms.includes(e.atoms[0]) && b.atoms.includes(e.atoms[1]));
   const withArrow = new Set((job.curved ?? []).flatMap((r) => [r.src, r.snk]).filter((e) => e.kind === "bond").map(bondOf));
-  const side = (start, across, cut) => branchSide(mol, start, across, cut);
+  const side = (start, across, cut) => branchSide(mol, start, across, cut) ?? branchSide(mol, start, across, cut, true);
   mol.bonds.forEach((b, bi) => {
     if (b.type === HBOND2 || b.atoms.some((i) => mol.atoms[i].hidden) || extra.size && !extra.has(bi)) return;
     const { d, cls } = drawn2(mol, ctx);
     if (!b.atoms.every((i) => d.label[i])) return;
     const v = bondVisible(mol, d, ctx, cls, bi), visible = v?.visible ?? 0;
-    if (visible >= LINE_SHOW || visible >= LINE_DOT && !withArrow.has(bi) && !extra.has(bi)) return;
+    const delocalized = b.type === 2 && b.display === "dashed";
+    if (visible >= LINE_SHOW || visible >= LINE_DOT && !withArrow.has(bi) && !extra.has(bi) && !delocalized) return;
     const asked = moveEnds.find((r) => r.bond === bi)?.atom;
     const ends = b.atoms.map((i) => ({ i, atoms: side(i, b.atoms[0] === i ? b.atoms[1] : b.atoms[0], bi) })).filter((c) => c.atoms).sort((p, q) => Number(q.i === asked) - Number(p.i === asked) || p.atoms.length - q.atoms.length);
     if (!ends.length) {

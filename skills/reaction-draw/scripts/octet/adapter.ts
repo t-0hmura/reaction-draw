@@ -451,13 +451,14 @@ function readEnd(mol: any, px: Pt[], symbolBox: (j: number) => Box | null, p: Pt
   return {kind: (middle && dB < dA ? 'bond' : 'atom') as 'atom' | 'bond', atom, bond, center, dA, dB, middle, along};
 }
 
-// the atoms on start's side of bond `cut` (hydrogen bonds do not join); null when the bond is in a ring
-function branchSide(mol: any, start: number, across: number, cut: number): number[] | null {
+// the atoms on start's side of bond `cut` (hydrogen bonds do not join, nor, with skipPartial, the partial bonds of a
+// transition state); null when the bond is in a ring
+function branchSide(mol: any, start: number, across: number, cut: number, skipPartial = false): number[] | null {
   const seen = new Set<number>([start]), todo = [start];
   while (todo.length) {
     const i = todo.pop()!;
     mol.bonds.forEach((b: any, k: number) => {
-      if (k === cut || b.type === HBOND || !b.atoms.includes(i)) return;
+      if (k === cut || b.type === HBOND || (skipPartial && b.type === 1 && b.display === 'dashed') || !b.atoms.includes(i)) return;
       const j = b.atoms[0] === i ? b.atoms[1] : b.atoms[0];
       if (!seen.has(j)) { seen.add(j); todo.push(j); }
     });
@@ -474,13 +475,15 @@ function lengthenLabelBonds(mol: any, ctx: Ctx, job: any, extra: Set<number> = n
   const t0 = now(), rows: any[] = [], skipped: any[] = [], moveEnds = job.moveEnds ?? [];
   const bondOf = (e: End) => mol.bonds.findIndex((b: any) => b.type !== HBOND && b.atoms.includes(e.atoms[0]) && b.atoms.includes(e.atoms[1]));
   const withArrow = new Set<number>(((job.curved ?? []) as CurvedReq[]).flatMap((r) => [r.src, r.snk]).filter((e) => e.kind === 'bond').map(bondOf));
-  const side = (start: number, across: number, cut: number) => branchSide(mol, start, across, cut);
+  // a bond in a ring that only partial bonds close (a transition state's cyclic array) grows like an open-chain bond
+  const side = (start: number, across: number, cut: number) => branchSide(mol, start, across, cut) ?? branchSide(mol, start, across, cut, true);
   mol.bonds.forEach((b: any, bi: number) => {
     if (b.type === HBOND || b.atoms.some((i: number) => mol.atoms[i].hidden) || (extra.size && !extra.has(bi))) return;
     const {d, cls} = drawn(mol, ctx);
     if (!b.atoms.every((i: number) => d.label[i])) return;
     const v = bondVisible(mol, d, ctx, cls, bi), visible = v?.visible ?? 0;
-    if (visible >= LINE_SHOW || (visible >= LINE_DOT && !withArrow.has(bi) && !extra.has(bi))) return;
+    const delocalized = b.type === 2 && b.display === 'dashed';   // a 1.5 bond needs room for its solid line and three dashes
+    if (visible >= LINE_SHOW || (visible >= LINE_DOT && !withArrow.has(bi) && !extra.has(bi) && !delocalized)) return;
     const asked = moveEnds.find((r: any) => r.bond === bi)?.atom;
     const ends = b.atoms.map((i: number) => ({i, atoms: side(i, b.atoms[0] === i ? b.atoms[1] : b.atoms[0], bi)})).filter((c: any) => c.atoms)
       .sort((p: any, q: any) => Number(q.i === asked) - Number(p.i === asked) || p.atoms.length - q.atoms.length);
