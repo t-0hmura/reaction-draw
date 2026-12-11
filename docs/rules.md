@@ -15,7 +15,7 @@ IUPAC rules ([decided by the agent](../skills/reaction-draw/references/iupac-rul
 
 - ACS settings: Arial 10 pt, bond length 14.4 pt, line width 0.6 pt, bold width 2 pt, double-bond spacing 18%, label margin 1.6 pt, hash spacing 2.5 pt.
 - Scale the entire figure uniformly to preserve its proportions.
-- Use the standard bond length throughout, including in rings and between labels; lengthen a bond between two labels only enough to keep the bond line visible (for a 1.5 bond, its solid line and three dashes; a bond in a transition state's ring of partial bonds counts as outside a ring).
+- Use the standard bond length throughout, including in rings and between labels; lengthen a bond between two labels only enough to keep the bond line visible (for a 1.5 bond, its solid line and three dashes). A ring bond is not lengthened, except in a transition-state ring closed by partial bonds.
 - Draw chains at 120° angles and maintain standard geometry at each center.
 - Resolve overlaps by moving atoms or labels, never by hiding them or covering them with white boxes.
 - Keep each molecule's position and orientation consistent across panels; place an incoming group on the side it approaches from.

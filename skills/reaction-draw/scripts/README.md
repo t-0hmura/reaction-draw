@@ -30,7 +30,7 @@ Example structure (full example: [`templates/beza.json`](../templates/beza.json)
 | `reaction_arrows` | Straight arrows between panels (see [Reaction arrows](#reaction-arrows)) |
 | `numbers` | Atom numbers to display (see [Atom numbers](#atom-numbers)) |
 | `expected_stereo` | Optional R/S or E/Z labels from the source (see [below](#expected-stereo-and-the-stereo-report)) |
-| `drawing` | Figure-wide defaults: `{"charge_circles": true, "partial_bonds": "dashed", "dpi": 600, "last_panel_below": false}`. Set `charge_circles` to `false` only if the source draws uncircled charges on structure atoms, and `partial_bonds` to `"dotted"` for dotted TS/1.5 partial bonds (hydrogen bonds are always dotted). Use a single consistent style throughout the figure. Set `last_panel_below` to `true` to put a last row of one panel under the last panel of the row above, joined by a vertical arrow |
+| `drawing` | Figure-wide defaults: `{"charge_circles": true, "partial_bonds": "dashed", "dpi": 600, "last_panel_below": false}`. Set `charge_circles` to `false` only if the source draws uncircled charges on structure atoms, and `partial_bonds` to `"dotted"` for dotted TS/1.5 partial bonds (hydrogen bonds are always dotted). Use a single consistent style throughout the figure. Set `last_panel_below` to `true` to put a last row that holds one panel under the last panel of the row above, joined by a vertical arrow |
 | `colors` | Optional color settings ([more keys](../references/input-more.md#color)); default is black |
 
 ### Panels
@@ -98,7 +98,7 @@ In the output, `STEREO` lines list the CIP label of each stereocenter and double
 
 ### Reaction arrows
 
-`{"from": "R", "to": "I", "kind": "single", "above": "methyl transfer", "below": "...", "length": 4}` connects two panels with a black arrow. The arrow from a row's last panel to the next row's first stands at the right end of its row, and the next row starts without one. The straight arrows of a row, including that one, share one height: the mean of the middle heights of the row's panels, or, when a species (the same `id`) appears in more than one panel of the row, the mean middle height of that species' boxes in those panels. A panel's middle height is the middle of the box of the species its curved arrows start or end on (all its species when it has no curved arrow); the panels of a row are aligned on it too. An arrow between the same column of two rows is vertical and runs beside the upper panel's title when there is room.
+`{"from": "R", "to": "I", "kind": "single", "above": "methyl transfer", "below": "...", "length": 4}` connects two panels with a black arrow. Unless `last_panel_below` puts a one-panel last row under the panel above it, the arrow from a row's last panel to the next row's first stands at the right end of its row, and the next row starts without one. The straight arrows of a row, including that one, share one height: the mean of the middle heights of the row's panels, or, when a species (the same `id`) appears in more than one panel of the row, the mean middle height of that species' boxes in those panels. A panel's middle height is the middle of the box of the species its curved arrows start or end on (all its species when it has no curved arrow); the panels of a row are aligned on it too. An arrow between the same column of two rows is vertical and runs beside the upper panel's title when there is room.
 
 | Key | Meaning |
 |---|---|
