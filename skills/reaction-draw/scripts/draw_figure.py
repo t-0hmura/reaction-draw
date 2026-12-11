@@ -838,13 +838,16 @@ def retry_layout(spec, out, fig, result, draw, draw_args, stats, first=None):
 
 def _local_arrows(fig, result):
     """The local curved arrows (a bond's electrons moving onto one of its own atoms, or an atom's pair moving into one of
-    its own bonds) that come close to another arrow (an arrows_clear warning between two arrows, two arrows touching, or
-    a loop), with the local arrows that share an atom with them."""
+    its own bonds) that come close to another arrow or to the letters of an atom that is neither their start nor end (an
+    arrows_clear warning, two arrows touching, or a loop), with the local arrows that share an atom with them."""
     near = set()
     for w in result['checks'].get('arrows_clear', {}).get('warnings', []):
         m = re.match(r'^arrow (\S+): -?[\d.]+ pt from arrow (\S+),', w)
         if m:
             near.update(m.groups())
+        m = re.match(r"^arrow (\S+): -?[\d.]+ pt from label '", w)
+        if m:
+            near.add(m.group(1))
     for x in result['checks'].get('overlap_arrow_arrow', {}).get('findings', []):
         m = re.match(r'^arrows (\S+) and (\S+) touch', x)
         if m:
@@ -1610,11 +1613,15 @@ def _with_hooks(hooks, options):
 
 
 def _clear_of_arrows(result, ids):
-    """No arrows_clear warning, touching arrows or loop names one of the arrows ids."""
+    """No arrows_clear warning (from another arrow or an atom's letters), touching arrows or loop names one of the arrows
+    ids."""
     ids = set(ids)
     for w in result['checks'].get('arrows_clear', {}).get('warnings', []):
         m = re.match(r'^arrow (\S+): -?[\d.]+ pt from arrow (\S+),', w)
         if m and ids & set(m.groups()):
+            return False
+        m = re.match(r"^arrow (\S+): -?[\d.]+ pt from label '", w)
+        if m and m.group(1) in ids:
             return False
     for x in result['checks'].get('overlap_arrow_arrow', {}).get('findings', []):
         m = re.match(r'^arrows (\S+) and (\S+) touch', x)
