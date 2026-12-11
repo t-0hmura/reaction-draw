@@ -1778,6 +1778,11 @@ class Layout(object):
                 if cleared is not xy:
                     self.notes.append('%s: offset left it closer than half a bond to another molecule; moved it clear' % sid)
                 xy = cleared
+        if len(sp['xy']) == 1:
+            (m, p), = sp['xy'].items()       # one hand-placed atom places the molecule, not that atom alone
+            if m in xy:
+                d = (p[0] - xy[m][0], p[1] - xy[m][1])
+                xy = {k: (x + d[0], y + d[1]) for k, (x, y) in xy.items()}
         for m, p in sp['xy'].items():
             xy[m] = p
         mol = self.mol[sid]

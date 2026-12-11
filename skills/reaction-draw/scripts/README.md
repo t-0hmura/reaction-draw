@@ -115,7 +115,7 @@ Omit these species keys on the first run so the layout engine places every speci
 
 | Key | Meaning |
 |---|---|
-| `xy` | Manual coordinates `{"<map>": [x, y]}` (in panel coordinates, measured in bond lengths with y down and origin at the first atom of the panel's first species); overrides only the specified atoms |
+| `xy` | Manual coordinates `{"<map>": [x, y]}` (in panel coordinates, measured in bond lengths with y down and origin at the first atom of the panel's first species); overrides only the specified atoms, except that a single atom moves the whole species so that this atom lies at the given point |
 | `offset`, `rotate`, `flip` | Translate (`[dx, dy]`), rotate (degrees counterclockwise), or mirror (`"x"` left-right, `"y"` up-down, `"xy"` both) the species |
 
 Order of precedence: coordinates inherited from an earlier panel override `rotate` and `flip`; `offset` shifts the species next; and `xy` sets individual atoms last.
