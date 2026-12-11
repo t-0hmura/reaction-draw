@@ -28,9 +28,6 @@ ROW_WIDTH_PT = 504.0        # the ACS double column (7 in, draw_figure.ACS_COLUM
 SPECIES_GAP = 0.5           # white space kept between two species of a panel (bond lengths; check_rules.det_species_gap)
 PAIR_PAD = 0.27             # how far the dots of a reacting pair reach outside the label box (bond lengths; 3 pt and a margin for the label estimate)
 NEAR_DIST = 1.3             # default distance of a "near" placement of a species (atom to its middle)
-TURN_LABELED = False        # True: a labeled chain atom (an imine NH) beside a branched group on a ring atom turns away
-                            # as a labeled end atom does (a layout draw_figure.first_layout tries for a figure whose
-                            # letters were drawn too close)
 HEAD_LANE = (0.3, 1.0)      # bonds: the stretch out from an atom that a curved arrow's head comes in along ...
 HEAD_ROOM = 0.3             # ... and the white (bonds) it wants on each side there, within check_rules.HEAD_BESIDE_DEG
                             # of the atom's open side, from the molecule's other bonds, letters and charge circles
@@ -839,7 +836,7 @@ def iupac_positions(mol, positions, kept=(), crowded=None, blocked=None):
     carried over from the previous panel, left as they stand when their bonds already form the 60/60/120/120 layout with
     a terminal bond horizontal or vertical (what the four_bond check asks).  crowded: {index: (x, y)} -> how far the
     molecule's letters fall short of the letters check; a labeled chain atom on a ring atom turns away from its branched
-    neighbour (as under TURN_LABELED) when that lowers it.  blocked: {index: (x, y)} -> how far the lanes of the curved
+    neighbour when that lowers it.  blocked: {index: (x, y)} -> how far the lanes of the curved
     arrows' heads into the molecule fall short of HEAD_ROOM; at the same letters, the two branches may then also stand
     120 degrees apart."""
     import stereochemistry
@@ -1022,8 +1019,7 @@ def iupac_positions(mol, positions, kept=(), crowded=None, blocked=None):
             angles = list(min(options, key=lambda ds: sum(adiff(direction(i, j), d) for j, d in zip(exo, ds))))
             if spread == 60:
                 # a labeled end atom (NH3+) beside a branched group (CO2-): its label would meet the group's labels,
-                # so it turns 30 degrees away (legibility first, GR-4.2.3); a labeled chain atom (an imine NH) too
-                # under TURN_LABELED
+                # so it turns 30 degrees away (legibility first, GR-4.2.3)
                 turned, wide = list(angles), None
                 for k, j in enumerate(exo):
                     if mol.labeled(j) and len(mol.adj[j]) in (1, 2) and len(mol.adj[exo[1 - k]]) >= 3:
@@ -1031,10 +1027,10 @@ def iupac_positions(mol, positions, kept=(), crowded=None, blocked=None):
                         turned[k] = (turned[k] + 30 * away) % 360
                         wide = list(turned)
                         wide[1 - k] = (wide[1 - k] - 30 * away) % 360
-                        if len(mol.adj[j]) == 1 or TURN_LABELED:
+                        if len(mol.adj[j]) == 1:
                             angles[k] = turned[k]
                 if turned != angles and crowded is not None:
-                    # without TURN_LABELED, the chain atom turns only when the 60-degree fan leaves letters too close
+                    # a labeled chain atom (an imine NH) turns only when the 60-degree fan leaves letters too close
                     def scored(option):
                         for j, degree in zip(exo, option):
                             move(i, j, degree)

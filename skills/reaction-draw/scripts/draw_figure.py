@@ -438,105 +438,6 @@ def _pair_moves(fig, result):
                 aid, sid, degree, sx, sy), int(abs(degree) in (5, 10))
 
 
-def _branch_turns(fig, result):
-    """A blocked intramolecular forming-bond corridor opened by a rigid bridge rotation: for an arrow to a forming bond
-    that an overlap finding names, the branch on the shortest path between the bond's two atoms turned about a bridge
-    (the bridge next to the receiving atom first, then the giving side's bridges from the giving atom on).  Every bond
-    length and branch configuration is kept and a ring is never cut or deformed.  Yields (resolved, options, note, 0)."""
-    import collections
-    # the corridor may be blocked by a bond or by a letter
-    if not {'overlap_arrow_bond', 'overlap_arrow_text'} & set(result['failed']):
-        return
-    named = {a for n in ('overlap_arrow_bond', 'overlap_arrow_text')
-             for x in result['checks'].get(n, {}).get('findings', []) for a in x.arrows}
-    for panel in fig.resolved['panels']:
-        graph = collections.defaultdict(set)
-        for b in panel['bonds']:
-            graph[b['a']].add(b['b'])
-            graph[b['b']].add(b['a'])
-        for arrow in panel['curved']:
-            if arrow['id'] not in named or arrow['to']['kind'] != 'gap':
-                continue
-            left, right = arrow['to']['refs']
-            if left not in graph or right not in graph:
-                continue
-            # A bridge on the shortest path to the receiving atom defines a rigid branch.
-            queue, previous = collections.deque([left]), {left: None}
-            while queue and right not in previous:
-                here = queue.popleft()
-                for neighbor in sorted(graph[here]):
-                    if neighbor not in previous:
-                        previous[neighbor] = here
-                        queue.append(neighbor)
-            if right not in previous:
-                continue
-            path = [right]
-            while previous[path[-1]] is not None:
-                path.append(previous[path[-1]])
-            path.reverse()
-            # (pivot, root, other end): the bridge next to the receiving atom first, then the giving side's bridges
-            # from the giving atom on (a chorismate side chain turned about its ring atom)
-            turns = [(path[-2], path[-1], left)] if len(path) > 2 else []
-            turns += [(path[k + 1], path[k], right) for k in range(1, len(path) - 1)]
-            for pivot, root, other in turns:
-                branch, queue = {root}, collections.deque([root])
-                while queue:
-                    here = queue.popleft()
-                    for neighbor in graph[here] - {pivot} - branch:
-                        branch.add(neighbor)
-                        queue.append(neighbor)
-                if other in branch or any(n != root and n in graph[pivot] for n in branch):
-                    continue  # a ring is never cut or deformed
-                yield from _turned_branch(fig, panel, graph, arrow, pivot, branch)
-
-
-def _turned_branch(fig, panel, graph, arrow, pivot, branch):
-    """The branch turned rigidly about pivot by 120, -120, 60, -60 and 180 degrees (and with the terminal arms of an S,
-    P or N exchanged), the other panels' arrows and numbers drawn where the drawing has them."""
-    import math
-    saved = fig.saved
-    untouched = {c['id'] for p in fig.resolved['panels'] if p['id'] != panel['id'] for c in p['curved']}
-    fixed = _fixed_curved(saved, lambda i: i in untouched)
-    fixed_numbers = {n['ref']: n for n in saved.get('numbers', []) if not n['ref'].startswith(panel['id'] + '.')}
-    for degree, swap_ends in ((d, swap) for d in (120, -120, 60, -60, 180) for swap in (False, True)):
-        resolved = copy.deepcopy(fig.resolved)
-        atoms = {a['ref']: a for p in resolved['panels'] for a in p['atoms']}
-        x0, y0 = atoms[pivot]['x'], atoms[pivot]['y']
-        _keep_saved_marks(atoms, saved, panel['id'] + '.')
-        co, si = math.cos(math.radians(degree)), math.sin(math.radians(degree))
-        for ref in branch:
-            a = atoms[ref]
-            dx, dy = a['x'] - x0, a['y'] - y0
-            a['x'], a['y'] = x0 + co * dx + si * dy, y0 - si * dx + co * dy
-        for ref in graph:
-            atoms[ref].pop('charge_angle', None)
-            atoms[ref].pop('native_align', None)
-        if swap_ends:
-            swapped = False
-            for ref in sorted(branch):
-                leaves = sorted(n for n in graph[ref] if len(graph[n]) == 1 and n in branch)
-                if len(leaves) != 2 or atoms[ref]['el'] not in ('S', 'P', 'N'):
-                    continue
-                a, b = (atoms[n] for n in leaves)
-                center = atoms[ref]
-                da, db = math.hypot(a['x'] - center['x'], a['y'] - center['y']), math.hypot(b['x'] - center['x'], b['y'] - center['y'])
-                if min(da, db) <= 0:
-                    continue
-                ax, ay, bx, by = a['x'], a['y'], b['x'], b['y']
-                a['x'], a['y'] = center['x'] + (bx - center['x']) * da / db, center['y'] + (by - center['y']) * da / db
-                b['x'], b['y'] = center['x'] + (ax - center['x']) * db / da, center['y'] + (ay - center['y']) * db / da
-                swapped = True
-            if not swapped:
-                continue
-        if _more_crossings(resolved, fig):
-            continue
-        options = {'fixedCurved': fixed, 'fixedNumbers': fixed_numbers, 'repairArrows': True,
-                   'repairArrowIds': [c['id'] for c in panel['curved']], 'ownMarginPx': 8.5}
-        yield resolved, options, ('forming-bond corridor %s: rigid branch about %s rotated %+d degrees%s; all bond lengths '
-                                  'and checked configurations retained' % (arrow['id'], pivot, degree,
-                                  ', terminal-arm directions exchanged' if swap_ends else '')), 0
-
-
 HOOK_SEATS = {'on': False}     # a kept drawing of this run needed hookSeats (two arrows touched): later retries keep it
 LABEL_ALIGNS = {}              # the side of an atom's written H that a kept drawing chose for its number: later retries keep it
 STRETCH_AT = {}                # a numbered atom whose bonds a kept drawing grew for its number: later retries keep them grown
@@ -556,14 +457,13 @@ SETTLE_CHECKS = ('overlap_text_bond', 'overlap_text_text', 'overlap_arrow_bond',
                  'bond_crossing', 'arrows_ends', 'arrows_shape', 'hbond_dots', 'overlap_charge', 'charge_open',
                  'lone_pair_geometry', 'species_gap')
                                                        # failed checks that settle's places can change
-SPACING_CHECKS = ('overlap_text_text', 'overlap_text_bond', 'overlap_charge')
 FIRST_RANKS = (3, 7)     # settle's next layouts scored for the panels the first drawing names: ranks 1-3, then 4-7 for
                          # the panels still failing a check
 GAP_MARGINS = (0.1, 0.2, 0.35, 0.6)   # bonds asked beyond the shortfall the drawing showed for two molecules closer
                                       # than half a bond, one layout each (settle's estimate of the letters may differ from
                                       # the drawing by more than the shortfall)
-SECOND_ROUNDS = 2        # rounds of structural candidates (the layout search, a branch or a molecule moved) after those
-SECOND_SIZE = 8          # candidates scored in one such round, taken from the three makers in turn
+SECOND_ROUNDS = 2        # rounds of structural candidates (the layout search or a molecule moved) after those
+SECOND_SIZE = 8          # candidates scored in one such round, taken from the two makers in turn
 
 
 def _score(jobs, out, fig, draw_args, stats):
@@ -646,15 +546,14 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
     (SETTLE_CHECKS) or an arrow's best route breaks a rule (a route signal).
 
     Round 1: settle's next layouts of the panels the failed findings and the route signals name (ranks 1-3, then 4-7
-    for a panel still failing a check), more white between two molecules closer than half a bond (GAP_MARGINS) and a
-    labeled ring substituent turned away from its neighbour (layout.TURN_LABELED).  Each panel takes its best
-    candidate by check_rules.panel_key, and the figure is laid out once with them all, unless one candidate alone has
-    a better check_rules.figure_key.  Round 2, at most SECOND_ROUNDS times while a check the layout can change still
-    fails (SETTLE_CHECKS, or one of the layout search): SECOND_SIZE candidates taken in turn from the layout search, a branch turned about a bridge and a molecule
-    moved rigidly; the best by figure_key (a tilt off the 30-degree grid after the others) when better than the kept
+    for a panel still failing a check) and more white between two molecules closer than half a bond (GAP_MARGINS).
+    Each panel takes its best candidate by check_rules.panel_key, and the figure is laid out once with them all, unless
+    one candidate alone has a better check_rules.figure_key.  Round 2, at most SECOND_ROUNDS times while a check the
+    layout can change still fails (SETTLE_CHECKS, or one of the layout search): SECOND_SIZE candidates taken in turn
+    from the layout search and a molecule moved rigidly; the best by figure_key (a tilt off the 30-degree grid after the others) when better than the kept
     one.  A candidate adds no finding to a protected check, brings no two molecules closer and brings in no route signal
     of another arrow; one of round 2 also brings no more arrows close to other ink (_more_signals).  The kept layout is drawn
-    into out once with its PNGs; settle.CHOICE, settle.PAIR_EXTRA and layout.TURN_LABELED keep it for the later stages.
+    into out once with its PNGs; settle.CHOICE and settle.PAIR_EXTRA keep it for the later stages.
     wrap(options): the options the drawing adds.  Returns (figure, checks, notes)."""
     import layout
     import layout_repair
@@ -671,10 +570,10 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
     base = check_rules.run_checks(fig, scoring=True)          # judged as the candidates are (no cdxml check)
     arrows_in = {p['id']: {c['id'] for c in p['curved']} for p in fig.resolved['panels']}
     panel_of = {a: pid for pid, ids in arrows_in.items() for a in ids}
-    kept = {'choice': dict(settle.CHOICE), 'extra': dict(settle.PAIR_EXTRA), 'turn': layout.TURN_LABELED}
+    kept = {'choice': dict(settle.CHOICE), 'extra': dict(settle.PAIR_EXTRA)}
 
     def put(s):
-        settle.CHOICE, settle.PAIR_EXTRA, layout.TURN_LABELED = dict(s['choice']), dict(s['extra']), s['turn']
+        settle.CHOICE, settle.PAIR_EXTRA = dict(s['choice']), dict(s['extra'])
 
     def laid_out(s):
         put(s)
@@ -683,9 +582,8 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
         finally:
             put(kept)
 
-    def with_(choice=None, extra=None, turn=None):          # (extra's keys are pairs of species: not keywords)
-        return {'choice': {**kept['choice'], **(choice or {})}, 'extra': {**kept['extra'], **(extra or {})},
-                'turn': kept['turn'] if turn is None else turn}
+    def with_(choice=None, extra=None):          # (extra's keys are pairs of species: not keywords)
+        return {'choice': {**kept['choice'], **(choice or {})}, 'extra': {**kept['extra'], **(extra or {})}}
 
     cur_fig, cur, cur_job, cur_notes = fig, base, None, []
     if layout_failed or routes:
@@ -717,16 +615,6 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
                               'laid out apart: %s' % ', '.join(' and '.join(sorted(p)) for p in gaps)))
             except Exception as exc:
                 notes.append('first layout: more white between molecules: %s: %s' % (type(exc).__name__, exc))
-        if set(result['failed']) & set(SPACING_CHECKS) and not kept['turn']:
-            try:
-                turned = laid_out(with_(turn=True))
-                now = {a['ref']: (a['x'], a['y']) for p in fig.resolved['panels'] for a in p['atoms']}
-                if any(abs(a['x'] - now.get(a['ref'], (1e9, 0))[0]) > 1e-6 or abs(a['y'] - now[a['ref']][1]) > 1e-6
-                       for p in turned['panels'] for a in p['atoms'] if a['ref'] in now):
-                    cands.append((with_(turn=True), turned, 'laid out with a labeled ring substituent turned away from '
-                                  'its neighbour'))
-            except Exception as exc:
-                notes.append('first layout: a labeled ring substituent turned: %s: %s' % (type(exc).__name__, exc))
         add(cands)
         # each panel's best: its findings and signals, then the candidates' order; the drawing's own layout wins a tie
         picks = {p: (check_rules.panel_key(base, p, arrows_in.get(p, ())), None) for p in panels}
@@ -735,7 +623,7 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
             for p in panels:
                 for c in found:
                     s, ch = c[0], c[4]
-                    applies = (p in s['choice'] and s['choice'] != kept['choice'] or s['turn'] != kept['turn']
+                    applies = (p in s['choice'] and s['choice'] != kept['choice']
                                or any(_pair_panel(pair) == p for pair in s['extra'] if pair not in kept['extra']
                                       or s['extra'][pair] != kept['extra'][pair]))
                     if ch is None or not applies or not check_rules.protected_kept(base, ch, p) \
@@ -750,14 +638,13 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
             pick(add(ranks(still, FIRST_RANKS[0] + 1, FIRST_RANKS[1])))
         chosen = {p: c for p, (_, c) in picks.items() if c is not None}
         if chosen:
-            choice, extra, turn = {}, {}, kept['turn']
+            choice, extra = {}, {}
             for p, c in chosen.items():
                 s = c[0]
                 if p in s['choice'] and s['choice'] != kept['choice']:
                     choice[p] = s['choice'][p]
                 extra.update({pair: v for pair, v in s['extra'].items() if _pair_panel(pair) == p})
-                turn = turn or s['turn']
-            joined = with_(choice=choice, extra=extra, turn=turn)
+            joined = with_(choice=choice, extra=extra)
             note = 'first layout of panel %s: ' % ', '.join(sorted(chosen)) + '; '.join(dict.fromkeys(c[2] for c in chosen.values()))
             same = next((c for c in pool if c[0] == joined), None)
             if same is None:
@@ -783,7 +670,7 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
                 or DRAW_BUDGET['left'] <= 0:
             break
         put(kept)
-        jobs = _in_turn([_layout_moves(spec, cur_fig, cur), _branch_turns(cur_fig, cur), _pair_moves(cur_fig, cur)],
+        jobs = _in_turn([_layout_moves(spec, cur_fig, cur), _pair_moves(cur_fig, cur)],
                         SECOND_SIZE, notes)
         if not jobs:
             break
