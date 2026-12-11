@@ -29,7 +29,7 @@ SPECIES_GAP = 0.5           # white space kept between two species of a panel (b
 PAIR_PAD = 0.27             # how far the dots of a reacting pair reach outside the label box (bond lengths; 3 pt and a margin for the label estimate)
 NEAR_DIST = 1.3             # default distance of a "near" placement of a species (atom to its middle)
 TURN_LABELED = False        # True: a labeled chain atom (an imine NH) beside a branched group on a ring atom turns away
-                            # as a labeled end atom does (a layout draw_figure.retry_turn tries for a figure whose
+                            # as a labeled end atom does (a layout draw_figure.first_layout tries for a figure whose
                             # letters were drawn too close)
 HEAD_LANE = (0.3, 1.0)      # bonds: the stretch out from an atom that a curved arrow's head comes in along ...
 HEAD_ROOM = 0.3             # ... and the white (bonds) it wants on each side there, within check_rules.HEAD_BESIDE_DEG

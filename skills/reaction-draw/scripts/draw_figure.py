@@ -48,7 +48,6 @@ else:
     import fcntl
 
 SMALL_DPI = 150
-MAX_PAIR_DRAWS = 30        # drawings of the axial-pair moves per run; the regression inputs that need them use at most 28
 MAX_RETRY_DRAWS = 30       # candidates the automatic fixes draw per run; then only the chosen one is drawn again
 DRAW_BUDGET = {'left': MAX_RETRY_DRAWS}
 PAIR_WORKERS = min(4, int(os.environ.get('REACTION_DRAW_WORKERS') or os.cpu_count() or 1))   # candidates drawn side by side
@@ -168,10 +167,9 @@ def _gaps(checked):
     out = {}
     gap = checked['checks'].get('species_gap', {})
     for w in gap.get('findings', []) + gap.get('warnings', []):
-        m = re.match(r'^(\S+):\d+ and (\S+):\d+ are (-?[\d.]+) pt apart', w)
-        if m:
-            key = frozenset(m.group(1, 2))
-            out[key] = min(out.get(key, 1e9), float(m.group(3)))
+        if w.kind == 'species gap':
+            key = frozenset(a.rsplit(':', 1)[0] for a in w.atoms)
+            out[key] = min(out.get(key, 1e9), w.value)
     return out
 
 
@@ -186,17 +184,6 @@ def _tighter(result, checked):
     def count(r):
         return len(r['checks'].get('arrows_clear', {}).get('warnings', []))
     return count(checked) > count(result)
-
-
-def _no_gain(result):
-    """Accept a candidate when no detector gains a finding, the total falls, and no two species come closer than half a
-    bond where they were not."""
-    before = _counts(result)
-    def accept(checked):
-        after = _counts(checked)
-        return (all(after[n] <= before[n] for n in before) and sum(after.values()) < sum(before.values())
-                and not _closer(result, checked) and not _tighter(result, checked))
-    return accept
 
 
 def _fixed_curved(saved, keep):
@@ -223,11 +210,6 @@ def _more_crossings(resolved, fig):
     return count(resolved) > count(fig.resolved)
 
 
-def _names(aid, text):
-    """True when text names the arrow id as a whole word (A1, not the A1 of A10)."""
-    return re.search(r'(?<![\w-])' + re.escape(aid) + r'(?![\w-])', text) is not None
-
-
 def _retryable(result):
     """Retry only if at least one finding can change with automatic placement (of the hydrogen-bond findings, a line
     that crosses a bond or another hydrogen bond's line, a charge circle near a dotted line, since the circle can
@@ -239,12 +221,6 @@ def _retryable(result):
                     and not (name == 'bond_crossing' and finding.startswith('hbond ')
                              and (' crosses bond ' in finding or ' crosses hbond ' in finding)))
                for name in result['failed'] for finding in result['checks'][name]['findings'])
-
-
-def _candidate(resolved, out, fig, draw, draw_args, options, accept, stats, stage, keep_resolved=False):
-    """Draw one retry candidate in a scratch folder and check it; copy its files into out when accept(checks).
-    Returns (figure, checks, accepted, error); error names why nothing could be drawn or checked."""
-    return _candidates([(resolved, options)], out, fig, draw, draw_args, accept, stats, stage, keep_resolved)[0]
 
 
 def _candidates(jobs, out, fig, draw, draw_args, accept, stats, stage, keep_resolved=False, fit=None, choose=None,
@@ -306,7 +282,8 @@ def retry_placements(resolved, out, fig, result, draw, draw_args, stats):
         if not failed:
             continue
         options = dict(accepted, **{flag: True})
-        findings = ' '.join(x for name in failed for x in result['checks'][name]['findings'])
+        named = [x for name in failed for x in result['checks'][name]['findings']]
+        atoms_named, arrows_named = {r for x in named for r in x.atoms}, {a for x in named for a in x.arrows}
         if flag == 'repairNumbers':
             # Leave 0.5 pt for the glyph-box change on save/reload. Check thresholds
             # stay unchanged; only the failed drawing's placement search is wider.
@@ -316,7 +293,7 @@ def retry_placements(resolved, out, fig, result, draw, draw_args, stats):
                 options['reverseCurved'] = True
                 options['hookSeats'] = True
             options['repairArrowIds'] = [c['id'] for p in resolved['panels'] for c in p['curved']
-                                         if _names(c['id'], findings)]
+                                         if c['id'] in arrows_named]
             if not options['repairArrowIds']:
                 options.pop('repairArrowIds')
         saved = check_rules.load_state(out)['reload']
@@ -325,14 +302,14 @@ def retry_placements(resolved, out, fig, result, draw, draw_args, stats):
         for kept in saved.get('atoms', []):
             a = atoms[kept['ref']]
             a['native_align'] = kept.get('align')
-            if flag == 'repairCharges' and kept['ref'] in findings:
+            if flag == 'repairCharges' and kept['ref'] in atoms_named:
                 a.pop('charge_angle', None)
             elif kept.get('charge_angle') is not None:
                 a['charge_angle'] = kept['charge_angle']
         repair_ids = set(options.get('repairArrowIds', [])) if flag == 'repairArrows' else set()
         options['fixedCurved'] = _fixed_curved(saved, lambda i: i not in repair_ids)
         options['fixedNumbers'] = {n['ref']: n for n in saved.get('numbers', [])
-                                   if flag != 'repairNumbers' or n['ref'] not in findings}
+                                   if flag != 'repairNumbers' or n['ref'] not in atoms_named}
         before = _counts(result)
         def better(checked):
             after = _counts(checked)
@@ -350,7 +327,7 @@ def retry_placements(resolved, out, fig, result, draw, draw_args, stats):
             numbered = {n['ref'] for n in saved.get('numbers', [])}
             for kept in saved.get('atoms', []):
                 ref = kept['ref']
-                if ref in numbered and kept.get('h') and kept.get('align') and re.search(re.escape(ref) + r'(?!\d)', findings):
+                if ref in numbered and kept.get('h') and kept.get('align') and ref in atoms_named:
                     for align in ('left', 'right', 'above', 'below') if bonds.get(ref, 0) >= 2 else ('left', 'right'):
                         if align != kept['align']:
                             variant = copy.deepcopy(retry_resolved)
@@ -361,7 +338,7 @@ def retry_placements(resolved, out, fig, result, draw, draw_args, stats):
             # marks stand farther off and leave the number a seat
             # (the arrows and numbers of its panel are placed again around the moved atoms)
             for ref in sorted(numbered):
-                if bonds.get(ref) and re.search(re.escape(ref) + r'(?!\d)', findings):
+                if bonds.get(ref) and ref in atoms_named:
                     pid = ref.split('.', 1)[0]
                     mine = {c['id'] for p in fig.resolved['panels'] if p['id'] == pid for c in p['curved']}
                     for ratio in (1.1, 1.2):
@@ -395,118 +372,90 @@ def retry_placements(resolved, out, fig, result, draw, draw_args, stats):
     return fig, result, notes
 
 
-def retry_iupac_pairs(out, fig, result, draw, draw_args, stats):
-    """A free axial pair may need a small rigid turn of its molecule for a clear arrow.
+PAIR_TARGETS = ('arrows_ends', 'arrows_shape', 'overlap_arrow_bond', 'overlap_arrow_text', 'overlap_arrow_arrow',
+                'overlap_text_text', 'overlap_text_bond')
 
-    Keep connectivity, bond lengths, internal angles and stereo. Every candidate is
-    checked on saved ink; keep it only if no detector gains a finding.
-    """
-    import copy
+
+def _pair_moves(fig, result):
+    """A molecule moved rigidly for a clear arrow: the molecule of the start of a two-electron arrow from an atom that a
+    finding of PAIR_TARGETS names, and a molecule such an arrow touches without being one of its ends (a water beside
+    the route), turned a quarter, shifted a little, or both, then tilted by 5 or 10 degrees (off the 30-degree grid:
+    last).  Connectivity, bond lengths, internal angles and stereo are kept, and the other panels' arrows and numbers
+    are drawn where the drawing has them.  Yields (resolved, options, note, 1 for a tilt else 0)."""
     import math
-    notes = []
-    targets = {'arrows_ends', 'arrows_shape', 'overlap_arrow_bond', 'overlap_arrow_text', 'overlap_arrow_arrow', 'overlap_text_text', 'overlap_text_bond'}
-    for round_number in range(1, 4):
-        if not _retryable(result) or not targets.intersection(result['failed']):
-            break
-        findings = ' '.join(x for n in targets for x in result['checks'][n]['findings'])
-        sources = [(c['from']['refs'][0], c['id']) for p in fig.resolved['panels'] for c in p['curved']
-                   if c['from']['kind'] == 'atom' and c['electrons'] == 2
-                   and (_names(c['id'], findings)
-                        or c['from']['refs'][0] in findings)]
-        # a molecule that an arrow touches without being one of its ends (a water beside the route) moves too
-        ends = {c['id']: {r.rsplit(':', 1)[0] for e in (c['from'], c['to']) for r in e['refs']}
-                for p in fig.resolved['panels'] for c in p['curved']}
-        for n in ('overlap_arrow_bond', 'overlap_arrow_text'):
-            for x in result['checks'][n]['findings']:
-                m = re.search(r'arrow (\S+) touches (?:bond|hbond|lone_pair|label \S+ \()?\s*(\S+?:\d+)', x)
-                if m and m.group(1) in ends and m.group(2) in fig.atoms and m.group(2).rsplit(':', 1)[0] not in ends[m.group(1)]:
-                    sources.append((m.group(2), m.group(1)))
-        accepted = False
-        for ref, aid in dict.fromkeys(sources):
-            # Retain checked routes in other panels while this panel is adjusted.
-            panel_id = next(p['id'] for p in fig.resolved['panels'] if any(c['id'] == aid for c in p['curved']))
-            all_findings = ' '.join(x for check in result['checks'].values() for x in check['findings'])
-            untouched = {c['id'] for p in fig.resolved['panels'] if p['id'] != panel_id for c in p['curved']
-                         if not _names(c['id'], all_findings)}
-            saved = check_rules.load_state(out)['reload']
-            fixed = _fixed_curved(saved, lambda i: i in untouched)
-            fixed_numbers = {n['ref']: n for n in saved.get('numbers', [])
-                             if not n['ref'].startswith(panel_id + '.') and n['ref'] not in all_findings}
-            motions = ([(-90, 0, .7), (90, 0, .7), (0, 0, .1), (0, 0, -.1)]
-                       if {'overlap_text_text', 'overlap_text_bond'}.intersection(result['failed']) else [])
-            motions += [(d, 0, 0) for d in (-5, 5, -10, 10)]
-            motions += [(0, distance * math.cos(math.radians(d)), -distance * math.sin(math.radians(d)))
-                        for distance in (.1, .2) for d in range(0, 360, 45)]
-            # A neighboring label can block every short axial route. A quarter
-            # turn and at most one bond of separation keep the molecule intact.
-            motions += [(d, sx, sy) for d in (-90, 90) for sx, sy in
-                        ((0, .7), (.7, 0), (0, -.7), (-.7, 0), (1, 0), (-1, 0), (0, 1), (0, -1))]
-            trials = [(d, sx, sy, repair) for d, sx, sy in motions
-                      for repair in ((False, True) if abs(d) in (5, 10) else (True,))]
-            jobs = []
-            for degree, sx, sy, repair in trials:
-                resolved = copy.deepcopy(fig.resolved)
-                atoms = {a['ref']: a for p in resolved['panels'] for a in p['atoms']}
-                _keep_saved_marks(atoms, saved, panel_id + '.')
-                root, sid = atoms[ref], atoms[ref]['species']
-                x0, y0 = root['x'], root['y']
-                co, si = math.cos(math.radians(degree)), math.sin(math.radians(degree))
-                for a in atoms.values():
-                    if a['species'] == sid:
-                        a.pop('native_align', None)
-                        dx, dy = a['x'] - x0, a['y'] - y0
-                        a['x'], a['y'] = x0 + dx * co + dy * si + sx, y0 - dx * si + dy * co + sy
-                if _more_crossings(resolved, fig):
-                    continue
-                options = {'repairArrows': True, 'repairCharges': repair, 'repairNumbers': repair, 'ownMarginPx': 8.5,
-                           'reverseCurved': 'overlap_arrow_arrow' in result['failed'], 'fixedCurved': fixed, 'fixedNumbers': fixed_numbers}
-                jobs.append(((resolved, options), (degree, sx, sy, sid)))
-            drawn = 0
-            while jobs and not accepted:
-                room = min(MAX_PAIR_DRAWS - stats['draws'], DRAW_BUDGET['left'])
-                if room <= 0:
-                    notes.append('axial-pair moves stopped after %d drawings' % MAX_PAIR_DRAWS)
-                    return fig, result, notes
-                batch, jobs = jobs[:min(PAIR_WORKERS, room)], jobs[min(PAIR_WORKERS, room):]
-                checked_jobs = _candidates([job for job, _ in batch], out, fig, draw, draw_args, _no_gain(result),
-                                           stats, 'retry_iupac_pairs')
-                for (_, (degree, sx, sy, sid)), (candidate, checked, ok, error) in zip(batch, checked_jobs):
-                    drawn += 1
-                    if error:
-                        notes.append('axial-pair candidate %s %+g deg: %s' % (sid, degree, error))
-                    elif ok:
-                        stats['accepted'].append({'arrow': aid, 'round': round_number, 'candidate': drawn})
-                        notes.append('axial lone pair for %s: rigid move of %s (%+g deg, offset %.3f/%.3f bonds); findings %d -> %d' %
-                                     (aid, sid, degree, sx, sy, sum(_counts(result).values()), sum(_counts(checked).values())))
-                        fig, result, accepted = candidate, checked, True
-                        break
-            if accepted:
-                break
-        if not accepted or result['ok']:
-            break
-    return fig, result, notes
+    if not _retryable(result) or not set(PAIR_TARGETS) & set(result['failed']):
+        return
+    named = [x for n in PAIR_TARGETS for x in result['checks'][n]['findings']]
+    arrows, atoms = {a for x in named for a in x.arrows}, {r for x in named for r in x.atoms}
+    sources = [(c['from']['refs'][0], c['id']) for p in fig.resolved['panels'] for c in p['curved']
+               if c['from']['kind'] == 'atom' and c['electrons'] == 2 and (c['id'] in arrows or c['from']['refs'][0] in atoms)]
+    ends = {c['id']: {r.rsplit(':', 1)[0] for e in (c['from'], c['to']) for r in e['refs']}
+            for p in fig.resolved['panels'] for c in p['curved']}
+    for n in ('overlap_arrow_bond', 'overlap_arrow_text'):
+        for x in result['checks'][n]['findings']:
+            if x.kind in ('bond', 'hbond', 'lone_pair') and x.atoms and x.arrows[0] in ends and x.atoms[0] in fig.atoms \
+                    and x.atoms[0].rsplit(':', 1)[0] not in ends[x.arrows[0]]:
+                sources.append((x.atoms[0], x.arrows[0]))
+    every = [x for c in result['checks'].values() for x in c['findings']]
+    every_arrows, every_atoms = {a for x in every for a in x.arrows}, {r for x in every for r in x.atoms}
+    saved = fig.saved
+    spacing = bool({'overlap_text_text', 'overlap_text_bond'} & set(result['failed']))
+    for ref, aid in dict.fromkeys(sources):
+        # the routes of the other panels stay as drawn while this panel is adjusted
+        panel_id = next(p['id'] for p in fig.resolved['panels'] if any(c['id'] == aid for c in p['curved']))
+        untouched = {c['id'] for p in fig.resolved['panels'] if p['id'] != panel_id for c in p['curved']
+                     if c['id'] not in every_arrows}
+        fixed = _fixed_curved(saved, lambda i: i in untouched)
+        fixed_numbers = {n['ref']: n for n in saved.get('numbers', [])
+                         if not n['ref'].startswith(panel_id + '.') and n['ref'] not in every_atoms}
+        motions = [(-90, 0, .7), (90, 0, .7), (0, 0, .1), (0, 0, -.1)] if spacing else []
+        motions += [(0, distance * math.cos(math.radians(d)), -distance * math.sin(math.radians(d)))
+                    for distance in (.1, .2) for d in range(0, 360, 45)]
+        # A neighboring label can block every short axial route. A quarter turn and at most one bond of separation keep
+        # the molecule intact.
+        motions += [(d, sx, sy) for d in (-90, 90) for sx, sy in
+                    ((0, .7), (.7, 0), (0, -.7), (-.7, 0), (1, 0), (-1, 0), (0, 1), (0, -1))]
+        motions += [(d, 0, 0) for d in (-5, 5, -10, 10)]
+        for degree, sx, sy, repair in ((d, sx, sy, repair) for d, sx, sy in motions
+                                       for repair in ((False, True) if abs(d) in (5, 10) else (True,))):
+            resolved = copy.deepcopy(fig.resolved)
+            by_ref = {a['ref']: a for p in resolved['panels'] for a in p['atoms']}
+            _keep_saved_marks(by_ref, saved, panel_id + '.')
+            root, sid = by_ref[ref], by_ref[ref]['species']
+            x0, y0 = root['x'], root['y']
+            co, si = math.cos(math.radians(degree)), math.sin(math.radians(degree))
+            for a in by_ref.values():
+                if a['species'] == sid:
+                    a.pop('native_align', None)
+                    dx, dy = a['x'] - x0, a['y'] - y0
+                    a['x'], a['y'] = x0 + dx * co + dy * si + sx, y0 - dx * si + dy * co + sy
+            if _more_crossings(resolved, fig):
+                continue
+            options = {'repairArrows': True, 'repairCharges': repair, 'repairNumbers': repair, 'ownMarginPx': 8.5,
+                       'reverseCurved': 'overlap_arrow_arrow' in result['failed'], 'fixedCurved': fixed,
+                       'fixedNumbers': fixed_numbers}
+            yield resolved, options, 'axial lone pair for %s: rigid move of %s (%+g deg, offset %.3f/%.3f bonds)' % (
+                aid, sid, degree, sx, sy), int(abs(degree) in (5, 10))
 
 
-def retry_forming_branch(out, fig, result, draw, draw_args, stats):
-    """Open a blocked intramolecular forming-bond corridor by rigid bridge rotation.
-
-    Keep every bond length and branch configuration; accept only a saved drawing
-    that removes a finding without adding one to any detector.
-    """
+def _branch_turns(fig, result):
+    """A blocked intramolecular forming-bond corridor opened by a rigid bridge rotation: for an arrow to a forming bond
+    that an overlap finding names, the branch on the shortest path between the bond's two atoms turned about a bridge
+    (the bridge next to the receiving atom first, then the giving side's bridges from the giving atom on).  Every bond
+    length and branch configuration is kept and a ring is never cut or deformed.  Yields (resolved, options, note, 0)."""
     import collections
-    notes = []
     # the corridor may be blocked by a bond or by a letter
     if not {'overlap_arrow_bond', 'overlap_arrow_text'} & set(result['failed']):
-        return fig, result, notes
-    findings = ' '.join(x for n in ('overlap_arrow_bond', 'overlap_arrow_text') for x in result['checks'].get(n, {}).get('findings', []))
-    saved = check_rules.load_state(out)['reload']
+        return
+    named = {a for n in ('overlap_arrow_bond', 'overlap_arrow_text')
+             for x in result['checks'].get(n, {}).get('findings', []) for a in x.arrows}
     for panel in fig.resolved['panels']:
         graph = collections.defaultdict(set)
         for b in panel['bonds']:
             graph[b['a']].add(b['b'])
             graph[b['b']].add(b['a'])
         for arrow in panel['curved']:
-            if not _names(arrow['id'], findings) or arrow['to']['kind'] != 'gap':
+            if arrow['id'] not in named or arrow['to']['kind'] != 'gap':
                 continue
             left, right = arrow['to']['refs']
             if left not in graph or right not in graph:
@@ -538,17 +487,14 @@ def retry_forming_branch(out, fig, result, draw, draw_args, stats):
                         queue.append(neighbor)
                 if other in branch or any(n != root and n in graph[pivot] for n in branch):
                     continue  # a ring is never cut or deformed
-                found = _turn_branch(out, fig, result, draw, draw_args, saved, panel, graph, arrow, pivot, branch, notes, stats)
-                if found:
-                    return found
-    return fig, result, notes
+                yield from _turned_branch(fig, panel, graph, arrow, pivot, branch)
 
 
-def _turn_branch(out, fig, result, draw, draw_args, saved, panel, graph, arrow, pivot, branch, notes, stats):
-    """Draw the branch turned rigidly about pivot by 120, -120, 60, -60 and 180 degrees (and with the terminal arms of an
-    S, P or N exchanged); (fig, result, notes) of the first drawing that removes a finding without adding one, else None."""
-    import copy
+def _turned_branch(fig, panel, graph, arrow, pivot, branch):
+    """The branch turned rigidly about pivot by 120, -120, 60, -60 and 180 degrees (and with the terminal arms of an S,
+    P or N exchanged), the other panels' arrows and numbers drawn where the drawing has them."""
     import math
+    saved = fig.saved
     untouched = {c['id'] for p in fig.resolved['panels'] if p['id'] != panel['id'] for c in p['curved']}
     fixed = _fixed_curved(saved, lambda i: i in untouched)
     fixed_numbers = {n['ref']: n for n in saved.get('numbers', []) if not n['ref'].startswith(panel['id'] + '.')}
@@ -586,13 +532,9 @@ def _turn_branch(out, fig, result, draw, draw_args, saved, panel, graph, arrow, 
             continue
         options = {'fixedCurved': fixed, 'fixedNumbers': fixed_numbers, 'repairArrows': True,
                    'repairArrowIds': [c['id'] for c in panel['curved']], 'ownMarginPx': 8.5}
-        candidate, checked, ok, error = _candidate(resolved, out, fig, draw, draw_args, options, _no_gain(result),
-                                                 stats, 'retry_forming_branch')
-        if error:
-            notes.append('forming-bond corridor %s %+d deg: %s' % (arrow['id'], degree, error))
-        elif ok:
-            return candidate, checked, notes + ['forming-bond corridor %s: rigid branch about %s rotated %+d degrees%s; all bond lengths and checked configurations retained' % (arrow['id'], pivot, degree, ', terminal-arm directions exchanged' if swap_ends else '')]
-    return None
+        yield resolved, options, ('forming-bond corridor %s: rigid branch about %s rotated %+d degrees%s; all bond lengths '
+                                  'and checked configurations retained' % (arrow['id'], pivot, degree,
+                                  ', terminal-arm directions exchanged' if swap_ends else '')), 0
 
 
 HOOK_SEATS = {'on': False}     # a kept drawing of this run needed hookSeats (two arrows touched): later retries keep it
@@ -614,228 +556,258 @@ SETTLE_CHECKS = ('overlap_text_bond', 'overlap_text_text', 'overlap_arrow_bond',
                  'bond_crossing', 'arrows_ends', 'arrows_shape', 'hbond_dots', 'overlap_charge', 'charge_open',
                  'lone_pair_geometry', 'species_gap')
                                                        # failed checks that settle's places can change
-SETTLE_BATCHES = (3, 4)  # settle's next layouts drawn side by side when the drawing of its best fails: 3, then 4 more
-
-
-def _finding_panels(result, fig=None):
-    """The panels named in the failed checks' findings: by their atoms, and by the arrows they name (a finding about an
-    arrow alone, such as one touching a letter, names no atom)."""
-    text = ' '.join(x for name in result['failed'] for x in result['checks'][name]['findings'])
-    panels = set(re.findall(r'\b([A-Za-z][A-Za-z0-9]*)\.[A-Za-z_]\w*:(?:\d+|(?=\s))', text))     # an atom, or a species ("TS.sub: ...")
-    for c in (fig.curved if fig is not None else []):
-        if c['from'].get('refs') and re.search(r'(?<![\w.:-])%s(?![\w.-])' % re.escape(c['id']), text):
-            panels.add(c['from']['refs'][0].split('.', 1)[0])
-    return sorted(panels)
-
-
 SPACING_CHECKS = ('overlap_text_text', 'overlap_text_bond', 'overlap_charge')
+FIRST_RANKS = (3, 7)     # settle's next layouts scored for the panels the first drawing names: ranks 1-3, then 4-7 for
+                         # the panels still failing a check
+GAP_MARGINS = (0.1, 0.35, 0.6)   # bonds asked beyond the shortfall the drawing showed for two molecules closer than half a
+                                 # bond, one layout each (settle's estimate of the letters may differ from the drawing by
+                                 # more than the shortfall)
+SECOND_ROUNDS = 2        # rounds of structural candidates (the layout search, a branch or a molecule moved) after those
+SECOND_SIZE = 8          # candidates scored in one such round, taken from the three makers in turn
 
 
-def retry_turn(spec, out, fig, result, draw, draw_args, stats):
-    """Letters drawn too close: one layout with layout.TURN_LABELED (a labeled chain atom beside a branched group on a
-    ring atom turns away from it), drawn when it moves any atom, and kept when it has fewer failed checks, then
-    findings, and no new stereo finding.  layout.TURN_LABELED stays on when kept, so later stages keep it."""
-    import layout
-    def rank(checked):
-        return len(checked['failed']), sum(len(c['findings']) for c in checked['checks'].values())
-    layout.TURN_LABELED = True
+def _score(jobs, out, fig, draw_args, stats):
+    """Draw the (resolved, options) jobs only to check them (octet_draw.score: no files), at most DRAW_BUDGET of them.
+    [(figure, checks, error)] in the jobs' order; figure.saved is the drawing's own read-back, from which a later
+    candidate keeps routes and numbers."""
+    import octet_draw
+    jobs = jobs[:max(0, DRAW_BUDGET['left'])]
+    if not jobs:
+        return []
+    DRAW_BUDGET['left'] -= len(jobs)
+    stats['draws'] += len(jobs)
+    _progress('first layout')
+    started = time.time()
     try:
-        resolved = specutil.resolve(spec)
-    except Exception:
-        layout.TURN_LABELED = False
-        return fig, result, []
-    now = {a['ref']: (a['x'], a['y']) for p in fig.resolved['panels'] for a in p['atoms']}
-    if all(abs(a['x'] - now.get(a['ref'], (1e9, 0))[0]) < 1e-6 and abs(a['y'] - now[a['ref']][1]) < 1e-6
-           for p in resolved['panels'] for a in p['atoms'] if a['ref'] in now):
-        layout.TURN_LABELED = False
-        return fig, result, []
-    def choose(found):
-        ok = [(rank(ch), k) for k, (_, ch, e) in enumerate(found) if e is None and ch is not None
-              and not _new_stereo(result, ch) and rank(ch) < rank(result)]
-        return min(ok)[1] if ok else None
-    drawn = _candidates([(resolved, _repair_options(fig, result))], out, fig, draw, draw_args, None, stats, 'retry_turn',
-                        budget=False, choose=choose)
-    if not drawn or not drawn[0][2]:
-        layout.TURN_LABELED = False
-        return fig, result, []
-    return drawn[0][0], drawn[0][1], ['laid out again with a labeled ring substituent turned away from its neighbour']
+        drawn = octet_draw.score(jobs, out, workers=PAIR_WORKERS, **draw_args)
+    except Exception as exc:
+        drawn = [exc] * len(jobs)
+    stats['seconds'] = round(stats.get('seconds', 0) + time.time() - started, 1)
+    found = []
+    for d in drawn:
+        try:
+            if isinstance(d, Exception):
+                raise d
+            candidate = check_rules.scored_figure(d, fig.name)
+            candidate.saved = d['reload']
+            found.append((candidate, check_rules.run_checks(candidate, scoring=True), None))
+        except Exception as exc:
+            found.append((None, None, '%s: %s' % (type(exc).__name__, exc)))
+    return found
 
 
-def retry_settle(spec, out, fig, result, draw, draw_args, stats):
-    """When the drawing of settle's best layout fails: draw settle's next distinct layouts (settle.CHOICE ranks 1, 2, ...,
-    SETTLE_BATCHES at a time) for the panels with findings, and keep the one with the fewest failed checks, then findings,
-    then settle's own order.  The ranks kept stay in settle.CHOICE, so later stages that lay out again start there."""
-    import settle
-    panels = _finding_panels(result, fig)
-    if not panels:
-        return fig, result, []
-    def rank(checked):
-        return len(checked['failed']), sum(len(c['findings']) for c in checked['checks'].values())
-    def safe(checked):
-        return not checked['checks']['stereochemistry']['findings'] or result['checks']['stereochemistry']['findings']
-    notes, kept = [], {}
-    others = specutil.resolve_candidates(spec, panels, sum(SETTLE_BATCHES))
-    for size in SETTLE_BATCHES:
-        batch, others = others[:size], others[size:]
-        if not batch:
-            break
-        ranks = [k for k, _ in batch]
-        jobs = [(resolved, _repair_options(fig, result)) for _, resolved in batch]
-        def choose(found):
-            ok = [(rank(ch), i) for i, (_, ch, e) in enumerate(found) if e is None and safe(ch) and rank(ch) < rank(result)]
-            return min(ok)[1] if ok else None
-        drawn = _candidates(jobs, out, fig, draw, draw_args, None, stats, 'retry_settle', choose=choose, budget=False)
-        pick = next((i for i, d in enumerate(drawn) if d[2]), None)
-        if pick is not None:
-            fig, result = drawn[pick][0], drawn[pick][1]
-            kept = {p: ranks[pick] for p in panels}
-            settle.CHOICE = dict(kept)
-            notes.append('settled layout %d of panels %s drawn: failed checks -> %d, findings -> %d' % (
-                ranks[pick], ', '.join(panels), *rank(result)))
-        if result['ok'] or not set(result['failed']) & set(SETTLE_CHECKS):
-            break
-    return fig, result, notes
+def _layout_moves(spec, fig, result):
+    """The layout search's alternatives (layout_repair.candidates).  Yields (resolved, options, note, 0)."""
+    import layout_repair
+    options = _repair_options(fig, result)
+    if not set(result['failed']).intersection({'arrows_ends', 'arrows_shape'}):
+        options['ownMarginPx'] = 8.5
+    for resolved in layout_repair.candidates(spec, result, fig):
+        yield resolved, options, 'automatic layout search', 0
 
 
-GAP_ROUNDS = 2          # settle again at most this often for two molecules drawn closer than half a bond
-GAP_MARGINS = (0.1, 0.35, 0.6)   # bonds asked beyond the shortfall the drawing showed, one layout each, drawn side by
-                                 # side (settle's estimate of the letters may differ from the drawing by more than the
-                                 # shortfall)
-
-
-def retry_gap(spec, out, fig, result, draw, draw_args, stats):
-    """Two molecules drawn closer than half a bond (species_gap) where settle's estimate of their letters left them clear:
-    settle again with each such pair asking for its drawn shortfall and each of GAP_MARGINS more (settle.PAIR_EXTRA),
-    the layouts drawn side by side, and keep the drawing with the fewest failed checks, then findings, when it has fewer
-    than now and no new stereo finding.  The extra white kept stays in
-    settle.PAIR_EXTRA, so later stages that lay out again keep it."""
-    import settle
-    import layout
-    notes = []
-    def rank(checked):
-        return len(checked['failed']), sum(len(c['findings']) for c in checked['checks'].values())
-    for _ in range(GAP_ROUNDS):
-        gaps = _gaps(result) if 'species_gap' in result['failed'] else {}
-        if not gaps:
-            break
-        keep = dict(settle.PAIR_EXTRA)
-        jobs, extras = [], []
-        for margin in GAP_MARGINS:
-            extra = dict(keep)
-            for pair, g in gaps.items():
-                extra[pair] = keep.get(pair, 0.0) + max(0.0, layout.SPECIES_GAP - g / fig.bond_pt) + margin
-            settle.PAIR_EXTRA = extra
+def _in_turn(makers, size, notes):
+    """At most size items taken from the makers (generators) in turn; a maker that fails is noted and left out."""
+    out, live = [], list(makers)
+    while live and len(out) < size:
+        for g in list(live):
             try:
-                jobs.append((specutil.resolve(spec), _repair_options(fig, result)))
-                extras.append(extra)
-            except Exception:
-                pass
-        settle.PAIR_EXTRA = keep
+                out.append(next(g))
+            except StopIteration:
+                live.remove(g)
+            except Exception as exc:
+                live.remove(g)
+                notes.append('first layout: a candidate maker stopped: %s: %s' % (type(exc).__name__, exc))
+            if len(out) >= size:
+                break
+    return out
+
+
+def _more_signals(before, after, arrows=None, near_too=True):
+    """True when after has a route signal of an arrow that before has none for, or (near_too) more arrows_clear warnings
+    than before (of the arrows ids only, when given): a layout candidate does not bring them in.  settle's other layouts
+    are judged by the routes only: the stage of short hooks that follows takes in an arrow they bring close."""
+    def routes(r):
+        return {s[1] for s in r.get('signals') or [] if s[0] == 'route' and (arrows is None or s[1] in arrows)}
+    def near(r):
+        return sum(1 for w in r['checks'].get('arrows_clear', {}).get('warnings', [])
+                   if arrows is None or w.arrows and w.arrows[0] in arrows)
+    return bool(routes(after) - routes(before)) or near_too and near(after) > near(before)
+
+
+def _pair_panel(pair):
+    """The panel of a pair of species ids (both in one panel)."""
+    return next(iter(pair)).split('.', 1)[0]
+
+
+def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
+    """The layout the figure is drawn with, chosen from candidates drawn side by side only to be checked
+    (octet_draw.score), when the first drawing (in out, without PNGs) fails a check its layout can change
+    (SETTLE_CHECKS) or an arrow's best route breaks a rule (a route signal).
+
+    Round 1: settle's next layouts of the panels the failed findings and the route signals name (ranks 1-3, then 4-7
+    for a panel still failing a check), more white between two molecules closer than half a bond (GAP_MARGINS) and a
+    labeled ring substituent turned away from its neighbour (layout.TURN_LABELED).  Each panel takes its best
+    candidate by check_rules.panel_key, and the figure is laid out once with them all, unless one candidate alone has
+    a better check_rules.figure_key.  Round 2, at most SECOND_ROUNDS times while a check the layout can change still
+    fails (SETTLE_CHECKS, or one of the layout search): SECOND_SIZE candidates taken in turn from the layout search, a branch turned about a bridge and a molecule
+    moved rigidly; the best by figure_key (a tilt off the 30-degree grid after the others) when better than the kept
+    one.  A candidate adds no finding to a protected check, brings no two molecules closer and brings in no route signal
+    of another arrow; one of round 2 also brings no more arrows close to other ink (_more_signals).  The kept layout is drawn
+    into out once with its PNGs; settle.CHOICE, settle.PAIR_EXTRA and layout.TURN_LABELED keep it for the later stages.
+    wrap(options): the options the drawing adds.  Returns (figure, checks, notes)."""
+    import layout
+    import layout_repair
+    import octet_draw
+    import settle
+    notes = []
+    stats['signals_before'] = [list(s[:2]) for s in result.get('signals') or []]
+    routes = [s[1] for s in result.get('signals') or [] if s[0] == 'route']
+    layout_failed = set(result['failed']) & set(SETTLE_CHECKS)
+    if not (layout_failed or routes):
+        octet_draw.make_pngs(out, check_rules.load_state(out)['resolved'], **draw_args)
+        return fig, result, notes
+    fig.saved = check_rules.load_state(out)['reload']
+    base = check_rules.run_checks(fig, scoring=True)          # judged as the candidates are (no cdxml check)
+    arrows_in = {p['id']: {c['id'] for c in p['curved']} for p in fig.resolved['panels']}
+    panel_of = {a: pid for pid, ids in arrows_in.items() for a in ids}
+    kept = {'choice': dict(settle.CHOICE), 'extra': dict(settle.PAIR_EXTRA), 'turn': layout.TURN_LABELED}
+
+    def put(s):
+        settle.CHOICE, settle.PAIR_EXTRA, layout.TURN_LABELED = dict(s['choice']), dict(s['extra']), s['turn']
+
+    def laid_out(s):
+        put(s)
+        try:
+            return specutil.resolve(spec)
+        finally:
+            put(kept)
+
+    def with_(choice=None, extra=None, turn=None):          # (extra's keys are pairs of species: not keywords)
+        return {'choice': {**kept['choice'], **(choice or {})}, 'extra': {**kept['extra'], **(extra or {})},
+                'turn': kept['turn'] if turn is None else turn}
+
+    cur_fig, cur, cur_job, cur_notes = fig, base, None, []
+    if layout_failed or routes:
+        panels = sorted({p for n in result['failed'] for x in result['checks'][n]['findings'] for p in x.panels}
+                        | {panel_of[a] for a in routes if a in panel_of})
+        options = _repair_options(fig, result)
+        pool = []                      # (setting, resolved, note, figure, checks); its index orders equal keys
+
+        def add(cands):
+            found = _score([(r, wrap(options)) for _, r, _ in cands], out, fig, draw_args, stats)
+            pool.extend((s, r, note, f, ch) for (s, r, note), (f, ch, _) in zip(cands, found))
+            return pool[len(pool) - len(found):]
+
+        def ranks(which, low, high):
+            put(kept)
+            try:
+                return [(with_(choice={p: k for p in which}), r, 'settled layout %d of panel %s' % (k, ', '.join(which)))
+                        for k, r in specutil.resolve_candidates(spec, which, high) if k >= low]
+            except Exception as exc:
+                notes.append('first layout: settle\'s other layouts: %s: %s' % (type(exc).__name__, exc))
+                return []
+        cands = ranks(panels, 1, FIRST_RANKS[0])
+        gaps = _gaps(result) if 'species_gap' in result['failed'] else {}
+        for margin in GAP_MARGINS if gaps else ():
+            extra = {pair: kept['extra'].get(pair, 0.0) + max(0.0, layout.SPECIES_GAP - g / fig.bond_pt) + margin
+                     for pair, g in gaps.items()}
+            try:
+                cands.append((with_(extra=extra), laid_out(with_(extra=extra)), 'molecules drawn closer than half a bond '
+                              'laid out apart: %s' % ', '.join(' and '.join(sorted(p)) for p in gaps)))
+            except Exception as exc:
+                notes.append('first layout: more white between molecules: %s: %s' % (type(exc).__name__, exc))
+        if set(result['failed']) & set(SPACING_CHECKS) and not kept['turn']:
+            try:
+                turned = laid_out(with_(turn=True))
+                now = {a['ref']: (a['x'], a['y']) for p in fig.resolved['panels'] for a in p['atoms']}
+                if any(abs(a['x'] - now.get(a['ref'], (1e9, 0))[0]) > 1e-6 or abs(a['y'] - now[a['ref']][1]) > 1e-6
+                       for p in turned['panels'] for a in p['atoms'] if a['ref'] in now):
+                    cands.append((with_(turn=True), turned, 'laid out with a labeled ring substituent turned away from '
+                                  'its neighbour'))
+            except Exception as exc:
+                notes.append('first layout: a labeled ring substituent turned: %s: %s' % (type(exc).__name__, exc))
+        add(cands)
+        # each panel's best: its findings and signals, then the candidates' order; the drawing's own layout wins a tie
+        picks = {p: (check_rules.panel_key(base, p, arrows_in.get(p, ())), None) for p in panels}
+
+        def pick(found):
+            for p in panels:
+                for c in found:
+                    s, ch = c[0], c[4]
+                    applies = (p in s['choice'] and s['choice'] != kept['choice'] or s['turn'] != kept['turn']
+                               or any(_pair_panel(pair) == p for pair in s['extra'] if pair not in kept['extra']
+                                      or s['extra'][pair] != kept['extra'][pair]))
+                    if ch is None or not applies or not check_rules.protected_kept(base, ch, p) \
+                            or _more_signals(base, ch, arrows_in.get(p, ()), near_too=False):
+                        continue
+                    key = check_rules.panel_key(ch, p, arrows_in.get(p, ()))
+                    if key < picks[p][0]:
+                        picks[p] = (key, c)
+        pick(pool)
+        still = [p for p in panels if picks[p][0][0] > 0]
+        if still:
+            pick(add(ranks(still, FIRST_RANKS[0] + 1, FIRST_RANKS[1])))
+        chosen = {p: c for p, (_, c) in picks.items() if c is not None}
+        if chosen:
+            choice, extra, turn = {}, {}, kept['turn']
+            for p, c in chosen.items():
+                s = c[0]
+                if p in s['choice'] and s['choice'] != kept['choice']:
+                    choice[p] = s['choice'][p]
+                extra.update({pair: v for pair, v in s['extra'].items() if _pair_panel(pair) == p})
+                turn = turn or s['turn']
+            joined = with_(choice=choice, extra=extra, turn=turn)
+            note = 'first layout of panel %s: ' % ', '.join(sorted(chosen)) + '; '.join(dict.fromkeys(c[2] for c in chosen.values()))
+            same = next((c for c in pool if c[0] == joined), None)
+            if same is None:
+                try:
+                    resolved = laid_out(joined)
+                    add([(joined, resolved, note)])
+                except Exception as exc:
+                    notes.append('first layout: %s: %s' % (type(exc).__name__, exc))
+                same = next((c for c in pool if c[0] == joined), None)
+            singles = [c for c in pool if c[4] is not None and check_rules.protected_kept(base, c[4])
+                       and not _more_signals(base, c[4], near_too=False)]
+            best = min(singles, key=lambda c: check_rules.figure_key(c[4]) + (pool.index(c),), default=None)
+            if same is not None and same[4] is not None and check_rules.protected_kept(base, same[4]) \
+                    and not _more_signals(base, same[4], near_too=False) and (
+                    best is None or check_rules.figure_key(same[4]) <= check_rules.figure_key(best[4])):
+                best = same
+            if best is not None and check_rules.figure_key(best[4]) < check_rules.figure_key(base) \
+                    and not _closer(base, best[4]):
+                kept = best[0]
+                cur_fig, cur, cur_job, cur_notes = best[3], best[4], (best[1], options), [best[2]]
+    for _ in range(SECOND_ROUNDS):
+        if not (_retryable(cur) and set(cur['failed']) & (set(SETTLE_CHECKS) | layout_repair.KINDS)) \
+                or DRAW_BUDGET['left'] <= 0:
+            break
+        put(kept)
+        jobs = _in_turn([_layout_moves(spec, cur_fig, cur), _branch_turns(cur_fig, cur), _pair_moves(cur_fig, cur)],
+                        SECOND_SIZE, notes)
         if not jobs:
             break
-        def choose(found):
-            ok = [(rank(ch), k) for k, (_, ch, e) in enumerate(found) if e is None and ch is not None
-                  and not _new_stereo(result, ch) and rank(ch) < rank(result)]
-            return min(ok)[1] if ok else None
-        drawn = _candidates(jobs, out, fig, draw, draw_args, None, stats, 'retry_gap', budget=False, choose=choose)
-        pick = next((k for k, d in enumerate(drawn) if d[2]), None)
-        if pick is None:
-            break
-        settle.PAIR_EXTRA = extras[pick]
-        fig, result = drawn[pick][0], drawn[pick][1]
-        notes.append('molecules drawn closer than half a bond settled again: %s' % ', '.join(
-            ' and '.join(sorted(p)) for p in gaps))
-    return fig, result, notes
-
-
-def _laid_out_with(choice, found):
-    """The items of the generator found, each computed with settle.CHOICE set to choice."""
-    import settle
-    found = iter(found)
-    while True:
-        keep, settle.CHOICE = settle.CHOICE, dict(choice)
-        try:
-            item = next(found)
-        except StopIteration:
-            return
-        finally:
-            settle.CHOICE = keep
-        yield item
-
-
-def retry_layout(spec, out, fig, result, draw, draw_args, stats, first=None):
-    """Try bounded structural alternatives on failure, accepting only independently checked drawings.  first: (figure,
-    checks, settle.CHOICE) of settle's best layout when the settle stage kept another layout that still fails; its
-    alternatives are drawn after these and judged the same way, since the next layout can leave a fix of the best one
-    out of reach (a branch turned with a molecule seated elsewhere comes too close to it)."""
-    import layout_repair
-    notes = []
-    protected = ('graph', 'stereochemistry', 'charges', 'hydrogens', 'labels_drawn', 'arrows_count',
-                 'arrows_head', 'arrows_color', 'colors', 'cdxml', 'frame', 'bond_crossing')
-    def rank(checked):
-        return len(checked['failed']), sum(len(c['findings']) for c in checked['checks'].values())
-    alternatives = iter(layout_repair.candidates(spec, result, fig))
-    rejected, limit = 0, layout_repair.draw_limit(result, fig)
-    if first is not None:
-        alternatives = itertools.chain(alternatives, _laid_out_with(first[2], layout_repair.candidates(spec, first[1], first[0])))
-        limit += layout_repair.draw_limit(first[1], first[0])
-    # The attempts are judged one at a time as before, but drawn PAIR_WORKERS at once: the next candidates of the search
-    # are drawn with the current options beside the one judged first, and those after an accepted one are drawn again.
-    attempt, ahead, fault = 0, [], None
-    while attempt < limit and _retryable(result) and layout_repair.relevant(result) and DRAW_BUDGET['left'] > 0:
-        want = min(PAIR_WORKERS, limit - attempt, DRAW_BUDGET['left'])
-        while len(ahead) < want and fault is None:
-            try:
-                ahead.append(next(alternatives))
-            except StopIteration:
-                fault = StopIteration
-            except Exception as exc:
-                fault = exc
-        if not ahead:
-            if fault is not None and fault is not StopIteration:
-                notes.append('automatic layout search: %s; kept the checked drawing' % fault)
-            break
-        options = _repair_options(fig, result)
-        if not set(result['failed']).intersection({'arrows_ends', 'arrows_shape'}):
-            options['ownMarginPx'] = 8.5
-        def better(checked, result=result):
-            # a hydrogen bond's crossing line counts with the findings: one that moves elsewhere may still be fewer
-            kept = lambda r, n: {x for x in r['checks'][n]['findings'] if not (n == 'bond_crossing' and x.startswith('hbond '))}
-            safe = all(kept(checked, n) <= kept(result, n) for n in protected)
-            return safe and rank(checked) < rank(result) and not _closer(result, checked)
-        def judge(found, result=result):     # (attempts judged, the accepted one or None, stop after them)
-            r = rejected
-            for k, (_, checked, error) in enumerate(found):
-                if error:
-                    continue
-                if better(checked):
-                    return k + 1, k, False
-                r += 1
-                if result['ok'] or not layout_repair.relevant(result) or r >= limit:
-                    return k + 1, None, True
-            return len(found), None, False
-        batch = ahead[:want]
-        drawn = _candidates([(r, options) for r in batch], out, fig, draw, draw_args, None, stats, 'retry_layout',
-                            choose=lambda found: judge(found)[1], budget=False)
-        judged, _, stop = judge([(c, ch, e) for c, ch, _, e in drawn])
-        for i in range(judged):
-            attempt += 1
-            DRAW_BUDGET['left'] -= 1
-            candidate, checked, ok, error = drawn[i]
-            if error:
-                notes.append('automatic layout candidate %d: %s; kept the checked drawing' % (attempt, error))
+        found = _score([(r, wrap(o)) for r, o, _, _ in jobs], out, fig, draw_args, stats)
+        best = None
+        for i, ((r, o, note, tilt), (f, ch, _)) in enumerate(zip(jobs, found)):
+            if ch is None or not check_rules.protected_kept(cur, ch) or _closer(cur, ch) or _more_signals(cur, ch):
                 continue
-            notes.append('automatic layout candidate %d: %s; failed checks %d -> %d, findings %d -> %d; remaining: %s' % (
-                attempt, 'accepted' if ok else 'rejected', len(result['failed']), len(checked['failed']),
-                rank(result)[1], rank(checked)[1], ', '.join(checked['failed']) or 'none'))
-            if ok:
-                notes.extend(n for n in batch[i].get('notes', []) if n not in fig.resolved.get('notes', []))
-                fig, result = candidate, checked
-            rejected = 0 if ok else rejected + 1
-        ahead = ahead[judged:]
-        if stop or result['ok'] or not layout_repair.relevant(result) or rejected >= limit:
+            key = check_rules.figure_key(ch) + (tilt, i)
+            if key[:4] < check_rules.figure_key(cur) and (best is None or key < best[0]):
+                best = (key, f, ch, (r, o), note)
+        if best is None:
             break
-    return fig, result, notes
+        cur_fig, cur, cur_job = best[1], best[2], best[3]
+        cur_notes = cur_notes + [best[4]]
+    put(kept)
+    if cur_job is None:
+        octet_draw.make_pngs(out, check_rules.load_state(out)['resolved'], **draw_args)
+        return fig, result, notes
+    draw(cur_job[0], out, options=cur_job[1], **draw_args)
+    drawn = check_rules.load_figure(out)
+    known = set(fig.resolved.get('notes', []))
+    notes += cur_notes + [n for n in cur_job[0].get('notes', []) if n not in known]
+    return drawn, check_rules.run_checks(drawn), notes
 
 
 def _local_arrows(fig, result):
@@ -844,19 +816,16 @@ def _local_arrows(fig, result):
     arrows_clear warning, two arrows touching, or a loop), with the local arrows that share an atom with them."""
     near = set()
     for w in result['checks'].get('arrows_clear', {}).get('warnings', []):
-        m = re.match(r'^arrow (\S+): -?[\d.]+ pt from arrow (\S+),', w)
-        if m:
-            near.update(m.groups())
-        m = re.match(r"^arrow (\S+): -?[\d.]+ pt from label '", w)
-        if m:
-            near.add(m.group(1))
+        if w.kind == 'arrow':
+            near.update(w.arrows[:2])
+        elif w.kind == 'label':
+            near.add(w.arrows[0])
     for x in result['checks'].get('overlap_arrow_arrow', {}).get('findings', []):
-        m = re.match(r'^arrows (\S+) and (\S+) touch', x)
-        if m:
-            near.update(m.groups())
+        if x.kind == 'touch':
+            near.update(x.arrows[:2])
     for x in result['checks'].get('arrows_shape', {}).get('findings', []):
-        if 'a loop, not an arc' in x:
-            near.add(x.split(':', 1)[0])
+        if x.kind == 'loop':
+            near.add(x.arrows[0])
     local = {}
     for panel in fig.resolved['panels']:
         for c in panel['curved']:
@@ -1288,7 +1257,7 @@ def _text_hits(result):
         if name in result['failed']:
             for x in result['checks'][name]['findings']:
                 if not x.startswith('names '):
-                    names.update(re.findall(r"\btext '([^']+)'", x))
+                    names.update(x.texts)
     return names
 
 
@@ -1365,13 +1334,9 @@ def _room_only(result):
     a bond, closer than check_rules.LETTER_CLEAR_PT, or a charge circle clear of other ink but closer than that."""
     for name in result['failed']:
         for x in result['checks'][name]['findings']:
-            if name == 'overlap_text_text' and re.search(r' stand [\d.]+ pt apart, closer than [\d.]+ pt$', x) \
-                    and x.startswith('labels '):
+            if name in ('overlap_text_text', 'overlap_text_bond') and x.kind == 'letters near':
                 continue
-            if name == 'overlap_text_bond' and re.search(r'^label .* stands [\d.]+ pt from bond \S+, closer than', x):
-                continue
-            m = re.match(r'^circle of \S+ is (-?[\d.]+) pt from ', x) if name == 'overlap_charge' else None
-            if m and float(m.group(1)) >= check_rules.CHARGE_CLEAR_PT:
+            if name == 'overlap_charge' and x.kind in ('circle', 'circle-bond') and x.value >= check_rules.CHARGE_CLEAR_PT:
                 continue
             return False
     return bool(result['failed'])
@@ -1510,14 +1475,13 @@ def retry_grow(out, fig, result, draw, draw_args, stats, grown=()):
     curved = {c['id']: c for c in fig.curved}
     groups = []
     for x in result['checks'].get('arrows_ends', {}).get('findings', []):
-        m = re.search(r'^\S+ end: head reaches (\S+) [\d.]+ degrees round from its bond to (\S+) ', x)
-        if m and open_bond(m.group(2), m.group(1)):          # a short hook curling past its atom: room along its bond
-            groups += [((m.group(2), m.group(1), m.group(1)),), ((m.group(1), m.group(2), m.group(2)),)]
+        if x.kind == 'head past atom' and open_bond(x.atoms[1], x.atoms[0]):   # a short hook curling past its atom: room along its bond
+            reached, other = x.atoms[:2]
+            groups += [((other, reached, reached),), ((reached, other, other),)]
             continue
-        m = re.search(r'^(\S+) (start|end): .* along the drawn line of bond (\S+)-(\S+), not near its middle', x)
-        if not m or not open_bond(m.group(3), m.group(4)):
+        if x.kind not in ('start off middle', 'end off middle') or not open_bond(*x.atoms[:2]):
             continue
-        aid, end, a, b = m.groups()
+        aid, end, (a, b) = x.arrows[0], x.kind.split()[0], x.atoms[:2]
         other = (curved.get(aid) or {}).get('from' if end == 'end' else 'to') or {}
         refs = other.get('refs', []) if other.get('kind') == 'bond' else []
         shared = set(refs) & {a, b}
@@ -1529,22 +1493,19 @@ def retry_grow(out, fig, result, draw, draw_args, stats, grown=()):
         groups += [((a, b, b),), ((b, a, a),)]
     for n in ('delocalized_bonds', 'partial_dashes'):          # a dashed bond too short for three marks
         for x in result['checks'].get(n, {}).get('findings', []):
-            m = re.match(r'^(\S+?:\d+)-(\S+?:\d+): fewer than three visible marks', x)
-            if m and open_bond(*m.groups()):
-                a, b = m.groups()
+            if x.kind == 'fewer than three visible marks' and open_bond(*x.atoms[:2]):
+                a, b = x.atoms[:2]
                 groups += [((a, b, b),), ((b, a, a),)]
     for x in result['checks'].get('overlap_charge', {}).get('findings', []):
-        m = re.match(r'^circle of (\S+) is -?[\d.]+ pt from bond (\S+?:\d+)-(\S+?:\d+)', x)
-        if m:                                                 # a charge circle on a bond of its own atom: room along its bonds
-            ref = m.group(1)
-            for nb in sorted(adj[ref], key=lambda r: (r not in m.groups()[1:], r)):
+        if x.kind == 'circle-bond':                           # a charge circle on a bond of its own atom: room along its bonds
+            ref = x.atoms[0]
+            for nb in sorted(adj[ref], key=lambda r: (r not in x.atoms[1:3], r)):
                 if open_bond(ref, nb):
                     groups.append(((ref, nb, nb),))
     for x in result['checks'].get('number_place', {}).get('findings', []):
-        m = re.search(r'number .* of (\S+) is nearer atom (\S+) \(', x)
-        if not m:
+        if x.kind != 'number nearer atom':
             continue
-        ref, near = m.groups()
+        ref, near = x.atoms[:2]
         for nb in sorted(adj[ref], key=lambda r: (r != near, fig.atoms.get(r, {}).get('el') == 'H', r)):
             if open_bond(ref, nb):
                 groups.append(((ref, nb, nb),))
@@ -1619,17 +1580,12 @@ def _clear_of_arrows(result, ids):
     ids."""
     ids = set(ids)
     for w in result['checks'].get('arrows_clear', {}).get('warnings', []):
-        m = re.match(r'^arrow (\S+): -?[\d.]+ pt from arrow (\S+),', w)
-        if m and ids & set(m.groups()):
-            return False
-        m = re.match(r"^arrow (\S+): -?[\d.]+ pt from label '", w)
-        if m and m.group(1) in ids:
+        if w.kind == 'arrow' and ids & set(w.arrows[:2]) or w.kind == 'label' and w.arrows[0] in ids:
             return False
     for x in result['checks'].get('overlap_arrow_arrow', {}).get('findings', []):
-        m = re.match(r'^arrows (\S+) and (\S+) touch', x)
-        if m and ids & set(m.groups()):
+        if x.kind == 'touch' and ids & set(x.arrows[:2]):
             return False
-    return not any('a loop, not an arc' in x and x.split(':', 1)[0] in ids
+    return not any(x.kind == 'loop' and x.arrows[0] in ids
                    for x in result['checks'].get('arrows_shape', {}).get('findings', []))
 
 
@@ -1726,9 +1682,7 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
     HOOK_SEATS['on'] = False
     LABEL_ALIGNS.clear()
     STRETCH_AT.clear()
-    retry_counts = {stage: {'draws': 0} for stage in
-                    ('retry_layout', 'retry_placements', 'retry_forming_branch', 'retry_iupac_pairs', 'retry_settle')}
-    retry_counts['retry_iupac_pairs']['accepted'] = []
+    retry_counts = {stage: {'draws': 0} for stage in ('first_layout', 'retry_placements')}
     DRAW_BUDGET['left'] = MAX_RETRY_DRAWS
     preflight = check_rules.run_checks(check_rules.Figure(resolved, {}, {}, None), input_only=True)
     if not preflight['ok']:
@@ -1746,6 +1700,8 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
     # largest of STRETCH_RATIOS from the first drawing on, every later drawing keeping it so
     pinched = _pinched_hooks(resolved) if native_backend else []
     early = {'compactArrows': pinched, 'stretchArrows': {'ids': pinched, 'ratio': STRETCH_RATIOS[-1]}} if pinched else {}
+    draw_args = {'png_width': png_width, 'dpi': dpi, 'octet_dir': octet_dir, 'node_modules': node_modules,
+                 'browser_cmd': browser_cmd}
     try:
         draw = draw or _backend()
         if early:
@@ -1753,7 +1709,8 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
             drawn_plain = draw
             def draw(resolved, dest, options=None, **kw):
                 return drawn_plain(resolved, dest, options=_with_hooks(early, options), **kw)
-        draw(resolved, out, png_width=png_width, octet_dir=octet_dir, node_modules=node_modules, browser_cmd=browser_cmd, dpi=dpi)
+        # the native backend's first drawing makes its PNGs only once first_layout keeps it
+        draw(resolved, out, **dict(draw_args, **({'pngs': False} if native_backend else {})))
     except Exception as e:
         _failed(out, 'drawing failed', '%s: %s' % (type(e).__name__, e), notes, times, log, stereo_lines)
         return 2, {'error': str(e), 'times_s': times}
@@ -1762,7 +1719,13 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
     try:
         fig = check_rules.load_figure(out)
         result = check_rules.run_checks(fig)
-        # the first drawing's verdict, before any automatic fix: how far the layout alone got
+        if native_backend:
+            fig, result, laid = first_layout(spec, out, fig, result, draw, draw_args,
+                                             (lambda o: _with_hooks(early, o)) if early else (lambda o: o),
+                                             retry_counts['first_layout'])
+            notes.extend(laid)
+            resolved = fig.resolved
+        # the verdict of the first layout, before the fixes of arrows, numbers, texts and bond lengths
         first_drawing = {'failed': list(result['failed']),
                          'findings': {n: result['checks'][n]['findings'] for n in result['failed']},
                          'signals': list(result.get('signals', []))}
@@ -1794,32 +1757,6 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
                 'browser_cmd': browser_cmd}, retry_counts['retry_room'])
             notes.extend(roomed)
             resolved, room_fig = fig.resolved, fig
-        first = None
-        if native_backend and 'species_gap' in result['failed']:
-            retry_counts['retry_gap'] = {'draws': 0}
-            fig, result, gapped = retry_gap(spec, out, fig, result, draw, {
-                'png_width': png_width, 'dpi': dpi, 'octet_dir': octet_dir, 'node_modules': node_modules,
-                'browser_cmd': browser_cmd}, retry_counts['retry_gap'])
-            notes.extend(gapped)
-            resolved = fig.resolved
-        if native_backend and set(result['failed']) & set(SPACING_CHECKS):
-            retry_counts['retry_turn'] = {'draws': 0}
-            fig, result, turned = retry_turn(spec, out, fig, result, draw, {
-                'png_width': png_width, 'dpi': dpi, 'octet_dir': octet_dir, 'node_modules': node_modules,
-                'browser_cmd': browser_cmd}, retry_counts['retry_turn'])
-            notes.extend(turned)
-            resolved = fig.resolved
-        if native_backend and set(result['failed']) & set(SETTLE_CHECKS):
-            # the molecules' places first: settle's next layouts for the panels with findings, drawn side by side; the
-            # later stages start from the one kept
-            import settle
-            best = (fig, result, dict(settle.CHOICE))
-            fig, result, retried = retry_settle(spec, out, fig, result, draw, {
-                'png_width': png_width, 'dpi': dpi, 'octet_dir': octet_dir, 'node_modules': node_modules,
-                'browser_cmd': browser_cmd}, retry_counts['retry_settle'])
-            notes.extend(retried)
-            if retried and result['failed']:
-                first = best            # the layout search also tries its alternatives of settle's best layout
         if native_backend and _retryable(result):
             _progress('fixing automatically: %s' % ', '.join(result['failed']), always=True)
             retry_started = time.time()
@@ -1842,15 +1779,6 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
                 fig, result, retried = retry_placements(resolved, out, fig, result, draw, retry_args, retry_counts['retry_placements'])
                 notes.extend(retried)
                 placed = fig
-                # the layout search lays out again from the settled layouts kept above (settle.CHOICE)
-                fig, result, retried = retry_layout(spec, out, fig, result, draw, retry_args, retry_counts['retry_layout'],
-                                                    first=first)
-                notes.extend(retried)
-                if _retryable(result):
-                    fig, result, retried = retry_forming_branch(out, fig, result, draw, retry_args, retry_counts['retry_forming_branch'])
-                    notes.extend(retried)
-                fig, result, retried = retry_iupac_pairs(out, fig, result, draw, retry_args, retry_counts['retry_iupac_pairs'])
-                notes.extend(retried)
                 if (not numbers_only or fig is not placed) and fig is not start:
                     fig, result, retried = retry_placements(fig.resolved, out, fig, result, draw, retry_args, retry_counts['retry_placements'])
                     notes.extend(retried)

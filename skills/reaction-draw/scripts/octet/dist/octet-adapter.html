@@ -11548,4 +11548,9 @@ window.drawFigure = async (job) => {
     }
   };
 };
+window.drawFigures = async (jobs) => {
+  const out = [];
+  for (const job of jobs) out.push(await window.drawFigure(job));
+  return out;
+};
 </script>

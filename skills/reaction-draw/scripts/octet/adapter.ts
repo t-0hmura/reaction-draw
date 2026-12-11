@@ -2570,3 +2570,11 @@ function viewOf(m: any, refs: string[], numberReqs: NumberReq[], placedIds: stri
     },
   };
 };
+
+// Several jobs drawn one after another in this page, for candidates that are only checked (octet_run.py --serve "score"):
+// the same result as drawFigure gives each in a page of its own
+(window as any).drawFigures = async (jobs: any[]) => {
+  const out: any[] = [];
+  for (const job of jobs) out.push(await (window as any).drawFigure(job));
+  return out;
+};

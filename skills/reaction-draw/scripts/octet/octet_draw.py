@@ -968,6 +968,59 @@ def draw(resolved, out_dir, png_width=None, octet_dir=None, node_modules=None, b
     return report
 
 
+def score(jobs, where, octet_dir=None, node_modules=None, browser_cmd=None, browser='auto', cache_dir=None, node='node',
+          workers=4, **_):
+    """Draw the (resolved, options) jobs to be checked only, split over `workers` browser sessions, each drawing its
+    share in one page (octet_run.py score_jobs): no figure files.  where: a directory the browser machine sees, for the
+    exchange files.  Returns one {'resolved', 'report', 'reload', 'svg'} per job, or the exception its share raised."""
+    import concurrent.futures
+    built = [build_job(resolved, options) for resolved, options in jobs]
+    octet_dir = octet_dir or os.environ.get('OCTET_DRAW_CHECKOUT')
+    if octet_dir:
+        html, _ = bundle(octet_dir, node_modules or os.environ.get('OCTET_DRAW_NODE_MODULES'), cache_dir, node)
+    else:
+        html, _ = bundled_page()
+    browser_cmd = browser_cmd if browser_cmd is not None else os.environ.get('OCTET_DRAW_BROWSER_CMD')
+    n = max(1, min(workers, len(jobs)))
+    shares = [list(range(k * len(jobs) // n, (k + 1) * len(jobs) // n)) for k in range(n)]
+
+    def run(share):
+        fd, req_path = tempfile.mkstemp(prefix='.octet-score-', suffix='.json', dir=str(where))
+        out_path = req_path[:-5] + '.out.json'
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as fh:
+                json.dump({'html': str(html), 'out': out_path, 'jobs': [built[i][0] for i in share]}, fh, ensure_ascii=False)
+            _ask(browser_cmd, browser, {'score': req_path})
+            deadline = time.time() + 15         # (a network file system can show another machine's new file late)
+            while True:
+                try:
+                    return json.loads(Path(out_path).read_text(encoding='utf-8'))
+                except (OSError, ValueError):
+                    if time.time() > deadline:
+                        raise OctetError('the scores of the browser step did not appear in %s' % where)
+                    time.sleep(0.2)
+        finally:
+            for path in (req_path, out_path):
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+
+    out = [None] * len(jobs)
+    with concurrent.futures.ThreadPoolExecutor(n) as pool:
+        for share, fut in zip(shares, [pool.submit(run, s) for s in shares]):
+            try:
+                drawn = fut.result()
+            except Exception as exc:
+                for i in share:
+                    out[i] = exc
+                continue
+            for i, d in zip(share, drawn):
+                d['report']['notes'] = built[i][1] + d['report'].get('notes', [])
+                out[i] = dict(d, resolved=jobs[i][0])
+    return out
+
+
 def make_pngs(out_dir, resolved, png_width=None, browser_cmd=None, small_dpi=150, browser='auto', dpi=None, **_):
     """figure.png and figure_small.png of out_dir/figure.svg, drawn from resolved with pngs=False (a candidate kept)."""
     out = Path(out_dir).resolve()

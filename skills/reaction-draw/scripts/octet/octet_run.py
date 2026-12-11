@@ -160,17 +160,7 @@ def _draw_in(browser, job, T):
         T['draw'] = time.perf_counter() - t
     finally:
         page.close()
-    # the ChemDraw file: Octet's own CDXML writer (toCdxml), without Octet's JSON layer, adapted to how ChemDraw
-    # reads it (chemdraw_compat.py); the read-back below sees Octet's own document again, with the marks
-    # where the figure draws them
-    shown, compat_error = res['cdxml'], None
-    try:
-        args = (res['cdxml'], res['svg'], res['report'], (res.get('meta') or {}).get('refs', []), job['page'].get('chemdraw'))
-        shown = chemdraw_compat.adapt(*args)
-        if canonical(chemdraw_compat.restore(shown)) != canonical(chemdraw_compat.adapt(*args, marks_only=True)):
-            raise ValueError('the adapted file does not restore to the written one')
-    except Exception as e:                        # keep Octet's own file
-        shown, compat_error = res['cdxml'], '%s: %s' % (type(e).__name__, e)
+    shown, compat_error = _chemdraw(res, job['page'])
     (out / 'figure.cdxml').write_text(shown, encoding='utf-8')
     (out / 'figure.svg').write_text(res['svg'], encoding='utf-8')
     # the .cdxml file, read in a fresh page with Octet's CDXML reader alone, is what reload.json gives as "cdxml_only"
@@ -191,6 +181,20 @@ def _draw_in(browser, job, T):
     if job.get('pngs', True):
         _pngs(browser, job, res['svg'], T)
     return res, cdxml_file, errors + fresh_errors, compat_error, browser.version
+
+
+def _chemdraw(res, page_job):
+    """The ChemDraw file: Octet's own CDXML writer (toCdxml), without Octet's JSON layer, adapted to how ChemDraw reads
+    it (chemdraw_compat.py); the read-back sees Octet's own document again, with the marks where the figure draws them.
+    (text, the error that kept Octet's own file or None)."""
+    try:
+        args = (res['cdxml'], res['svg'], res['report'], (res.get('meta') or {}).get('refs', []), page_job.get('chemdraw'))
+        shown = chemdraw_compat.adapt(*args)
+        if canonical(chemdraw_compat.restore(shown)) != canonical(chemdraw_compat.adapt(*args, marks_only=True)):
+            raise ValueError('the adapted file does not restore to the written one')
+        return shown, None
+    except Exception as e:                        # keep Octet's own file
+        return res['cdxml'], '%s: %s' % (type(e).__name__, e)
 
 
 def _pngs(browser, job, svg, T):
@@ -228,10 +232,37 @@ def _finish(job, t0, T, res, cdxml_file, page_errors, compat_error, version):
     return status
 
 
+def score_jobs(browser, req):
+    """Draw the page jobs of a "score" request one after another in one page (adapter.ts drawFigures), without the
+    read-back of the ChemDraw file, the PNGs or the figure files, and write [{svg, cdxml, report, reload}] to req['out']:
+    for candidates that are only checked."""
+    t0 = time.perf_counter()
+    errors = []
+    page = browser.new_page(viewport={'width': 1600, 'height': 900})
+    try:
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        page.on('console', lambda m: errors.append('console: ' + m.text) if m.type == 'error' else None)
+        page.goto(Path(req['html']).as_uri(), timeout=30000 * WAIT_SCALE)
+        page.wait_for_function('() => typeof window.drawFigures === "function"', timeout=60000 * WAIT_SCALE)
+        results = page.evaluate('async js => await drawFigures(js)', req['jobs'])
+    finally:
+        page.close()
+    out = []
+    for res, page_job in zip(results, req['jobs']):
+        cdxml, _ = _chemdraw(res, page_job)
+        report = res['report']
+        report['page_errors'] = list(errors)
+        report['browser'] = browser.version
+        report['timings_s'] = {'page_' + k: round(v / 1000.0, 3) for k, v in report.pop('timings_ms', {}).items()}
+        out.append({'svg': res['svg'], 'cdxml': cdxml, 'report': report, 'reload': res['reload']})
+    Path(req['out']).write_text(json.dumps(out, ensure_ascii=False), encoding='utf-8')
+    return {'ok': True, 'drawn': len(out), 'runner_s': round(time.perf_counter() - t0, 3)}
+
+
 def serve(browser_name):
     """One browser for a session of jobs: each line of stdin is a request, answered by one JSON line on stdout.
     {"job": JOB.json} draws a job (run_job); {"pngs": JOB.json} makes only the PNGs of the job's figure.svg (a checked
-    candidate kept as the figure).  A failed request answers {"ok": false, "error": ...} and the session goes on;
+    candidate kept as the figure); {"score": SCORE.json} draws several page jobs to be checked only (score_jobs).  A failed request answers {"ok": false, "error": ...} and the session goes on;
     stdin closed ends it."""
     sync_playwright = _playwright()
     with tempfile.TemporaryDirectory(prefix='octet-chrome-') as scratch:
@@ -246,7 +277,9 @@ def serve(browser_name):
                         continue
                     try:
                         req = json.loads(line)
-                        if 'pngs' in req:
+                        if 'score' in req:
+                            st = score_jobs(browser, json.loads(Path(req['score']).read_text(encoding='utf-8')))
+                        elif 'pngs' in req:
                             job, T = json.loads(Path(req['pngs']).read_text(encoding='utf-8')), {}
                             _pngs(browser, job, (Path(job['out_dir']) / 'figure.svg').read_text(encoding='utf-8'), T)
                             st = {'ok': True, 'timings_s': {k: round(v, 3) for k, v in T.items()}}

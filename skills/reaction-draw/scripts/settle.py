@@ -17,7 +17,7 @@ short of the IUPAC span; 100 per bond reacting atoms stand beyond reach of each 
 hydrogen-bonded atoms stand beyond their contact distance; and, for the moves priced, the letters' collisions
 (layout_repair.panel_cost) and the texts placed after settle (_text_cost).
 
-A panel named in CHOICE also gets its other settled layouts (_candidates), which draw_figure.retry_settle draws when
+A panel named in CHOICE also gets its other settled layouts (_candidates), which draw_figure.first_layout scores when
 the drawing of the best one fails.
 """
 
@@ -57,8 +57,8 @@ HB_ANGLE = 30.0         # a dotted line leaving an atom closer than this (degree
                         # the bond: a contact (its dots merge with the bond's line); twice this to a bond drawn with a
                         # second line beside it (double, 1.5), whose line or dashes stand on one side of the axis
 QUICK_ROUNDS = 4            # rounds of the quick search that settles each other candidate
-REGROUPED = 7               # other candidates regrouped (_kick) before they are listed: those retry_settle draws
-                            # (draw_figure.SETTLE_BATCHES)
+REGROUPED = 7               # other candidates regrouped (_kick) before they are listed: those draw_figure.first_layout
+                            # scores (draw_figure.FIRST_RANKS)
 KICKS = 2                   # compound moves (_kick) taken per panel at most, each followed by the descent's rounds
 SEATS_TRIED = 3             # seats a hydrogen-bonded molecule starts from for other candidates, in a panel without reacting pairs
 ORBIT = range(60, 360, 60)  # turns (degrees) of a reacting molecule about its partner's end tried for other candidates
@@ -78,11 +78,11 @@ AXIAL = np.array([(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)])
                             # the seats a circle can own: on a diagonal it stands too far from its letter (adapter.ts)
 PAIR_EXTRA = {}             # {frozenset of two species ids: bonds}: white these two molecules need beyond SPECIES_GAP,
                             # where the drawing found them closer than settle's estimate of their letters
-                            # (draw_figure.retry_gap sets it)
+                            # (draw_figure.first_layout sets it)
 CHOICE = {}                 # {panel id: rank}: which settled layout to keep, 0 the best; a panel named here also gets its
                             # other candidates listed in lay.settle_found (specutil.resolve_candidates sets it)
 _SETTLED = collections.OrderedDict()
-_FOUND = collections.OrderedDict()     # settle's distinct layouts per panel input, for the ranks retry_settle asks     # the result per panel input: retries lay out the same panels again
+_FOUND = collections.OrderedDict()     # settle's distinct layouts per panel input, for the ranks draw_figure.first_layout asks     # the result per panel input: retries lay out the same panels again
 
 
 # ---------------------------------------------------------------- geometry in arrays

@@ -10,7 +10,6 @@ import copy
 import hashlib
 import itertools
 import math
-import re
 
 import numpy as np
 
@@ -31,8 +30,8 @@ def relevant(result):
 
 
 def _refs(result, atoms):
-    text = ' '.join(s for n in result['failed'] for s in result['checks'][n]['findings'])
-    return {r for r in atoms if re.search(r'(?<![\w.])' + re.escape(r) + r'(?!\d)', text)}
+    """The atoms that the failed checks' findings name."""
+    return {r for n in result['failed'] for x in result['checks'][n]['findings'] for r in x.atoms if r in atoms}
 
 
 def _geometry(lay, sid, xy):
@@ -195,8 +194,7 @@ def _arrow_chords(result, figure):
     """{panel: [(from refs, to refs)]} of the curved arrows that the failed overlap_arrow_bond or overlap_arrow_text
     findings name (an arrow kept from its way by a bond, a dotted line or a letter), and of
     every curved arrow in a panel where a hydrogen bond crossed a bond (moves that uncross it keep the arrows' ways)."""
-    ids = {m.group(1) for n in ('overlap_arrow_bond', 'overlap_arrow_text') for x in result['checks'].get(n, {}).get('findings', [])
-           for m in re.finditer(r'arrow (\S+) touches (?:h?bond|label)', x)} | set(_crossed(figure))
+    ids = _touching(result) | set(_crossed(figure))
     out = {}
     for p in figure.resolved['panels']:
         for a in p.get('curved', []):
@@ -205,10 +203,17 @@ def _arrow_chords(result, figure):
     return out
 
 
+def _touching(result):
+    """The curved arrows that the failed overlap_arrow_bond or overlap_arrow_text findings have touching a bond, a dotted
+    line or a letter."""
+    return {x.arrows[0] for n in ('overlap_arrow_bond', 'overlap_arrow_text')
+            for x in result['checks'].get(n, {}).get('findings', []) if x.kind in ('bond', 'hbond', 'label')}
+
+
 def _hbond_crossed(result):
     """The panels where a hydrogen bond's line crossed a bond or another hydrogen bond's line."""
-    return {m.group(1) for x in result['checks'].get('bond_crossing', {}).get('findings', [])
-            for m in re.finditer(r'^hbond ([\w-]+)\.', x)}
+    return {x.atoms[0].split('.', 1)[0] for x in result['checks'].get('bond_crossing', {}).get('findings', [])
+            if x.kind == 'hbond crosses'}
 
 
 def _species_part(lay, sid):
@@ -589,8 +594,7 @@ def _followers(lay, pid, sid, old, new):
 def _arrow_hs(result, figure):
     """(arrow, H ref) for each H at an end of a curved arrow that touched a bond, a dotted line or a letter, or that
     crosses a bond (accepted, but an H turned toward the arrow's other end may spare the crossing)."""
-    ids = {m.group(1) for n in ('overlap_arrow_bond', 'overlap_arrow_text') for x in result['checks'].get(n, {}).get('findings', [])
-           for m in re.finditer(r'arrow (\S+) touches (?:h?bond|label)', x)} | set(_crossed(figure))
+    ids = _touching(result) | set(_crossed(figure))
     return [(a['id'], r) for p in figure.resolved['panels'] for a in p.get('curved', []) if a.get('id') in ids
             for r in dict.fromkeys(a['from']['refs'] + a['to']['refs'])
             if (figure.atoms.get(r) or {}).get('el') == 'H']
@@ -680,12 +684,6 @@ def _h_turns(lay, result, figure, original):
     return (moved, notes) if moved else None
 
 
-def draw_limit(result, figure):
-    """How many candidates retry_layout draws: MAX_DRAWS, twice that when a curved arrow touched a bond, and MAX_DRAWS
-    more when such an arrow ends at an H."""
-    return MAX_DRAWS * ((2 if _arrow_chords(result, figure) else 1) + (1 if _arrow_hs(result, figure) else 0))
-
-
 def _best_move(lay, pid, gap, roots, original):
     """The move of one species of the panel that lowers its cost most: (change, species, places, reason, followers),
     or None."""
@@ -738,7 +736,7 @@ def _best_move(lay, pid, gap, roots, original):
 
 
 def candidates(spec, result, figure):
-    """Yield at most draw_limit real-drawing candidates; no changes to the caller's spec."""
+    """Yield the layout search's candidates (at most MAX_DRAWS from each start); no changes to the caller's spec."""
     if not relevant(result):
         return
     lay = layout.Layout(spec)
