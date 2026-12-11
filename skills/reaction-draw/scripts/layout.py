@@ -2902,6 +2902,11 @@ class Layout(object):
                         was = self.history(sid)
                         if was is not None and self.pair_misread(sid, was):
                             was = None                                 # its arrow's head would point at a third atom
+                        elif was is not None and any(
+                                dist(was[m], self.xy[o][om]) > self.contact_dist(o, (om, None), sid, (m, None)) + 1.0
+                                for sa, ma, sb, mb in self.open_gaps(pid)
+                                for s_, m, o, om in ((sa, ma, sb, mb), (sb, mb, sa, ma)) if s_ == sid and o in self.xy):
+                            was = None          # where it stood is far from the partner it forms a bond with (open gap)
                         self.place(sid, was or self.place_by_contact(sid, mine))
                     progress = True
                 if not progress:
