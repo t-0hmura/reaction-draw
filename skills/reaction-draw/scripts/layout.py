@@ -107,6 +107,12 @@ ORIENT_SLACK = 1e-6        # a panel whose settle estimate (settle._whole withou
 ORIENT_TRIES = 8           # layouts the search lays out beyond the layout as given (two ways per panel, panels in order)
 ORIENT_WHOLE_GAIN = 0.1    # turn_whole: the least drop of the panel's turn count (1 per mirrored molecule, turn/180 else)
 HAND_STEP = 30.0           # turn_whole: a panel turns by multiples of this (the hexagonal lattice stays one)
+# Shape defects (shape_defects): hand coordinates with any, where the molecule's own depiction has fewer, give way to it
+SHAPE_CHAIN_DEG = 30.0     # a chain angle more than this off 120 (check_rules.SIGNAL_ANGLE)
+SHAPE_RING_DEG = 15.0      # a ring angle more than this off the regular polygon's (a ring sharing two bonds or more with
+                           # another ring, as in a bridged system, is left out)
+SHAPE_STRAIGHT_DEG = 165.0 # a ring atom whose two ring bonds stand this straight or more
+SHAPE_OVERLAP_DEG = 30.0   # two bonds of one atom closer than this
 
 
 def adiff(a, b):
@@ -130,6 +136,76 @@ def gaps(dirs):
         nxt = ds[(k + 1) % len(ds)]
         out.append((d, (nxt - d) % 360.0 or 360.0))
     return out
+
+
+def small_rings(mol, largest=8):
+    """[[atom indices in order round the ring]]: the shortest cycle through each ring bond, up to largest atoms."""
+    out, seen = [], set()
+    for e in sorted(mol.ring_bonds, key=sorted):
+        a, b = sorted(e)
+        prev, todo = {a: None}, [a]
+        while todo and b not in prev:
+            nxt = []
+            for x in todo:
+                for y in mol.adj[x]:
+                    if y not in prev and frozenset((x, y)) != e:
+                        prev[y] = x
+                        nxt.append(y)
+            todo = nxt
+        if b not in prev:
+            continue
+        ring, x = [], b
+        while x is not None:
+            ring.append(x)
+            x = prev[x]
+        if len(ring) <= largest and frozenset(ring) not in seen:
+            seen.add(frozenset(ring))
+            out.append(ring)
+    return out
+
+
+def shape_defects(mol, xy, ts=False, excused=(), polymer=False):
+    """[(kind, map, degrees)]: what reads as a misdrawn shape in the places xy ({map: (x, y)}): a chain angle more than
+    SHAPE_CHAIN_DEG off 120 (at an atom off rings with two or three drawn bonds, not linear, no metal next to it, not in a
+    repeat unit, not excused in the input), a ring angle more than SHAPE_RING_DEG off the regular polygon's, a ring atom
+    whose ring bonds stand SHAPE_STRAIGHT_DEG or straighter, and two bonds of one atom closer than SHAPE_OVERLAP_DEG.  A
+    transition state is held to the last two only (its partial bonds are often drawn in perspective)."""
+    from iupac_features import METALS
+    drawn = [i for i in range(mol.n) if mol.map[i] in xy and not mol.atoms[i].get('hidden_h')]
+    on = set(drawn)
+    nbrs = {i: [j for j in mol.adj[i] if j in on] for i in drawn}
+    p = {i: xy[mol.map[i]] for i in drawn}
+
+    def towards(i, j):
+        return ang(p[j][0] - p[i][0], p[j][1] - p[i][1])
+    out = []
+    for i in drawn:
+        ds = [towards(i, j) for j in nbrs[i]]
+        if any(adiff(ds[a], ds[b]) < SHAPE_OVERLAP_DEG for a in range(len(ds)) for b in range(a + 1, len(ds))):
+            out.append(('overlap', mol.map[i], min(adiff(ds[a], ds[b]) for a in range(len(ds)) for b in range(a + 1, len(ds)))))
+        if ts or polymer or mol.in_ring[i] or len(ds) not in (2, 3) or mol.is_linear(i) or mol.atoms[i]['dummy'] \
+                or mol.atoms[i]['symbol'] in METALS or mol.map[i] in excused \
+                or any(mol.atoms[j]['symbol'] in METALS for j in mol.adj[i]):
+            continue
+        dev = max(abs(g - 120.0) for _, g in gaps(ds)) if len(ds) == 3 else abs(adiff(ds[0], ds[1]) - 120.0)
+        if dev > SHAPE_CHAIN_DEG:
+            out.append(('chain', mol.map[i], dev))
+    rings = [r for r in small_rings(mol) if all(i in on for i in r)]
+    edges = [{frozenset((r[k], r[k - 1])) for k in range(len(r))} for r in rings]
+    for k, r in enumerate(rings):
+        fused = any(len(edges[k] & edges[o]) >= 2 for o in range(len(rings)) if o != k)
+        want = 180.0 - 360.0 / len(r)
+        for v in range(len(r)):
+            i = r[v]
+            a = adiff(towards(i, r[v - 1]), towards(i, r[(v + 1) % len(r)]))
+            if a >= SHAPE_STRAIGHT_DEG:
+                out.append(('straight', mol.map[i], a))
+            elif not ts and not fused and abs(a - want) > SHAPE_RING_DEG:
+                out.append(('ring', mol.map[i], a))
+    once = {}                    # an atom of two rings counts once for each kind
+    for d in out:
+        once.setdefault(d[:2], d)
+    return list(once.values())
 
 
 def near_candidates(direction, d):
@@ -1281,6 +1357,7 @@ class Layout(object):
         self.text_over = {}             # (panel, text index) -> the text as align_hand turned its "xy" into "near"
         self.poly_frames = {}           # panel -> {index of a polymer frame in its boxes: SRU brackets (x1, y1, x2, y2)}
         self.unhanded = set()           # molecules whose hand coordinates align_hand set aside
+        self.reshaped = set()           # molecules whose hand coordinates own_shape_if_better set aside
         self.deviant = set()            # molecules drawn turned against the earlier panels all the same (earlier skips them)
         self.mol = {sid: Mol(s) for sid, s in self.sp.items()}
         self.xy = {}                    # sid -> {map: (x, y)} in its panel's frame
@@ -1801,6 +1878,7 @@ class Layout(object):
 
     def place(self, sid, xy):
         sp = self.sp[sid]
+        mark = len(self.notes)
         if sp.get('geometry'):
             from iupac_features import geometry_layout
             xy = geometry_layout(sp, xy)
@@ -1947,6 +2025,10 @@ class Layout(object):
             self.notes.append('%s: IUPAC geometry adjusted %d hand coordinates (at most %.3f bonds)' % (sid, len(changed), max(changed)))
         xy = {mol.map[i]: p for i, p in positioned.items()}
         xy = self.head_facing(sid, xy)
+        if len(sp['xy']) >= 2 and not sp.get('geometry'):
+            xy = self.own_shape_if_better(sid, xy)
+            if sid in self.reshaped:            # the notes on repairs of the hand coordinates set aside go with them
+                self.notes[mark:-1] = [n for n in self.notes[mark:-1] if not n.startswith(sid + ': ')]
         if sp['xy']:
             # hand coordinates keep their shape, but not on top of what the panel already holds (the molecule placed
             # first can move when its own hand coordinates are made regular)
@@ -1955,6 +2037,27 @@ class Layout(object):
                 self.notes.append('%s: hand coordinates stood closer than half a bond to another molecule; moved it clear' % sid)
             xy = cleared
         self.xy[sid] = xy
+
+    def own_shape_if_better(self, sid, xy):
+        """Hand coordinates (xy: as placed from them) that misdraw the molecule's shape (shape_defects) give way to its own
+        depiction laid over the hand-placed points (refit, mirrored if that fits better) when that has fewer defects; the
+        molecule is then placed as one without hand coordinates."""
+        sp, mol = self.sp[sid], self.mol[sid]
+        excused = {int(r.rsplit(':', 1)[1]) for r in self.panels[self.pidx[sp['panel']]].get('angle_exceptions', {})
+                   if r.rsplit(':', 1)[0] == sid}
+        kw = dict(ts=bool(sp.get('ts')), excused=excused, polymer=bool(sp.get('polymer')))
+        hand = shape_defects(mol, xy, **kw)
+        if not hand:
+            return xy
+        own = self.head_facing(sid, self.refit(sid, {m: p for m, p in sp['xy'].items() if m in mol.idx}))
+        mine = shape_defects(mol, own, **kw)
+        if len(mine) >= len(hand):
+            return xy
+        self.sp[sid] = dict(sp, xy={})
+        self.reshaped.add(sid)
+        self.notes.append('%s: hand coordinates misdrew its shape (%s); drawn in its own shape over them' % (
+            sid, ', '.join('%s %d %.0f' % (k, m, a) for k, m, a in hand[:4])))
+        return own
 
     def earlier(self, sid):
         """The appearance of the same molecule in the nearest earlier panel that is placed, else None."""
@@ -2249,9 +2352,11 @@ class Layout(object):
                 for m in todo:
                     pos[m] = shape[m]
                 break
-        if not mol.sp.get('ts') and any(abs(dist(pos[mol.map[i]], pos[mol.map[j]]) - 1.0) > 0.45 for i, j in map(tuple, mol.order)):
+        if any(abs(dist(pos[mol.map[i]], pos[mol.map[j]]) - 1.0) > 0.45 for i, j in map(tuple, mol.order)) \
+                and (not mol.sp.get('ts') or shape_defects(mol, pos, ts=True)):
             # a bond formed between atoms that were far apart (a rearrangement): draw the molecule anew and lay it over
-            # the reference by the atoms whose neighbors did not change
+            # the reference by the atoms whose neighbors did not change (a transition state, whose partial bonds may
+            # stand long, only when the kept places stand a ring straight or two bonds on each other)
             kept = [m for m in common if m not in reacting]
             return self.keep_ez(sid, self.keep_sides(sid, rmol, self.refit(sid, {m: ref[m] for m in (kept if len(kept) >= 2 else common)})))
         return self.keep_ez(sid, self.keep_sides(sid, rmol, pos))

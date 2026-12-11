@@ -9417,8 +9417,8 @@ function lengthenLabelBonds(mol, ctx, job, extra = /* @__PURE__ */ new Set()) {
     const { d, cls } = drawn2(mol, ctx);
     if (!b.atoms.every((i) => d.label[i])) return;
     const v = bondVisible(mol, d, ctx, cls, bi), visible = v?.visible ?? 0;
-    const delocalized = b.type === 2 && b.display === "dashed";
-    if (visible >= LINE_SHOW || visible >= LINE_DOT && !withArrow.has(bi) && !extra.has(bi) && !delocalized) return;
+    const marked = [1, 2].includes(b.type) && b.display === "dashed";
+    if (visible >= LINE_SHOW || visible >= LINE_DOT && !withArrow.has(bi) && !extra.has(bi) && !marked) return;
     const asked = moveEnds.find((r) => r.bond === bi)?.atom;
     const ends = b.atoms.map((i) => ({ i, atoms: side(i, b.atoms[0] === i ? b.atoms[1] : b.atoms[0], bi) })).filter((c) => c.atoms).sort((p, q) => Number(q.i === asked) - Number(p.i === asked) || p.atoms.length - q.atoms.length);
     if (!ends.length) {

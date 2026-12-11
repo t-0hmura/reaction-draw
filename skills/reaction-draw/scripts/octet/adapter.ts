@@ -482,8 +482,9 @@ function lengthenLabelBonds(mol: any, ctx: Ctx, job: any, extra: Set<number> = n
     const {d, cls} = drawn(mol, ctx);
     if (!b.atoms.every((i: number) => d.label[i])) return;
     const v = bondVisible(mol, d, ctx, cls, bi), visible = v?.visible ?? 0;
-    const delocalized = b.type === 2 && b.display === 'dashed';   // a 1.5 bond needs room for its solid line and three dashes
-    if (visible >= LINE_SHOW || (visible >= LINE_DOT && !withArrow.has(bi) && !extra.has(bi) && !delocalized)) return;
+    // a partial bond needs room for three marks, and a 1.5 bond for its solid line and three dashes (partial_dashes)
+    const marked = [1, 2].includes(b.type) && b.display === 'dashed';
+    if (visible >= LINE_SHOW || (visible >= LINE_DOT && !withArrow.has(bi) && !extra.has(bi) && !marked)) return;
     const asked = moveEnds.find((r: any) => r.bond === bi)?.atom;
     const ends = b.atoms.map((i: number) => ({i, atoms: side(i, b.atoms[0] === i ? b.atoms[1] : b.atoms[0], bi)})).filter((c: any) => c.atoms)
       .sort((p: any, q: any) => Number(q.i === asked) - Number(p.i === asked) || p.atoms.length - q.atoms.length);
