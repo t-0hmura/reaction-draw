@@ -26,6 +26,9 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+if str(HERE.parent) not in sys.path:
+    sys.path.insert(1, str(HERE.parent))
+from rules import RULES  # noqa: E402  (handed to the page as job.rules)
 RUNNER = HERE / 'octet_run.py'
 PINNED = '934719abf213e0a8c9725256338bcbc0f305cab6'
 DIST_PAGE = HERE / 'dist' / 'octet-adapter.html'      # the prebuilt adapter page (build.mjs --record writes the .json)
@@ -730,7 +733,7 @@ def build_job(resolved, options=None):
         doc['captions'] = captions
     page = {'doc': json.dumps(doc, ensure_ascii=False), 'refs': refs, 'curved': curved, 'numbers': numbers, 'titles': titles, 'attached': attached,
             'captionRoles': roles, 'fixedChargeAngles': fixed_angles, 'sameAtom': same, 'straightNames': straight_names, 'style': doc_style, 'moveEnds': move_ends,
-            'options': dict(options or {}), 'tsFrames': ts_frames,
+            'options': dict(options or {}), 'tsFrames': ts_frames, 'rules': RULES,
             'metalCenters': [index[g['center']] for p in resolved['panels'] for g in p.get('metal_geometry', [])],
             'fixedLabelAligns': [index[a['ref']] for p in resolved['panels'] for a in p['atoms'] if 'native_align' in a],
             'radicalAngles': {k: a['radical_angle'] for k, a in enumerate(atoms) if a.get('radical_angle') is not None},

@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The rules the checks judge and the drawing page aims at, in one table: check_rules.py reads its limits from here,
+and octet_draw.py hands the same table to the page (job.rules), so that adapter.ts routes arrows and seats marks by the
+lines the checks draw.  Lengths are in pt, in bond lengths (_BONDS) or as fractions of a bond (along, off); angles in
+degrees."""
+
+RULES = {
+    # circled charges
+    'CHARGE_CLEAR_PT': 0.5,          # a circle keeps this much from other ink, arrows and other atoms' text
+    'LETTER_CLEAR_PT': 5.0,          # a circle, and a written H, keeps this much from another atom's letters and bonds
+    'CIRCLE_OWN_OVERLAP_PT': 0.5,    # a circle may reach this far into its own letter's glyph box
+    'CHARGE_OPEN_DEG': 25,           # a charge sits this far or more from the direction of each of its atom's bonds
+    # molecules
+    'SPECIES_GAP_BONDS': 0.5,        # white kept between two molecules (species_gap)
+    # curved arrows
+    'ARROW_CLEAR_BOND': 0.035,       # an arrow this close to ink that is not its own start or end reads as touching it
+                                     # (arrows_clear; 0.5 pt at the ACS bond length 14.4 pt)
+    'ARC_RATIO_MAX': 2.0,            # a curved arrow's length / the distance between its ends (220 degrees)
+    'CROSS_DEG': 30,                 # a curved arrow's body may cross the line of a bond or a hydrogen bond at this angle
+    'CROSS_END': 0.25,               # or more, through the middle of the line (this fraction of it from either atom),
+    'CROSS_TEXT_PT': 2.0,            # with no letter within this of the crossing
+    'HEAD_BOND_PT': 1.0,             # a head at an atom stays this clear of that atom's own bonds
+    'HEAD_BESIDE_DEG': 45,           # a head at an atom points within this of the middle of its symbol
+    'HOOK_DEV_MAX': 70,              # a bond's electrons onto its own atom reach it within this of the bond's direction
+    'BOND_END_OFF': 0.25,            # an arrow's tail or head at a bond lies within this (fraction of the drawn line)
+                                     # of its middle
+    'MEET_BONDS': 0.15,              # the tips of the two fishhooks of one forming bond end within this of each other
+    'BOND_MIDDLE': [0.2, 0.8],       # an end beside this part of a bond (fractions along it) reads as the bond's
+    'GAP_BAND': [0.25, 0.75],        # a head into a forming bond's gap ends this far along it ...
+    'GAP_BAND_OFF': 0.2,             # ... within this many bond lengths of its line
+    # bond lengths
+    'STRETCH_MAX': 1.2,              # a bond a short local curved arrow sits on may grow to this many standard lengths
+    'STRETCH_CAP': 1.4,              # the longest a crowded bond is grown to (beyond STRETCH_MAX the length checks warn)
+}

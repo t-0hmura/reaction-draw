@@ -872,8 +872,8 @@ ROOM_PT = 5.0           # the letters of two atoms that are not bonded, and a ch
 ROOM_MARK_PT = 3.0      # the other marks (numbers, lone-pair and radical dots) of two atoms of one molecule keep this apart
 ROOM_CHECKED = 5.0      # a pair the checks fail (closer than ROOM_PT) counts its shortfall this many times, so that it is
                         # parted first and a small shortfall of it is still worth a drawing
-ROOM_RATIOS = (1.1, 1.2, 1.3, 1.4)   # a bond grown to part them reaches one of these many standard lengths (the least
-                                    # growth among the best predictions; adapter.ts STRETCH_MAX is the last)
+ROOM_RATIOS = (1.1, 1.2, 1.3, check_rules.RULES["STRETCH_CAP"])   # a bond grown to part them reaches one of these many standard lengths (the least
+                                    # growth among the best predictions; rules.STRETCH_CAP is the last)
 
 
 ROOM_DRAWS = 10         # drawings of the room fix per run, apart from MAX_RETRY_DRAWS
@@ -1476,7 +1476,7 @@ def retry_room(out, fig, result, draw, draw_args, stats, grown=()):
     return fig, result, notes, grown
 
 
-GROW_RATIOS = (1.25, 1.4)   # a crowded bond grows to these many standard lengths (adapter.ts STRETCH_MAX is the last)
+GROW_RATIOS = (1.25, check_rules.RULES["STRETCH_CAP"])   # a crowded bond grows to these many standard lengths
 GROW_DRAWS = 8
 
 

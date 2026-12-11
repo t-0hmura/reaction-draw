@@ -36,6 +36,9 @@ type NumberReq = {atom: number; caption: number};
 type TitleReq = {caption: number; atoms: number[]; autoX: boolean; autoY: boolean; generated?: boolean};
 
 const L = 58;                    // px per bond length in Octet's drawing frame
+// The rules the checks judge (rules.py, handed over as job.rules): the limits below are read from it, each with the
+// margin this page keeps on its own side where one is written
+let R: any = null;
 const PAIR_GAP = 0.13 * L;       // tail just outside the two dots, with the usual ink clearance
 const HBOND = 10;
 const NS = 'http://www.w3.org/2000/svg';
@@ -447,7 +450,7 @@ function readEnd(mol: any, px: Pt[], symbolBox: (j: number) => Box | null, p: Pt
     const a = px[mol.bonds[bond].atoms[0]], c = px[mol.bonds[bond].atoms[1]], l2 = (c[0] - a[0]) ** 2 + (c[1] - a[1]) ** 2;
     along = l2 ? ((p[0] - a[0]) * (c[0] - a[0]) + (p[1] - a[1]) * (c[1] - a[1])) / l2 : 0;
   }
-  const middle = bond >= 0 && along > 0.2 && along < 0.8;
+  const middle = bond >= 0 && along > R.BOND_MIDDLE[0] && along < R.BOND_MIDDLE[1];
   return {kind: (middle && dB < dA ? 'bond' : 'atom') as 'atom' | 'bond', atom, bond, center, dA, dB, middle, along};
 }
 
@@ -501,8 +504,7 @@ function lengthenLabelBonds(mol: any, ctx: Ctx, job: any, extra: Set<number> = n
 
 // A local curved arrow (a bond's electrons onto one of its own atoms, or an atom's pair into one of its own bonds) with
 // too little room is given some on request (opts.stretchArrows {ids, ratio}): its bond grows to `ratio` (at most
-// STRETCH_MAX) standard bond lengths, the smaller side moving out along the bond.  A ring bond keeps its length.
-const STRETCH_MAX = 1.4;
+// R.STRETCH_CAP) standard bond lengths, the smaller side moving out along the bond.  A ring bond keeps its length.
 function localBondOf(r: CurvedReq): [number, number] | null {
   if (r.src.kind === 'bond' && r.snk.kind === 'atom' && r.src.atoms.includes(r.snk.atoms[0])) return [r.src.atoms[0], r.src.atoms[1]];
   if (r.src.kind === 'atom' && r.snk.kind === 'bond' && r.snk.atoms.includes(r.src.atoms[0])) return [r.snk.atoms[0], r.snk.atoms[1]];
@@ -511,7 +513,7 @@ function localBondOf(r: CurvedReq): [number, number] | null {
 function stretchArrowBonds(mol: any, job: any) {
   const ask = job.options?.stretchArrows, rows: any[] = [];
   if (!ask?.ids?.length && !job.options?.stretchAt?.refs?.length && !job.options?.stretchBonds?.length) return rows;
-  const ratio = Math.min(STRETCH_MAX, Math.max(1, Number(ask?.ratio) || 1));
+  const ratio = Math.min(R.STRETCH_CAP, Math.max(1, Number(ask?.ratio) || 1));
   for (const r of (job.curved ?? []) as CurvedReq[]) {
     const pair = ask?.ids?.includes(r.id) ? localBondOf(r) : null;
     const bi = pair ? mol.bonds.findIndex((b: any) => b.type !== HBOND && b.atoms.includes(pair[0]) && b.atoms.includes(pair[1])) : -1;
@@ -531,7 +533,7 @@ function stretchArrowBonds(mol: any, job: any) {
   // the bonds of a numbered atom crowded by its neighbours (opts.stretchAt {refs, ratio}) grow too, to leave its number
   // and marks a seat; reported as stretched for 'number'
   const at = job.options?.stretchAt;
-  const atRatio = Math.min(STRETCH_MAX, Math.max(1, Number(at?.ratio) || 1));
+  const atRatio = Math.min(R.STRETCH_CAP, Math.max(1, Number(at?.ratio) || 1));
   for (const ref of (at?.refs ?? []) as string[]) {
     const i = (job.refs ?? []).indexOf(ref);
     if (i < 0) continue;
@@ -557,7 +559,7 @@ function stretchArrowBonds(mol: any, job: any) {
     if (bi < 0 || rows.some((x) => x.bond === bi)) continue;
     const anchor = im === ia ? ib : ia, atoms = branchSide(mol, im, anchor, bi);
     if (!atoms) continue;
-    const r = Math.min(STRETCH_MAX, Math.max(1, Number(sb.ratio) || 1));
+    const r = Math.min(R.STRETCH_CAP, Math.max(1, Number(sb.ratio) || 1));
     const from = mol.atoms[anchor].location, to = mol.atoms[im].location, length = Math.hypot(to[0] - from[0], to[1] - from[1]);
     const grow = r - length;
     if (grow <= 1e-6) continue;
@@ -574,11 +576,6 @@ function stretchArrowBonds(mol: any, job: any) {
 // takes the first open seat of eight (upper right, upper left, lower right, lower left, right, left, above, below),
 // clear of other ink and of where its curved arrows go; when none is open, the one of 24 directions with the most
 // room.  The same atom in several panels takes one seat where that fits in every panel.
-// pt a circled charge is seated clear of other ink when it can be: check_rules.LETTER_CLEAR_PT keeps it this far from
-// another atom's letters and bonds
-const CHARGE_ROOM = 5;
-// pt a circle keeps from other ink (check_rules.CHARGE_CLEAR_PT)
-const CHARGE_CLEAR = 0.5;
 function placeCharges(mol: any, ctx: Ctx, job: any, only?: number): {rows: any[]; ms: number; seats?: {angle: number; cost: number}[]} {
   // only: list the open seats of that atom's ring (best first) without moving it, for seatWithNumbers
   const {f, measure, ratio} = ctx, t0 = now(), fixed = new Set<number>(job.fixedChargeAngles ?? []);
@@ -671,10 +668,10 @@ function placeCharges(mol: any, ctx: Ctx, job: any, only?: number): {rows: any[]
       const stacked = !symbol ? [] : pcs[i].filter((p) => !p.sign && p.ink !== symbol && p.ink[0] < symbol[2] && p.ink[2] > symbol[0] && (p.ink[3] <= symbol[1] + 1 || p.ink[1] >= symbol[3] - 1));
       if (other < own + 0.05 * ctx.pt || (symbol && (pg(symbol) - Rout > 2.95 * ctx.pt
           || (tail && pg(tail) < pg(symbol) + 0.05 * ctx.pt) || stacked.some((p) => pg(p.ink) < pg(symbol) + 0.05 * ctx.pt)))) ownership = 1e6;
-      // the ring may reach into the empty corner of its own label box only as far as check_rules.py allows (0.5 pt)
-      if (pcs[i].some((p) => !p.sign && pg(p.box) - Rout < -0.45 * ctx.pt)) ownership = 1e6;
+      // the ring may reach into the empty corner of its own label box only as far as the checks allow
+      if (pcs[i].some((p) => !p.sign && pg(p.box) - Rout < -(R.CIRCLE_OWN_OVERLAP_PT - 0.05) * ctx.pt)) ownership = 1e6;
     }
-    const foreign = foreignRoom(i, c, Rout), crowded = Math.max(0, 0.5 * L - foreign);
+    const foreign = foreignRoom(i, c, Rout), crowded = Math.max(0, R.SPECIES_GAP_BONDS * L - foreign);
     // another atom's ring within one ring's width: the two read as one pair of signs (the ⊕⊖ of N and C2'')
     let ringGap = Infinity;
     for (const e of base.electrons) if (e.key === 'charge' && e.atom !== i && !placing.has(e.atom) && mol.atoms[e.atom].circled)
@@ -685,7 +682,7 @@ function placeCharges(mol: any, ctx: Ctx, job: any, only?: number): {rows: any[]
     let room = Infinity;
     pcs.forEach((list, j) => { if (j !== i) for (const p of list) room = Math.min(room, boxDist(c, p.box) - Rout); });
     for (const b of mol.bonds) if (b.type !== HBOND && !b.atoms.includes(i)) room = Math.min(room, segDist(c, px[b.atoms[0]], px[b.atoms[1]]) - Rout - hw);
-    const total = ownership + (sep < 26 ? 1e6 : 0) + (ringNear ? 500 : 0) + (clear < 2 ? 1000 + (2 - clear) * 200 : 0) + (clear < 10 ? (10 - clear) ** 2 * 0.8 : 0) + (room < CHARGE_ROOM * ctx.pt ? 1000 * ((CHARGE_ROOM * ctx.pt - room) / (CHARGE_ROOM * ctx.pt)) ** 2 : 0) + Math.max(0, 50 - sep) * 2 + corr + near + 0.03 * angDiff(th, 45)
+    const total = ownership + (sep < R.CHARGE_OPEN_DEG + 1 ? 1e6 : 0) + (ringNear ? 500 : 0) + (clear < 2 ? 1000 + (2 - clear) * 200 : 0) + (clear < 10 ? (10 - clear) ** 2 * 0.8 : 0) + (room < R.LETTER_CLEAR_PT * ctx.pt ? 1000 * ((R.LETTER_CLEAR_PT * ctx.pt - room) / (R.LETTER_CLEAR_PT * ctx.pt)) ** 2 : 0) + Math.max(0, 50 - sep) * 2 + corr + near + 0.03 * angDiff(th, 45)
       + crowded * 20;
     return {total, clear, th, ownership, sep, corr, crowded, ringNear};
   };
@@ -697,7 +694,7 @@ function placeCharges(mol: any, ctx: Ctx, job: any, only?: number): {rows: any[]
   const rows: any[] = [];
   // check_rules.py CHARGE_CLEAR_PT (0.5 pt) with 0.1 pt to spare: the saved drawing measures the ink a little apart from
   // this page's field
-  const minClear = Math.max(job.options?.repairCharges ? 4 : 0, (CHARGE_CLEAR + 0.1) * ctx.pt);
+  const minClear = Math.max(job.options?.repairCharges ? 4 : 0, (R.CHARGE_CLEAR_PT + 0.1) * ctx.pt);
   if (only !== undefined) {
     // the seats that keep the ring's rules (one ring's width from another atom's ring included)
     const seats = angles.map((deg, k) => ({k, deg, c: cost(only, k), at: centers.get(only)![k]}))
@@ -732,7 +729,7 @@ function placeCharges(mol: any, ctx: Ctx, job: any, only?: number): {rows: any[]
 // number search), the open seats of the rings that crowd it (its own and its bonded neighbours', when they may move) are
 // tried best first with the number searched again each time; the first seats that keep every rule (all numbers too)
 // are kept.  When none do, the rings stay, the room stage lengthens a bond (draw_figure.py retry_room, up to
-// STRETCH_MAX) and releases the rings at its ends, and they are seated again together with the number.
+// R.STRETCH_CAP) and releases the rings at its ends, and they are seated again together with the number.
 function seatWithNumbers(mol: any, ctx: Ctx, job: any) {
   const t0 = now(), rows: any[] = [];
   if (!(job.numbers ?? []).length) return {ms: 0, rows};
@@ -1046,7 +1043,7 @@ function alignFree(mol: any, ctx: Ctx, i: number): boolean {
 // How far the white between atom i's letters and the letters of other molecules falls short of `need` (half a bond:
 // check_rules.py species_gap), counting only molecules no curved arrow reaches (the later retries keep their seats) and
 // leaving out the atom's hydrogen-bond partners.
-function foreignShort(mol: any, ctx: Ctx, job: any, i: number, need = 0.5 * L): number {
+function foreignShort(mol: any, ctx: Ctx, job: any, i: number, need = R.SPECIES_GAP_BONDS * L): number {
   const speciesOf = (j: number) => String(job.refs?.[j] ?? '').replace(/:[^:]*$/, '');
   const mine = speciesOf(i);
   if (!mine) return 0;
@@ -1062,8 +1059,7 @@ function foreignShort(mol: any, ctx: Ctx, job: any, i: number, need = 0.5 * L): 
 }
 // pt the written H of a label keep from the bonds that end neither at its atom nor at an atom bonded to it
 // (check_rules.LETTER_CLEAR_PT): closer ones fail overlap_text_bond
-const LETTER_ROOM = 5;
-// How far atom i's written H (and their counts) fall short of LETTER_ROOM from such bonds, summed over the pieces (px).
+// How far atom i's written H (and their counts) fall short of R.LETTER_CLEAR_PT from such bonds, summed over the pieces (px).
 function hydrogenRoomShort(mol: any, ctx: Ctx, i: number): number {
   const {d, cls, pcs} = drawn(mol, ctx);
   const written = pcs[i].filter((p) => !p.sign && p.text !== mol.atoms[i].label);
@@ -1074,7 +1070,7 @@ function hydrogenRoomShort(mol: any, ctx: Ctx, i: number): number {
   const polys = d.polygons.filter((_: any, k: number) => cls[k] === 'bond' && owners[k] >= 0
     && !mol.bonds[owners[k]].atoms.some((j: number) => near.has(j)));
   if (!polys.length) return 0;
-  const field = new Field(pad(d.label[i], 8), {polys}), need = LETTER_ROOM * ctx.pt;
+  const field = new Field(pad(d.label[i], 8), {polys}), need = R.LETTER_CLEAR_PT * ctx.pt;
   return written.reduce((s: number, p: any) => s + Math.max(0, need - field.overBox(p.ink, 1)), 0);
 }
 function placeFoldedHydrogens(mol: any, ctx: Ctx, job: any) {
@@ -1170,7 +1166,7 @@ function placeRadicals(mol: any, ctx: Ctx, job: any) {
         const room = (deg: number) => { const t = (deg * Math.PI) / 180, q: Pt = [c[0] + reach * Math.cos(t), c[1] - reach * Math.sin(t)];
           return Math.min(Infinity, ...theirs.map((b: Box) => boxDist(q, b))); };
         const sides = [30, 150, 330, 210, 90, 270];
-        const clear = sides.find((deg) => room(deg) >= 0.5 * L);
+        const clear = sides.find((deg) => room(deg) >= R.SPECIES_GAP_BONDS * L);
         if (theirs.length) angles.push(clear ?? sides.reduce((x, y) => (room(y) > room(x) ? y : x)));
       }
     }
@@ -1372,7 +1368,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
     }
     // a bond end keeps BOND_END_EDGE inside the middle that reads as the bond (0.2 to 0.8 of it): on the edge, the
     // glyphs of another platform's font move it out and it reads as the atom
-    return r.kind !== 'bond' || r.bond !== bondIndex(end.atoms[0], end.atoms[1]) || r.along < 0.2 + BOND_END_EDGE || r.along > 0.8 - BOND_END_EDGE ? 600 : 0;
+    return r.kind !== 'bond' || r.bond !== bondIndex(end.atoms[0], end.atoms[1]) || r.along < R.BOND_MIDDLE[0] + BOND_END_EDGE || r.along > R.BOND_MIDDLE[1] - BOND_END_EDGE ? 600 : 0;
   };
   const native = (p: Pt): [number, number] => [p[0] / L, -p[1] / L];
   const radial = (n: number) => Array.from({length: n}, (_, k) => (2 * Math.PI * k) / n);
@@ -1446,7 +1442,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
       const own = pcs[tgt].filter((q) => !q.sign && q.text === mol.atoms[tgt].label);
       const box = own.length ? own.reduce((a, b) => (boxDist(px[tgt], a.ink) <= boxDist(px[tgt], b.ink) ? a : b)).ink : null;
       const c: Pt = box ? [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2] : px[tgt];
-      if (angleBetween(u, norm(sub2(c, tip))) > 45) return true;
+      if (angleBetween(u, norm(sub2(c, tip))) > R.HEAD_BESIDE_DEG) return true;
       // check_rules.py _reads_as_bond: nearer the middle part of a bond than its atom's symbol unless, carried on, it
       // meets the symbol first; or, missing the symbol, it meets one of the atom's own bonds within a bond length
       const reach = box ? boxDist(tip, box) : dist(tip, px[tgt]);
@@ -1455,7 +1451,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
         if (b.type === HBOND || b.atoms.some((x: number) => mol.atoms[x].hidden)) return;
         const a0 = px[b.atoms[0]], a1 = px[b.atoms[1]], dx = a1[0] - a0[0], dy = a1[1] - a0[1];
         const t = ((tip[0] - a0[0]) * dx + (tip[1] - a0[1]) * dy) / (dx * dx + dy * dy || 1);
-        if (t > 0.2 && t < 0.8) { const d = segDist(tip, a0, a1); if (d < nd) { nd = d; near = bi; } }
+        if (t > R.BOND_MIDDLE[0] && t < R.BOND_MIDDLE[1]) { const d = segDist(tip, a0, a1); if (d < nd) { nd = d; near = bi; } }
       });
       if (near >= 0 && nd < reach) {
         const sb = box ? rayBox(tip, u, box) : null, sl = raySeg(tip, u, px[mol.bonds[near].atoms[0]], px[mol.bonds[near].atoms[1]]);
@@ -1613,7 +1609,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
           const p: Pt = [meetAt[0] + r * L * Math.cos(ang), meetAt[1] + r * L * Math.sin(ang)];
           // inside the gap's band (check_rules electron_flow: 25-75 % along it, within 0.2 bond of its line)
           const t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (len * len), off = Math.abs((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / len;
-          if (t >= .28 && t <= .72 && off <= .17 * L) out.push({p, tag: `meet:${r}:${Math.round((ang * 180) / Math.PI)}`, t, tm: .5, ex: 0, pen: aim(p, side)});
+          if (t >= R.GAP_BAND[0] + .03 && t <= R.GAP_BAND[1] - .03 && off <= (R.GAP_BAND_OFF - .03) * L) out.push({p, tag: `meet:${r}:${Math.round((ang * 180) / Math.PI)}`, t, tm: .5, ex: 0, pen: aim(p, side)});
         }
         return out;
       }
@@ -1621,11 +1617,11 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
       if (bi < 0) { problems.push(`arrow ${req.id}: no bond between the atoms of its ${side === req.src ? 'start' : 'end'}`); return out; }
       // the middle of the visible line (a bond that stops at a letter), else the atom-to-atom middle
       const tm = lineMiddle(bi), span = lineSpan(bi);
-      // an end outside the middle half of the drawn line fails arrows_ends (BOND_END_OFF 0.25): it costs as much as ink a
+      // an end outside the middle of the drawn line fails arrows_ends (R.BOND_END_OFF): it costs as much as ink a
       // few px too close (hard), which passes; a short hook from a bond onto its own atom is exempt there and here
       const hookTail = side === req.src && req.snk.kind === 'atom' && side.atoms.includes(req.snk.atoms[0]);
       const hookHead = side === req.snk && req.src.kind === 'atom' && side.atoms.includes(req.src.atoms[0]);
-      const band = (t: number) => (!hookTail && !hookHead && Math.abs(t - tm) > 0.245 * span ? 1 : 0);
+      const band = (t: number) => (!hookTail && !hookHead && Math.abs(t - tm) > (R.BOND_END_OFF - 0.005) * span ? 1 : 0);
       // A standard-length bond between two labels has a short visible middle.
       // Keep a positive ink gap while allowing its arrow to read as that bond.
       if (atomBox(side.atoms[0]) && atomBox(side.atoms[1])) extras = [...extras, 0.02 * L, 0.04 * L];
@@ -1678,7 +1674,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
       let hookPre = 0;
       if (req.src.kind === 'bond' && e.atom !== undefined && req.src.atoms.includes(e.atom)) {
         const j = req.src.atoms.find((x) => x !== e.atom)!;
-        if (angleBetween(norm(sub2(px[j], px[e.atom])), norm(sub2(e.p, px[e.atom]))) > 70) hookPre += 2e5;
+        if (angleBetween(norm(sub2(px[j], px[e.atom])), norm(sub2(e.p, px[e.atom]))) > R.HOOK_DEV_MAX) hookPre += 2e5;
       }
       if (req.src.kind === 'bond' && req.snk.kind === 'atom' && req.src.atoms.includes(req.snk.atoms[0])) {
         const i = req.snk.atoms[0], j = req.src.atoms.find((x) => x !== i)!;
@@ -1702,7 +1698,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
         const pivotW = tight ? px[req.src.atoms.find((x) => req.snk.atoms.includes(x))!] : null;
         const sideW = (q: Pt) => (e.p[0] - s.p[0]) * (q[1] - s.p[1]) - (e.p[1] - s.p[1]) * (q[0] - s.p[0]);
         const wrongW = (pivotW && (midW[0] - halfW[0]) * (pivotW[0] - halfW[0]) + (midW[1] - halfW[1]) * (pivotW[1] - halfW[1]) > 0 ? 1e6 : 0)
-          + (localBond && sideW(midW) * sideW(localBond) > 0 ? 1e6 : 0) + (len > 2.0 * chord ? 2e5 : 0);
+          + (localBond && sideW(midW) * sideW(localBond) > 0 ? 1e6 : 0) + (len > R.ARC_RATIO_MAX * chord ? 2e5 : 0);
         if (bestFree && hookPre + wrongW > bestFree.cost + (seatField ? 100 : 0)) continue;
         const polys = arrowShapes(a, f, L) as number[][][];
         // the head is measured along its edges (a corner-only sample misses an edge lying on a bond)
@@ -1731,7 +1727,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
           }
           if (hits.length !== 1) continue;
           const {t, ang, x} = hits[0];
-          if (t < 0.25 || t > 0.75 || ang < 30 || textBoxes.some((b) => boxDist(x, b) < 2 * ctx.pt)) continue;
+          if (t < R.CROSS_END || t > 1 - R.CROSS_END || ang < R.CROSS_DEG || textBoxes.some((b) => boxDist(x, b) < R.CROSS_TEXT_PT * ctx.pt)) continue;
           crossAt.push({x, r: (2 / Math.sin((ang * Math.PI) / 180) + 2) * ctx.pt, p: ln.p, q: ln.q});
           crossCost += ln.hb ? 60 : 120;
         }
@@ -1885,17 +1881,18 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
         if (mateField && mateGap < 1) broken.push('touches its partner');
         if (!(req.electrons === 1 && req.src.kind === 'atom') && !matches(s.p, req.src) || !matches(e.p, req.snk))
           broken.push('end reads as another atom or bond');                                                 // arrows_ends
-        if (meetAt && dist(e.p, meetAt) > 0.15 * L) broken.push('fishhook heads apart');                    // electron_flow MEET_BONDS
+        if (meetAt && dist(e.p, meetAt) > R.MEET_BONDS * L) broken.push('fishhook heads apart');            // electron_flow
         if (s.fail || e.fail) broken.push('end off the middle of its bond');                              // arrows_ends
-        if (e.atom !== undefined && !ownHook && headDev > 45) broken.push('head beside its atom');        // _head_beside
+        if (e.atom !== undefined && !ownHook && headDev > R.HEAD_BESIDE_DEG) broken.push('head beside its atom'); // _head_beside
         if (e.atom !== undefined && !ownHook && headPoly) {                                               // _head_on_bond
           const lines = mol.bonds.map((b: any, bi: number) => (b.type !== HBOND && b.atoms.includes(e.atom) ? drawnLines(bi) : [])).flat();
           let g = 1e9;
-          for (let j = 0; j < headPoly.length && g >= 4.05; j++) {
+          const clearOwn = R.HEAD_BOND_PT * ctx.pt + 0.02;
+          for (let j = 0; j < headPoly.length && g >= clearOwn; j++) {
             const p = headPoly[j] as Pt, q = headPoly[(j + 1) % headPoly.length] as Pt, m = Math.max(1, Math.ceil(dist(p, q)));
             for (let k = 0; k <= m; k++) { const x: Pt = [p[0] + (q[0] - p[0]) * k / m, p[1] + (q[1] - p[1]) * k / m]; for (const [u, v] of lines) g = Math.min(g, segDist(x, u, v) - f.line / 2); }
           }
-          if (g < 4.05) broken.push('head on a bond of its atom');
+          if (g < clearOwn) broken.push('head on a bond of its atom');
         }
         if (e.atom !== undefined) {                                                         // _reads_as_bond (hooks too)
           // the head is nearer to the middle part (0.2-0.8) of a bond than to its atom's symbol (the vertex of a bare atom),
@@ -1906,7 +1903,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
             if (b.type === HBOND || b.atoms.some((x: number) => mol.atoms[x].hidden)) return;
             const a0 = px[b.atoms[0]], a1 = px[b.atoms[1]], dx = a1[0] - a0[0], dy = a1[1] - a0[1];
             const t = ((e.p[0] - a0[0]) * dx + (e.p[1] - a0[1]) * dy) / (dx * dx + dy * dy || 1);
-            if (t > 0.2 && t < 0.8) { const d = segDist(e.p, a0, a1); if (d < nd) { nd = d; near = bi; } }
+            if (t > R.BOND_MIDDLE[0] && t < R.BOND_MIDDLE[1]) { const d = segDist(e.p, a0, a1); if (d < nd) { nd = d; near = bi; } }
           });
           if (near >= 0 && nd < reach) {
             const sb = box ? rayBox(e.p, uHead, box) : null, sl = raySeg(e.p, uHead, px[mol.bonds[near].atoms[0]], px[mol.bonds[near].atoms[1]]);
@@ -1915,9 +1912,9 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
         }
         if (ownHook) {                                                                                    // HOOK_DEV_MAX
           const j = req.src.atoms.find((x) => x !== e.atom)!;
-          if (angleBetween(norm(sub2(px[j], px[e.atom!])), norm(sub2(e.p, px[e.atom!]))) > 70) broken.push('hook past its atom');
+          if (angleBetween(norm(sub2(px[j], px[e.atom!])), norm(sub2(e.p, px[e.atom!]))) > R.HOOK_DEV_MAX) broken.push('hook past its atom');
         }
-        if (len > 2.0 * chord) broken.push('a loop');                                                    // arrows_shape
+        if (len > R.ARC_RATIO_MAX * chord) broken.push('a loop');                                                    // arrows_shape
         const cost = broken.length * 2e5 + crossCost + inward + outward + hard + touchMate + facing + shallow + around + amb + aimDir + atBond + loop + s.pen + e.pen + soft * 20 + len * 0.04 + Math.max(0, wishLen - len) * 1.5 + Math.max(0, wishChord - chord) * 2.5 + Math.abs(bend) * 18 + (s.ex + e.ex) * 1.2 + (Math.abs(s.t - s.tm) + Math.abs(e.t - e.tm)) * T_OFF;
         const cand = {a, polys, cost, seat, worst, len, chord, s: s.tag, e: e.tag, hard, key, wrongSide: inward + outward, broken};
         if (!bestFree || cost < bestFree.cost) bestFree = cand;
@@ -2367,6 +2364,8 @@ function viewOf(m: any, refs: string[], numberReqs: NumberReq[], placedIds: stri
 
 // ---------------------------------------------------------------- main ---------
 (window as any).drawFigure = async (job: any) => {
+  if (!job.rules) throw new Error('job.rules missing: the page reads the rules the checks judge from rules.py (octet_draw.py build_job)');
+  R = job.rules;
   const T: Record<string, number> = {}, tAll = now();
   const mol = parse(job.doc);
   restoreTsHydrogens(mol);

@@ -30,30 +30,31 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import svg_geometry as co  # noqa: E402
+from rules import RULES  # noqa: E402  (the limits below that the drawing page aims at too)
 import stereochemistry as stereo  # noqa: E402
 sys.path.insert(1, str(Path(__file__).resolve().parent / "octet"))
 from octet_draw import delocalized_ring, ring_side  # noqa: E402  (the backend's ring choice for 1.5 bonds)
 
 ANGLE_TOL = 10.0               # degrees from 120 (chains) and from the four-bond layout
 LENGTH_TOL_PT = 0.3            # a standard bond may differ this much from style.bond_length_pt
-STRETCH_MAX = 1.2              # a bond a short local curved arrow sits on may grow to this many standard lengths
+STRETCH_MAX = RULES['STRETCH_MAX'] # a bond a short local curved arrow sits on may grow to this many standard lengths
 LINE_SHOW, LINE_DOT = 0.6, 0.25  # two-label bonds (bond lengths): line shown after lengthening; below LINE_DOT a line reads as a dot (adapter.ts)
 CIRCLE_TOL_PT = 0.15           # outer diameter of a charge circle against the default
 CIRCLE_RATIO = 0.34            # Octet: circle radius (center line) = 0.34 x label size
 CHARGE_GAP_MAX_PT = 3.0        # a circle this close (or closer) to its own symbol letter is next to it
-CHARGE_CLEAR_PT = 0.5          # a circle keeps this much from other ink, arrows and other atoms' text
-LETTER_CLEAR_PT = 5.0          # a circle keeps this much from another atom's letters and bonds, the letters of two
+CHARGE_CLEAR_PT = RULES['CHARGE_CLEAR_PT'] # a circle keeps this much from other ink, arrows and other atoms' text
+LETTER_CLEAR_PT = RULES['LETTER_CLEAR_PT'] # a circle keeps this much from another atom's letters and bonds, the letters of two
                                # atoms that are not bonded (nor bonded to one atom) keep this much apart, and an atom's letters keep this much from
                                # the bonds of its molecule that end neither at it nor at an atom bonded to it (closer ones
                                # look touching)
-CIRCLE_OWN_OVERLAP_PT = 0.5    # a circle may reach this far into its own letter's glyph box (the box's corners are
+CIRCLE_OWN_OVERLAP_PT = RULES['CIRCLE_OWN_OVERLAP_PT'] # a circle may reach this far into its own letter's glyph box (the box's corners are
                                # empty for round letters such as O); deeper, it covers the letter
 NUMBER_CLEAR_PT = 1.2          # an atom number keeps this much white from bonds, arrows, circles and other texts (glyph ink
                                # to ink, measured exactly here; place numbers with a little more room)
 NUMBER_OWN_MARGIN_PT = 1.5     # the nearest other atom / number / circle is at least this much farther than the own atom
 NUMBER_LETTER_CLEAR_PT = 3.0   # no other atom's letters closer than this to a number (not between two labels)
 SIZE_TOL_PT = 0.05
-ARC_RATIO_MAX = 2.0            # a curved arrow's length / the distance between its ends (half circle 1.57; 220 degrees 2.0)
+ARC_RATIO_MAX = RULES['ARC_RATIO_MAX'] # a curved arrow's length / the distance between its ends (half circle 1.57; 220 degrees 2.0)
 ARC_RATIO_MIN = 1.06   # a curved arrow at least this long for the distance between its ends (an arc bulging 0.15 of it)
 COLUMN_ANGLE_TOL = 2.0         # degrees from vertical for reaction arrows joining panels in one column
 FONT_TOL = 0.01                # text widths of the drawing font against Arial's (measured: Liberation Sans 1.000, the
@@ -811,9 +812,9 @@ def _arrow_pivot(f, aid):
     return next(iter(shared)) if len(shared) == 1 and max(len(a), len(b)) == 2 else None
 
 
-CROSS_DEG = 30          # a curved arrow's body may cross the line of a bond or a hydrogen bond at this angle or more,
-CROSS_END = 0.25        # through the middle of the line (this fraction of it from either atom), with no letter within
-CROSS_TEXT_PT = 2.0     # this of the crossing; plain lines only (a wedge, hash or wavy bond is never crossed)
+CROSS_DEG = RULES['CROSS_DEG'] # a curved arrow's body may cross the line of a bond or a hydrogen bond at this angle or more,
+CROSS_END = RULES['CROSS_END'] # through the middle of the line (this fraction of it from either atom), with no letter within
+CROSS_TEXT_PT = RULES['CROSS_TEXT_PT'] # this of the crossing; plain lines only (a wedge, hash or wavy bond is never crossed)
 
 
 def _seg_cross(u, v, p, q):
@@ -1250,11 +1251,11 @@ def det_column_arrows(f):
     return out
 
 
-HEAD_BOND_PT = 1.0    # pt: a head at an atom stays this clear of that atom's own bonds
-HEAD_BESIDE_DEG = 45  # degrees: a head at an atom points within this of the middle of its symbol
-HOOK_DEV_MAX = 70     # degrees: a bond's electrons onto its own atom reach it within this of the bond's direction
-BOND_END_OFF = 0.25   # an arrow's tail or head at a bond lies within this (fraction of the drawn line) of its middle
-MEET_BONDS = 0.15     # the tips of the two fishhooks of one forming bond end within this (bond lengths) of each other
+HEAD_BOND_PT = RULES['HEAD_BOND_PT'] # pt: a head at an atom stays this clear of that atom's own bonds
+HEAD_BESIDE_DEG = RULES['HEAD_BESIDE_DEG'] # degrees: a head at an atom points within this of the middle of its symbol
+HOOK_DEV_MAX = RULES['HOOK_DEV_MAX'] # degrees: a bond's electrons onto its own atom reach it within this of the bond's direction
+BOND_END_OFF = RULES['BOND_END_OFF']  # an arrow's tail or head at a bond lies within this (fraction of the drawn line) of its middle
+MEET_BONDS = RULES['MEET_BONDS'] # the tips of the two fishhooks of one forming bond end within this (bond lengths) of each other
 HEAD_AIM_DEG = 90     # an arrow head that stops HEAD_AIM_REACH_PT or more from the symbol it ends at points within
 HEAD_AIM_REACH_PT = 3.5   # this of the symbol's middle (a nearer head may arrive from the side)
 HEAD_REACH_PT = 5.0   # an arrow head ends within this of the symbol of the atom it points at
@@ -1306,7 +1307,7 @@ def _bond_reading(f, pt):
         pa, pb = f.xy(b['a']), f.xy(b['b'])
         dx, dy = pb[0] - pa[0], pb[1] - pa[1]
         t = ((pt[0] - pa[0]) * dx + (pt[1] - pa[1]) * dy) / (dx * dx + dy * dy or 1)
-        if 0.2 < t < 0.8:
+        if RULES['BOND_MIDDLE'][0] < t < RULES['BOND_MIDDLE'][1]:
             d = co.dist_pt_seg(pt[0], pt[1], pa[0], pa[1], pb[0], pb[1])
             if d < bd:
                 best, bd = (b['a'], b['b']), d
@@ -2590,7 +2591,7 @@ def det_charge_open(f):
             continue
         dirs = [angle_of(f.xy(ref), f.xy(n)) for n in f.nbrs[ref] if not f.atoms[n].get('hidden_h')]
         degree = angle_of(f.xy(ref), c['center'])
-        if dirs and min(adiff(degree, d) for d in dirs) < 25:
+        if dirs and min(adiff(degree, d) for d in dirs) < RULES['CHARGE_OPEN_DEG']:
             out.append('%s: charge is in a bond direction instead of an open sector' % ref)
         if c['kind'] != 'circle':
             signs = [p for p in f.report['pieces'].get(ref, []) if re.match(r'^\d*[+−–-]$', p['text']) and p['box']]
@@ -2910,7 +2911,8 @@ def det_electron_flow(f):
             else:
                 dx, dy = b[0] - a[0], b[1] - a[1]
                 t = ((end[0] - a[0]) * dx + (end[1] - a[1]) * dy) / max(dx * dx + dy * dy, 1e-8)
-                if not .25 <= t <= .75 or co.dist_pt_seg(end[0], end[1], a[0], a[1], b[0], b[1]) > .2 * f.bond_pt:
+                if not RULES['GAP_BAND'][0] <= t <= RULES['GAP_BAND'][1] \
+                        or co.dist_pt_seg(end[0], end[1], a[0], a[1], b[0], b[1]) > RULES['GAP_BAND_OFF'] * f.bond_pt:
                     out.append('%s: arrow head is outside the forming-bond gap' % c['id'])
     # the two fishhooks of one forming bond point at one point
     heads = collections.defaultdict(list)
@@ -2928,7 +2930,7 @@ def det_electron_flow(f):
     return out
 
 
-ARROW_CLEAR_BOND = 0.035       # arrows_clear: bond lengths; an arrow this close to ink that is not its own start or end reads as
+ARROW_CLEAR_BOND = RULES['ARROW_CLEAR_BOND'] # arrows_clear: bond lengths; an arrow this close to ink that is not its own start or end reads as
                                # touching it (0.5 pt at the ACS bond length 14.4 pt)
 
 
@@ -3431,7 +3433,7 @@ def det_figure_style(f):
 
 def det_species_gap(f):
     """Two species of a panel closer than half a bond length of white; the ends of a hydrogen bond are exempt."""
-    limit = 0.5 * f.bond_pt
+    limit = RULES['SPECIES_GAP_BONDS'] * f.bond_pt
     groups = collections.defaultdict(list)
     def add(ref, shape):
         if ref in f.atoms:
