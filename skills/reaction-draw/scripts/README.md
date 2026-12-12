@@ -129,7 +129,7 @@ python draw_figure.py INPUT.json --out DIR
 python draw_figure.py A.json B.json C.json --out DIR --versions
 ```
 
-Only when the user asks to fix the failed checks (SKILL.md step 3) or for several versions, `--versions` draws each input file at the same time in `DIR/<file name>` (`DIR/A`, `DIR/B`, `DIR/C`); its `FIX` lines also carry the layout edits that a single drawing leaves out. The last line, `BEST: …`, names a passing version with the fewest `WARNING` lines, or else the one with the fewest `FIX` lines; the exit status is that version's.
+Use `--versions` only when the user asks to fix the failed checks (SKILL.md step 3) or for several versions. It draws each input file at the same time in `DIR/<file name>` (`DIR/A`, `DIR/B`, `DIR/C`), and its `FIX` lines also carry the layout edits that a single drawing leaves out. The last line, `BEST: …`, names a passing version with the fewest `WARNING` lines, or else the one with the fewest `FIX` lines; the exit status is that version's.
 
 - Exit `0`: All checks pass.
 - Exit `1`: One or more checks fail.

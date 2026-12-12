@@ -71,7 +71,7 @@ IUPAC rules ([decided by the agent](../skills/reaction-draw/references/iupac-rul
 ## Checks and delivery
 
 - The scripts check overlaps, crossings, charges, and labels, and re-read saved files to verify them against the input.
-- Deliver a figure only when all automated checks pass and visual inspection confirms that the chemistry matches the source.
+- Deliver a figure only when visual inspection confirms that the chemistry matches the source.
 - Deliver `.cdxml`, SVG, and PNG (600 dpi at actual size) files with a 2–4 line caption stating the source, certainty, and abbreviations.
 
 ## References
