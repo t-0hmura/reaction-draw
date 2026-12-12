@@ -290,6 +290,7 @@ def retry_placements(resolved, out, fig, result, draw, draw_args, stats):
             # Leave 0.5 pt for the glyph-box change on save/reload. Check thresholds
             # stay unchanged; only the failed drawing's placement search is wider.
             options['ownMarginPx'] = 8.5
+            options['ownHMinPx'] = 16
         if flag == 'repairArrows':
             if 'overlap_arrow_arrow' in failed:
                 options['reverseCurved'] = True
@@ -407,7 +408,7 @@ def _pair_moves(fig, result):
             if _more_crossings(resolved, fig):
                 continue
             options = {'repairArrows': True, 'repairCharges': repair, 'repairNumbers': repair, 'ownMarginPx': 8.5,
-                       'reverseCurved': 'overlap_arrow_arrow' in result['failed'], 'fixedCurved': fixed,
+                       'ownHMinPx': 16, 'reverseCurved': 'overlap_arrow_arrow' in result['failed'], 'fixedCurved': fixed,
                        'fixedNumbers': fixed_numbers}
             yield resolved, options, 'axial lone pair for %s: rigid move of %s (%+g deg, offset %.3f/%.3f bonds)' % (
                 aid, sid, degree, sx, sy), int(abs(degree) in (5, 10))
@@ -499,6 +500,7 @@ def _layout_moves(spec, fig, result):
     options = _repair_options(fig, result)
     if not set(result['failed']).intersection({'arrows_ends', 'arrows_shape'}):
         options['ownMarginPx'] = 8.5
+        options['ownHMinPx'] = 16
     for resolved in layout_repair.candidates(spec, result, fig):
         yield resolved, options, 'automatic layout search', 0
 
@@ -1261,7 +1263,7 @@ def _number_round(out, fig, cur_fig, cur, cur_job, draw_args, stats, wrap):
             atoms[kept['ref']]['native_align'] = kept.get('align')
             if kept.get('charge_angle') is not None:
                 atoms[kept['ref']]['charge_angle'] = kept['charge_angle']
-    options = {'repairNumbers': True, 'ownMarginPx': 8.5, 'fixedCurved': _fixed_curved(saved, lambda i: True),
+    options = {'repairNumbers': True, 'ownMarginPx': 8.5, 'ownHMinPx': 16, 'fixedCurved': _fixed_curved(saved, lambda i: True),
                'fixedNumbers': {n['ref']: n for n in saved.get('numbers', []) if n['ref'] not in atoms_named}}
     if STRETCH_AT:
         options['stretchAt'] = {'refs': sorted(STRETCH_AT), 'ratio': max(STRETCH_AT.values())}

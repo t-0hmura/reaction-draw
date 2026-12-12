@@ -2218,7 +2218,10 @@ function placeNumbers(mol: any, ctx: Ctx, job: any, curvedPolys: number[][][], d
   // px (4.03 px = 1 pt), between the number's glyph ink and the rest: own gap at least 6 and about 8; the nearest other
   // atom, number or circle at least 6.5 (1.6 pt) farther than the own atom; other atoms' letters at least 12.5 (3.1 pt)
   // away, 27 wished
-  const OWN_MIN = 6, OWN_WISH = 8, OWN_MARGIN = opts.ownMarginPx ?? 6.5, LETTER_MIN = 12.5, LETTER_CLEAR = 27;
+  // the H written with its own atom at least 14 (3.5 pt): check_rules.py measures it from the number's box, about 1 px
+  // nearer than the glyph ink; a redraw after a failed number check asks for more
+  const OWN_MIN = 6, OWN_WISH = 8, OWN_MARGIN = opts.ownMarginPx ?? 6.5, LETTER_MIN = 12.5, LETTER_CLEAR = 27,
+    OWN_H_MIN = opts.ownHMinPx ?? 14;
   const rows: any[] = [], problems: string[] = [];
   const symOf = (i: number) => {
     // the element's own letter first (the C of a CH2 centred on its atom, whose point lies under the H), then the nearest
@@ -2226,8 +2229,18 @@ function placeNumbers(mol: any, ctx: Ctx, job: any, curvedPolys: number[][][], d
     const ps = pcs[i].filter((p) => !p.sign).sort((x, y) => own(x) - own(y) || boxDist(px[i], x.box) - boxDist(px[i], y.box));
     if (!ps.length) return null;
     const sym = ps[0].box, symInk = ps[0].ink, tails = ps.slice(1).map((p) => p.box);
-    const dir = tails.length ? Math.sign(tails.reduce((s, t) => s + (t[0] + t[2]) / 2, 0) / tails.length - (sym[0] + sym[2]) / 2) : 0;
-    return {sym, symInk, tails, dir};
+    let dir = tails.length ? Math.sign(tails.reduce((s, t) => s + (t[0] + t[2]) / 2, 0) / tails.length - (sym[0] + sym[2]) / 2) : 0, vdir = 0;
+    // the side of the written H, from the H itself (an H2 under the symbol reaches right with its 2): beside the symbol
+    // (dir), else above or below it (vdir, -1 above)
+    const h = ps.slice(1).find((p) => p.text === 'H');
+    if (h) {
+      const hx = (h.box[0] + h.box[2]) / 2, hy = (h.box[1] + h.box[3]) / 2;
+      dir = hx > sym[2] ? 1 : hx < sym[0] ? -1 : 0;
+      vdir = dir ? 0 : hy < sym[1] ? -1 : hy > sym[3] ? 1 : 0;
+    }
+    // the H written with the atom and its count: a number close beside them reads as the H's (H4, 2H)
+    const hInks = ps.slice(1).filter((p) => /^(H|\d+)$/.test(p.text)).map((p) => p.ink);
+    return {sym, symInk, tails, dir, vdir, hInks};
   };
   // what each number needs: its atom, size, the free sectors around its atom (between its bonds, the rest of its label, its marks)
   const preps: any[] = [];
@@ -2286,12 +2299,16 @@ function placeNumbers(mol: any, ctx: Ctx, job: any, curvedPolys: number[][][], d
       for (const b of put) nearestOther = Math.min(nearestOther, gapB(b));
       // another atom's charge circle is kept clear (clearance above) but does not take the number: it is not an atom
       const assoc = own + OWN_MARGIN > nearestOther ? 150 + (own + OWN_MARGIN - nearestOther) * 5 : 0;
-      // never between two labels: the letters of every other atom stay LETTER_MIN away (a rule), LETTER_CLEAR if there is room
-      const between = (nearestLetter < LETTER_MIN ? 150 + (LETTER_MIN - nearestLetter) * 5 : 0) + (nearestLetter < LETTER_CLEAR ? ((LETTER_CLEAR - nearestLetter) / 4) ** 2 * 0.6 : 0);
-      // on the side of the symbol: not past it toward the rest of the label (after the H3 of CH3)
+      // never between two labels: the letters of every other atom stay LETTER_MIN away (a rule), LETTER_CLEAR if there is
+      // room; the H written with its own atom and its count OWN_H_MIN away (a rule)
+      const ownH = si && si.hInks.length ? Math.min(...si.hInks.map(gapB)) : 1e9;
+      const between = (nearestLetter < LETTER_MIN ? 150 + (LETTER_MIN - nearestLetter) * 5 : 0) + (nearestLetter < LETTER_CLEAR ? ((LETTER_CLEAR - nearestLetter) / 4) ** 2 * 0.6 : 0)
+        + (ownH < OWN_H_MIN ? 150 + (OWN_H_MIN - ownH) * 5 : 0);
+      // on the side of the symbol: not past it toward the rest of the label (after the H3 of CH3, above the H over a C)
       // (judged at the middle of the glyphs' ink, as check_rules.py does, with 1 px to spare)
-      const ix = (box[0] + box[2]) / 2;
-      const side = si && si.tails.length && ((si.dir > 0 && ix > si.sym[2] - 1) || (si.dir < 0 && ix < si.sym[0] + 1)) ? 300 : 0;
+      const ix = (box[0] + box[2]) / 2, iy = (box[1] + box[3]) / 2;
+      const side = si && si.tails.length && ((si.dir > 0 && ix > si.sym[2] - 1) || (si.dir < 0 && ix < si.sym[0] + 1)
+        || (si.vdir < 0 && iy < si.sym[1] + 1) || (si.vdir > 0 && iy > si.sym[3] - 1)) ? 300 : 0;
       const ownTerm = si ? (own < OWN_MIN ? 100 + (OWN_MIN - own) * 50 : ((own - OWN_WISH) / 4) ** 2 * 0.6) : 0;
       const cost = ang + rad + clr + lineHit + assoc + between + side + ownTerm;
       const terms = {angle: r2(ang), radius: r2(rad), clearance: r2(clr), line_box: lineHit, ownership: r2(assoc), between_labels: r2(between), symbol_side: side, own_gap: r2(ownTerm)};

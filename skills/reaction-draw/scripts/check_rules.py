@@ -53,7 +53,7 @@ CIRCLE_OWN_OVERLAP_PT = RULES['CIRCLE_OWN_OVERLAP_PT'] # a circle may reach this
 NUMBER_CLEAR_PT = 1.2          # an atom number keeps this much white from bonds, arrows, circles and other texts (glyph ink
                                # to ink, measured exactly here; place numbers with a little more room)
 NUMBER_OWN_MARGIN_PT = 1.5     # the nearest other atom / number / circle is at least this much farther than the own atom
-NUMBER_LETTER_CLEAR_PT = 3.0   # no other atom's letters closer than this to a number (not between two labels)
+NUMBER_LETTER_CLEAR_PT = 3.0   # no other atom's letters, nor the H written with its own, closer than this to a number (not between two labels)
 SIZE_TOL_PT = 0.05
 ARC_RATIO_MAX = RULES['ARC_RATIO_MAX'] # a curved arrow's length / the distance between its ends (half circle 1.57; 220 degrees 2.0)
 ARC_RATIO_MIN = 1.06   # a curved arrow at least this long for the distance between its ends (an arc bulging 0.15 of it)
@@ -1897,14 +1897,28 @@ def det_number_place(f, rows=None):
         sym = f.symbol_box(ref)
         p = f.xy(ref)
         own = box_gap(box, sym) if sym is not None else pt_box_gap(p, box)
-        # (a) on the side of the symbol: not past the symbol letter on the side of the hydrogens
-        tail = _tail_box(f.label_box(ref), sym)
+        # (a) on the side of the symbol: not past the symbol letter on the side of the hydrogens (beside it, or above or
+        # below it; the side taken from the written H itself when there is one, as an H2 under the symbol reaches right)
+        cy = (box[1] + box[3]) / 2.0
+        hs = [p['box'] for p in f.report['pieces'].get(ref) or [] if sym is not None and p['text'] == 'H' and p['box'] != sym]
         side_ok = True
-        if tail is not None:
-            if tail[0] >= sym[2] - 0.01 and cx > sym[2]:
-                side_ok = False
-            if tail[2] <= sym[0] + 0.01 and cx < sym[0]:
-                side_ok = False
+        if hs:
+            hx, hy = (hs[0][0] + hs[0][2]) / 2.0, (hs[0][1] + hs[0][3]) / 2.0
+            if hx > sym[2]:
+                side_ok = not cx > sym[2]
+            elif hx < sym[0]:
+                side_ok = not cx < sym[0]
+            elif hy < sym[1]:
+                side_ok = not cy < sym[1]
+            elif hy > sym[3]:
+                side_ok = not cy > sym[3]
+        else:
+            tail = _tail_box(f.label_box(ref), sym)
+            if tail is not None:
+                if tail[0] >= sym[2] - 0.01 and cx > sym[2]:
+                    side_ok = False
+                if tail[2] <= sym[0] + 0.01 and cx < sym[0]:
+                    side_ok = False
         # (b) clearly nearest to its own atom (other atoms by the glyphs of their labels, or their points)
         others = [(f.gap_to_atom(box, x), 'atom %s' % x) for x in f.atoms if x != ref]
         others += [(box_gap(box, m['box']), 'number of %s' % m['ref']) for m in numbers if m is not n]
@@ -1913,10 +1927,13 @@ def det_number_place(f, rows=None):
         margin = og - own
         # (c) not between labels: no other atom's letters close by
         letters = min([box_gap(box, b) for x in f.atoms if x != ref and f.labeled(x) for b in f.label_parts(x)] or [99.0])
+        # (d) not beside the H written with its own atom: it would read as the H's count (H4, 2H)
+        own_h = min([box_gap(box, p['box']) for p in f.report['pieces'].get(ref) or []
+                     if sym is not None and p['box'] != sym and re.fullmatch(r'H|\d+', p['text'])] or [99.0])
         if rows is not None:
             rows.append({'number': n['text'], 'ref': ref, 'own_gap_pt': round(own, 2), 'nearest_other': ow,
                          'nearest_other_gap_pt': round(og, 2), 'margin_pt': round(margin, 2), 'other_letters_pt': round(letters, 2),
-                         'symbol_side': side_ok})
+                         'own_h_pt': round(own_h, 2), 'symbol_side': side_ok})
         if not side_ok:
             out.append('number %r of %s is past its symbol, on the side of its hydrogens (%r)' % (n['text'], ref, f.atoms[ref]['label']))
         if margin < 0:
@@ -1927,6 +1944,8 @@ def det_number_place(f, rows=None):
                 n['text'], ref, ow, og, own, NUMBER_OWN_MARGIN_PT))
         if letters < NUMBER_LETTER_CLEAR_PT:
             out.append('number %r of %s is %.1f pt from another atom\'s letters (between two labels)' % (n['text'], ref, letters))
+        if own_h < NUMBER_LETTER_CLEAR_PT:
+            out.append('number %r of %s is %.1f pt from the H written with its atom (reads as the H\'s count)' % (n['text'], ref, own_h))
     return out
 
 
