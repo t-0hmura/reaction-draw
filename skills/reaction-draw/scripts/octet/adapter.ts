@@ -129,13 +129,16 @@ function renderPartialBonds(mol: any, f: any, measure: any, scale: number) {
   const d = nativeRender(mol, f, measure, scale), remove = new Set<number>();
   const dashed = (mol.annotations ?? []).some((a: any) => a.keyword === 'figure-drawing' && JSON.parse(a.content).partial_bonds === 'dashed');
   const marks: {poly: Pt[]; color: string | undefined; alpha: number}[] = [];
+  type Stroke = {k: number; lo: number; hi: number};
+  const lines: {p: Pt; ux: number; uy: number; offset: number; rows: Stroke[]; start: number; end: number}[] = [];
+  const corners = new Map<number, {point: Pt; trim: () => void}[]>();
   mol.bonds.forEach((b: any, bi: number) => {
     if (b.display !== 'dashed' || ![1, 2].includes(b.type)) return;
     const p: Pt = [mol.atoms[b.atoms[0]].location[0] * scale, -mol.atoms[b.atoms[0]].location[1] * scale];
     const q: Pt = [mol.atoms[b.atoms[1]].location[0] * scale, -mol.atoms[b.atoms[1]].location[1] * scale];
     const length = dist(p, q), ux = (q[0] - p[0]) / length, uy = (q[1] - p[1]) / length;
     const offset = b.type === 2 ? (d.sides[bi] || 1) * f.spacing : 0;
-    const rows: {k: number; lo: number; hi: number; off: number}[] = [];
+    const rows: Stroke[] = [];
     d.polygons.forEach((poly: number[][], k: number) => {
       if (poly.length !== 4) return;
       const along = poly.map(([x, y]) => (x - p[0]) * ux + (y - p[1]) * uy);
@@ -143,17 +146,33 @@ function renderPartialBonds(mol: any, f: any, measure: any, scale: number) {
       const lo = Math.min(...along), hi = Math.max(...along), off = across.reduce((a, v) => a + v, 0) / 4;
       if (lo < -0.1 || hi > length + 0.1 || hi - lo > f.hash * 0.65 || hi - lo < f.line * 1.1
           || Math.abs(Math.max(...across) - Math.min(...across) - f.line) > 0.1 || Math.abs(off - offset) > 0.1) return;
-      rows.push({k, lo, hi, off});
+      rows.push({k, lo, hi});
     });
-    if (!rows.length || (dashed && rows.length !== 2)) return;
-    // Clipping at a label or a ring corner can leave only two dashes. Fit three
-    // inside the same span, with a gap at least as long as each dash.
+    if (!rows.length) return;
     const start = Math.min(...rows.map((r) => r.lo)), end = Math.max(...rows.map((r) => r.hi));
-    const width = dashed ? Math.min(rows[0].hi - rows[0].lo, (end - start) / 5) : f.line;
+    const line = {p, ux, uy, offset, rows, start, end};
+    lines.push(line);
+    // Two inner dashed lines can end at the same corner. Leave one line width
+    // on each side of that corner without shortening the solid bonds.
+    if (b.type === 2) b.atoms.forEach((atom: number, i: number) => {
+      const a = i ? end : start;
+      const point: Pt = [p[0] + a * ux - offset * uy, p[1] + a * uy + offset * ux];
+      const trim = () => { if (i) line.end = end - f.line; else line.start = start + f.line; };
+      const other = corners.get(atom) ?? [];
+      for (const prev of other) if (dist(point, prev.point) < f.line) { trim(); prev.trim(); }
+      other.push({point, trim});
+      corners.set(atom, other);
+    });
+  });
+  for (const {p, ux, uy, offset, rows, start, end} of lines) {
+    if (dashed && rows.length !== 2 && !rows.some((r) => r.lo < start || r.hi > end)) continue;
+    // Fit at least three marks into the clipped span, keeping their gaps visible.
+    const n = Math.max(3, rows.length);
+    const width = dashed ? Math.min(rows[0].hi - rows[0].lo, (end - start) / (2 * n - 1)) : f.line;
     const lo = start + width / 2, hi = end - width / 2;
-    if (hi < lo) return;
+    if (hi < lo) continue;
     rows.forEach((r) => remove.add(r.k));
-    const count = dashed ? 3 : Math.max(3, Math.round((hi - lo) / (f.hash / 2)) + 1);
+    const count = dashed ? n : Math.max(3, Math.round((hi - lo) / (f.hash / 2)) + 1);
     for (let k = 0; k < count; k++) {
       const a = lo + (hi - lo) * k / (count - 1), c: Pt = [p[0] + a * ux - offset * uy, p[1] + a * uy + offset * ux];
       const poly: Pt[] = dashed
@@ -162,7 +181,7 @@ function renderPartialBonds(mol: any, f: any, measure: any, scale: number) {
         : Array.from({length: 20}, (_, j) => [c[0] + f.line / 2 * Math.cos(-2 * Math.PI * j / 20), c[1] + f.line / 2 * Math.sin(-2 * Math.PI * j / 20)] as Pt);
       marks.push({poly, color: d.colours[rows[0].k], alpha: d.alphas[rows[0].k]});
     }
-  });
+  }
   if (!remove.size) return d;
   return {...d, polygons: [...d.polygons.filter((_, k) => !remove.has(k)), ...marks.map((x) => x.poly)],
     colours: [...d.colours.filter((_, k) => !remove.has(k)), ...marks.map((x) => x.color)],

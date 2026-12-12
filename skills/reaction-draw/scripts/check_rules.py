@@ -2375,6 +2375,7 @@ def _inner_side(f, b):
 
 def det_delocalized_bonds(f):
     out = []
+    corners = collections.defaultdict(list)
     for b in f.bonds:
         if b.get('style') != '1.5':
             continue
@@ -2385,6 +2386,11 @@ def det_delocalized_bonds(f):
         if len(solid) != 1 or (solid and solid[0][1] - solid[0][0] < .4 * f.bond_pt):
             bad.append('missing continuous solid line on the bond axis')
         if dashed:
+            for ref in (b['a'], b['b']):
+                for other, marks in corners[ref]:
+                    if any(shape_clear(r[4], s[4]) <= 0 for r in dashed for s in marks):
+                        bad.append('second line touches the dashed line to %s at %s' % (other, ref))
+                corners[ref].append((b['b'] if ref == b['a'] else b['a'], dashed))
             spacing = f.bond_pt * float(f.style['double_spacing'])
             side = _inner_side(f, b)
             if any(abs(abs(r[2]) - spacing) > .25 or r[3] > float(f.style['line_width_pt']) + .2 for r in dashed):
