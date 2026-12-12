@@ -443,9 +443,91 @@ def load_spec(path):
     problems, _ = inspect_spec(data)
     if problems:
         raise SpecError(problems)
-    spec = load_spec_v2(data, path)
+    spec = _separate_partners(load_spec_v2(data, path), path)
     spec['drawing'] = drawing_options(data.get('drawing'))
     return spec
+
+
+def _separate_partners(spec, path):
+    """Give independent molecules written together their own places in a hydrogen-bond network.
+    Work from the validated input. Keep true intramolecular contacts, map numbers and number labels."""
+    groups = {s['id'] for s in spec['species'] if s.get('intra_hbonds') and '.' in s['smiles']}
+    if not groups or spec['colors'] or any(r.get('from_pt') or r.get('to_pt') for r in spec['reaction_arrows']):
+        return spec
+    import copy
+    data = copy.deepcopy(spec['raw'])
+    iupac_features.prepare_hydrogens(spec)
+    owner, drawn = {}, {}
+    for panel, normalized in zip(data['panels'], spec['panels']):
+        pid = normalized['id']
+        if any(panel.get(k) for k in ('boxes', 'plus', 'eta', 'pseudobonds', 'angle_exceptions', 'polyhedron')) or any(
+                s.get('near') for s in panel['species']):
+            continue
+        taken = set(normalized['species'])
+        separate = []
+        for s in panel['species']:
+            key = s['id']
+            sid = pid + '.' + key
+            if sid not in groups or set(s) - {'id', 'smiles', 'cut', 'show', 'abbrev', 'residue', 'label', 'keep_h'}:
+                separate.append(s)
+                continue
+            try:
+                parts = [(smi, [a['map'] for a in parse_smiles(smi)['atoms']]) for smi in s['smiles'].split('.')]
+            except SpecError:             # a ring closure spanning the dot
+                separate.append(s)
+                continue
+            if not all(maps for _, maps in parts):
+                separate.append(s)
+                continue
+            # Use a folded donor H just as for an expanded NH, never one involved in a transfer.
+            graph = spec['species_by_id'][sid]['graph']
+            for bond in graph['bonds']:
+                a, b = (graph['atoms'][bond[k]] for k in ('a', 'b'))
+                if a['symbol'] == 'H':
+                    a, b = b, a
+                if b.get('hidden_h') and a['symbol'] not in ('*', 'C', 'H'):
+                    drawn.setdefault((pid, key, a['map']), []).append(b['map'])
+            for index, (smi, maps) in enumerate(parts):
+                name = key if index == 0 else '%s_%s' % (key, maps[0])
+                while index and name in taken:
+                    name += '_'
+                taken.add(name)
+                part = {'id': name, 'smiles': smi}
+                for k in ('cut', 'show', 'keep_h'):
+                    if s.get(k):
+                        part[k] = [m for m in s[k] if int(m) in maps]
+                for k in ('abbrev', 'residue', 'label'):
+                    if s.get(k):
+                        part[k] = {m: v for m, v in s[k].items() if int(m) in maps}
+                owner.update({(sid, m): pid + '.' + name for m in maps})
+                separate.append(part)
+        _start_at_hydrogen([panel], drawn)
+        panel['species'] = separate
+
+        def redirect(text):
+            if isinstance(text, list):
+                return [redirect(x) for x in text]
+            match = _REF.fullmatch(str(text).strip())
+            if not match:
+                return text
+            sid = (match['panel'] or pid) + '.' + match['species']
+            new = owner.get((sid, int(match['a'])))
+            return new.split('.', 1)[1] + ':' + text.split(':', 1)[1] if new else text
+        for arrow in panel.get('arrows') or []:
+            for k in ('from', 'to'):
+                arrow[k] = redirect(arrow[k])
+        for k in ('hbonds', 'lone_pairs'):
+            if k in panel:
+                panel[k] = redirect(panel[k])
+        for item in panel.get('texts') or []:
+            if 'near' in item:
+                item['near'] = redirect(item['near'])
+    if not owner:
+        return spec
+    data.pop('numbers', None)
+    separated = load_spec_v2(data, path)
+    separated['number_of'] = {(owner.get((sid, m), sid), m): text for (sid, m), text in spec['number_of'].items()}
+    return separated
 
 
 # ------------------------------------------------------------------------------------------ spec
@@ -541,11 +623,16 @@ def hbond_hydrogens(data):
             if keep:
                 sp['smiles'] = text + smiles[pos:]
                 sp['keep_h'] = list(sp.get('keep_h') or []) + keep
+    _start_at_hydrogen(out['panels'], drawn)
+    return out
+
+
+def _start_at_hydrogen(panels, drawn):
     def is_h(p, end):
         sp = next((x for x in p.get('species') or [] if isinstance(x, dict) and x.get('id') == end[1]), None)
         t = re.search(r'\[(\d*)([A-Za-z*][a-z]?)[^\]]*:%d\]' % end[2], sp.get('smiles') or '') if sp else None
         return bool(t) and t.group(2) == 'H'
-    for p in out['panels']:
+    for p in panels:
         used = {}
         bonds = p.get('hbonds') if isinstance(p, dict) and isinstance(p.get('hbonds'), list) else []
         for pair in bonds:
@@ -568,7 +655,6 @@ def hbond_hydrogens(data):
             used.setdefault(ends[k], set()).add(free[0])
             text = str(pair[k])
             pair[k] = text[:text.rindex(':') + 1] + str(free[0])
-    return out
 
 
 def stereo_hydrogens(data):
