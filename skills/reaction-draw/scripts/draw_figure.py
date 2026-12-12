@@ -539,6 +539,39 @@ def _pair_panel(pair):
     return next(iter(pair)).split('.', 1)[0]
 
 
+def _separate_products(fig, result, job):
+    """After labels and charges have settled, move a whole unconnected molecule by the measured shortfall.
+    Keep panels with arrows, hydrogen bonds or other position-dependent marks in the layout search."""
+    import layout
+    resolved, options = job or (fig.resolved, {})
+    moves = {}
+    for finding in result['checks']['species_gap']['findings']:
+        if finding.kind != 'species gap':
+            continue
+        a, b = finding.atoms
+        sid = fig.atoms[b]['species']
+        if sid == fig.atoms[a]['species']:
+            continue
+        panel = next(p for p in resolved['panels'] if p['id'] == sid.split('.', 1)[0])
+        if any(panel.get(k) for k in ('curved', 'hbonds', 'boxes', 'texts', 'eta', 'pseudobonds')):
+            continue
+        dx, dy = (v - u for u, v in zip(fig.xy(a), fig.xy(b)))
+        length = math.hypot(dx, dy)
+        if length:
+            moves[sid] = (dx / length, dy / length, layout.SPECIES_GAP - finding.value / fig.bond_pt)
+    if not moves:
+        return
+    for margin in GAP_MARGINS:
+        candidate = copy.deepcopy(resolved)
+        for panel in candidate['panels']:
+            for atom in panel['atoms']:
+                if atom['species'] in moves:
+                    ux, uy, short = moves[atom['species']]
+                    atom['x'] += ux * (short + margin)
+                    atom['y'] += uy * (short + margin)
+        yield candidate, options
+
+
 def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
     """The layout the figure is drawn with, chosen from candidates drawn side by side only to be checked
     (octet_draw.score), when the first drawing (in out, without PNGs) fails a check its layout can change
@@ -711,6 +744,13 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
         if short:
             SHORT_HOOKS.update(short)
             cur_notes = cur_notes + [_hook_note(short)]
+    if cur['failed'] == ['species_gap'] and DRAW_BUDGET['left'] > 0:
+        jobs = list(_separate_products(cur_fig, cur, cur_job))
+        for k, (cand, checked, _) in enumerate(_score([(r, wrap(o)) for r, o in jobs], out, fig, draw_args, stats)):
+            if checked and checked['ok'] and not _more_signals(cur, checked) and not _tighter(cur, checked):
+                cur_fig, cur, cur_job = cand, checked, jobs[k]
+                cur_notes.append('independent molecules moved apart by the remaining gap after label placement')
+                break
     put(kept)
     if cur_job is None:
         octet_draw.make_pngs(out, check_rules.load_state(out)['resolved'], **draw_args)
