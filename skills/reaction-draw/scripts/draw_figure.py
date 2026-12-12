@@ -316,37 +316,10 @@ def retry_placements(resolved, out, fig, result, draw, draw_args, stats):
             return all(after[n] <= before[n] for n in before) and any(after[n] < before[n] for n in failed)
         jobs, sides = [(retry_resolved, options)], [None]
         if flag == 'repairNumbers':
-            # a numbered atom whose label writes H (CH2) may need its H on another side to leave the number a seat:
-            # each other side is drawn beside the plain retry, and the one with the fewest findings is kept
-            bonds, bonds_of = {}, {}
-            for p in fig.resolved['panels']:
-                for b in p['bonds']:
-                    for r, q in ((b['a'], b['b']), (b['b'], b['a'])):
-                        bonds[r] = bonds.get(r, 0) + 1
-                        bonds_of.setdefault(r, []).append(q)
-            numbered = {n['ref'] for n in saved.get('numbers', [])}
-            for kept in saved.get('atoms', []):
-                ref = kept['ref']
-                if ref in numbered and kept.get('h') and kept.get('align') and ref in atoms_named:
-                    for align in ('left', 'right', 'above', 'below') if bonds.get(ref, 0) >= 2 else ('left', 'right'):
-                        if align != kept['align']:
-                            variant = copy.deepcopy(retry_resolved)
-                            next(a for p in variant['panels'] for a in p['atoms'] if a['ref'] == ref)['native_align'] = align
-                            jobs.append((variant, options))
-                            sides.append((ref, align))
-            # its bonds grown (as far as a local arrow's bond may grow), so that its neighbours, their marks and its own
-            # marks stand farther off and leave the number a seat
-            # (the arrows and numbers of its panel are placed again around the moved atoms)
-            for ref in sorted(numbered):
-                if bonds.get(ref) and ref in atoms_named:
-                    pid = ref.split('.', 1)[0]
-                    mine = {c['id'] for p in fig.resolved['panels'] if p['id'] == pid for c in p['curved']}
-                    for ratio in (1.1, 1.2):
-                        jobs.append((retry_resolved, dict(
-                            options, stretchAt={'refs': sorted(set(STRETCH_AT) | {ref}), 'ratio': ratio},
-                            fixedCurved={k: v for k, v in options['fixedCurved'].items() if k not in mine},
-                            fixedNumbers={k: v for k, v in options['fixedNumbers'].items() if not k.startswith(pid + '.')})))
-                        sides.append(('stretch', ref, ratio))
+            if fig is NUMBERS_TRIED['fig']:          # the first layout drew these candidates for this drawing
+                continue
+            more, more_sides = _number_variants(fig, saved, retry_resolved, options, atoms_named)
+            jobs, sides = jobs + more, sides + more_sides
         def choose(drawn):          # the candidate with the fewest findings among those better than the drawing
             scored = [(sum(_counts(checked).values()), k) for k, (_, checked, error) in enumerate(drawn)
                       if error is None and better(checked)]
@@ -441,6 +414,7 @@ def _pair_moves(fig, result):
 HOOK_SEATS = {'on': False}     # a kept drawing of this run needed hookSeats (two arrows touched): later retries keep it
 LABEL_ALIGNS = {}              # the side of an atom's written H that a kept drawing chose for its number: later retries keep it
 STRETCH_AT = {}                # a numbered atom whose bonds a kept drawing grew for its number: later retries keep them grown
+NUMBERS_TRIED = {'fig': None}  # the drawing the first layout returned after drawing its number seats: not drawn again
 ROOM_GROWN = []                # bonds the first layout grew to give crowded marks room [(atom, atom, moving atom, ratio)]:
                                # every later drawing keeps them grown
 
@@ -545,7 +519,8 @@ def _pair_panel(pair):
 def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
     """The layout the figure is drawn with, chosen from candidates drawn side by side only to be checked
     (octet_draw.score), when the first drawing (in out, without PNGs) fails a check its layout can change
-    (SETTLE_CHECKS) or an arrow's best route breaks a rule (a route signal).
+    (SETTLE_CHECKS) or a number check, an arrow's best route breaks a rule (a route signal), or marks of one molecule
+    stand closer than ROOM_PT.
 
     Round 1: settle's next layouts of the panels the failed findings and the route signals name (ranks 1-3, then 4-7
     for a panel still failing a check) and more white between two molecules closer than half a bond (GAP_MARGINS).
@@ -554,9 +529,10 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
     layout can change still fails (SETTLE_CHECKS, or one of the layout search): SECOND_SIZE candidates taken in turn
     from the layout search and a molecule moved rigidly; the best by figure_key (a tilt off the 30-degree grid after the others) when better than the kept
     one.  A candidate adds no finding to a protected check, brings no two molecules closer and brings in no route signal
-    of another arrow; one of round 2 also brings no more arrows close to other ink (_more_signals).  Last, while marks of
-    one molecule stand closer than ROOM_PT, bonds grown to part them (_room_round; ROOM_DRAWS for a figure that passes,
-    else within the budget).  The kept layout is drawn into out once with its PNGs; settle.CHOICE, settle.PAIR_EXTRA and
+    of another arrow; one of round 2 also brings no more arrows close to other ink (_more_signals).  Then a number the
+    kept drawing fails gets its seats (_number_round), and last, while marks of one molecule stand closer than ROOM_PT,
+    bonds grown to part them (_room_round; ROOM_DRAWS for a figure that passes, else within the budget).  A number or
+    crowded marks alone start these two only.  The kept layout is drawn into out once with its PNGs; settle.CHOICE, settle.PAIR_EXTRA and
     ROOM_GROWN keep it for the later stages.
     wrap(options): the options the drawing adds.  Returns (figure, checks, notes)."""
     import layout
@@ -567,7 +543,8 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
     stats['signals_before'] = [list(s[:2]) for s in result.get('signals') or []]
     routes = [s[1] for s in result.get('signals') or [] if s[0] == 'route']
     layout_failed = set(result['failed']) & set(SETTLE_CHECKS)
-    if not (layout_failed or routes or _crowded(fig)):
+    numbers = set(result['failed']) & {'number_place', 'number_clear'}
+    if not (layout_failed or routes or numbers or _crowded(fig)):
         octet_draw.make_pngs(out, check_rules.load_state(out)['resolved'], **draw_args)
         return fig, result, notes
     fig.saved = check_rules.load_state(out)['reload']
@@ -669,7 +646,7 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
                     and not _closer(base, best[4]):
                 kept = best[0]
                 cur_fig, cur, cur_job, cur_notes = best[3], best[4], (best[1], options), [best[2]]
-    for _ in range(SECOND_ROUNDS):
+    for _ in range(SECOND_ROUNDS if layout_failed or routes else 0):     # (a number or crowded marks alone: none)
         if not (_retryable(cur) and set(cur['failed']) & (set(SETTLE_CHECKS) | layout_repair.KINDS)) \
                 or DRAW_BUDGET['left'] <= 0:
             break
@@ -690,6 +667,10 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
             break
         cur_fig, cur, cur_job = best[1], best[2], best[3]
         cur_notes = cur_notes + [best[4]]
+    tried = None
+    if set(cur['failed']) & {'number_place', 'number_clear'}:
+        cur_fig, cur, cur_job, seated = _number_round(out, fig, cur_fig, cur, cur_job, draw_args, stats, wrap)
+        cur_notes, tried = cur_notes + seated, cur_fig
     budget = None
     if cur['ok']:                      # a figure that passes scores its room candidates apart from the budget
         budget, DRAW_BUDGET['left'] = DRAW_BUDGET['left'], ROOM_DRAWS
@@ -703,9 +684,11 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
     put(kept)
     if cur_job is None:
         octet_draw.make_pngs(out, check_rules.load_state(out)['resolved'], **draw_args)
+        NUMBERS_TRIED['fig'] = fig if tried is not None else None
         return fig, result, notes + cur_notes
     draw(cur_job[0], out, options=cur_job[1], **draw_args)
     drawn = check_rules.load_figure(out)
+    NUMBERS_TRIED['fig'] = drawn if tried is not None and tried is cur_fig else None
     known = set(fig.resolved.get('notes', []))
     notes += cur_notes + [n for n in cur_job[0].get('notes', []) if n not in known]
     return drawn, check_rules.run_checks(drawn), notes
@@ -1200,6 +1183,81 @@ def retry_texts(out, fig, result, draw, draw_args, stats):
         repr(n) for n in sorted(names))]
 
 
+def _number_variants(fig, saved, resolved, options, atoms_named):
+    """Number seats beside the plain retry (resolved, options with repairNumbers) for the numbered atoms atoms_named:
+    a numbered atom whose label writes H (CH2) with its H on each other side, then its bonds grown to 1.1 and 1.2
+    standard lengths (as far as a local arrow's bond may grow), so that its neighbours, their marks and its own marks
+    stand farther off (the arrows and numbers of its panel placed again around the moved atoms).  Returns (jobs, sides):
+    sides (atom, align) or ('stretch', atom, ratio)."""
+    import copy
+    jobs, sides = [], []
+    bonds = collections.Counter(r for p in fig.resolved['panels'] for b in p['bonds'] for r in (b['a'], b['b']))
+    numbered = {n['ref'] for n in saved.get('numbers', [])}
+    for kept in saved.get('atoms', []):
+        ref = kept['ref']
+        if ref in numbered and kept.get('h') and kept.get('align') and ref in atoms_named:
+            for align in ('left', 'right', 'above', 'below') if bonds.get(ref, 0) >= 2 else ('left', 'right'):
+                if align != kept['align']:
+                    variant = copy.deepcopy(resolved)
+                    next(a for p in variant['panels'] for a in p['atoms'] if a['ref'] == ref)['native_align'] = align
+                    jobs.append((variant, options))
+                    sides.append((ref, align))
+    for ref in sorted(numbered):
+        if bonds.get(ref) and ref in atoms_named:
+            pid = ref.split('.', 1)[0]
+            mine = {c['id'] for p in fig.resolved['panels'] if p['id'] == pid for c in p['curved']}
+            for ratio in (1.1, 1.2):
+                jobs.append((resolved, dict(
+                    options, stretchAt={'refs': sorted(set(STRETCH_AT) | {ref}), 'ratio': ratio},
+                    fixedCurved={k: v for k, v in options['fixedCurved'].items() if k not in mine},
+                    fixedNumbers={k: v for k, v in options['fixedNumbers'].items() if not k.startswith(pid + '.')})))
+                sides.append(('stretch', ref, ratio))
+    return jobs, sides
+
+
+def _number_round(out, fig, cur_fig, cur, cur_job, draw_args, stats, wrap):
+    """A number the kept drawing cur_fig fails (number_place, number_clear): its seat searched again, with the H of its
+    atom on another side, and with its atom's bonds grown (_number_variants), scored side by side; the candidate with
+    the fewest findings among those better than cur (no detector gains one, a failed one loses one; then the earlier) is
+    kept, and LABEL_ALIGNS or STRETCH_AT keep its side or growth.  Returns (figure, checks, job, notes)."""
+    import copy
+    failed = [n for n in ('number_place', 'number_clear') if n in cur['failed']]
+    if not failed or DRAW_BUDGET['left'] <= 0:
+        return cur_fig, cur, cur_job, []
+    saved = cur_fig.saved
+    atoms_named = {r for n in failed for x in cur['checks'][n]['findings'] for r in x.atoms}
+    resolved = copy.deepcopy(cur_fig.resolved)
+    atoms = {a['ref']: a for p in resolved['panels'] for a in p['atoms']}
+    for kept in saved.get('atoms', []):
+        if kept['ref'] in atoms:
+            atoms[kept['ref']]['native_align'] = kept.get('align')
+            if kept.get('charge_angle') is not None:
+                atoms[kept['ref']]['charge_angle'] = kept['charge_angle']
+    options = {'repairNumbers': True, 'ownMarginPx': 8.5, 'fixedCurved': _fixed_curved(saved, lambda i: True),
+               'fixedNumbers': {n['ref']: n for n in saved.get('numbers', []) if n['ref'] not in atoms_named}}
+    if STRETCH_AT:
+        options['stretchAt'] = {'refs': sorted(STRETCH_AT), 'ratio': max(STRETCH_AT.values())}
+    more, more_sides = _number_variants(cur_fig, saved, resolved, options, atoms_named)
+    jobs, sides = [(resolved, options)] + more, [None] + more_sides
+    found = _score([(r, wrap(o)) for r, o in jobs], out, fig, draw_args, stats)
+    before = _counts(cur)
+    scored = [(sum(_counts(ch).values()), k) for k, (_, ch, error) in enumerate(found) if error is None and ch is not None
+              and all(_counts(ch).get(n, 0) <= before[n] for n in before) and any(_counts(ch)[n] < before[n] for n in failed)]
+    if not scored:
+        return cur_fig, cur, cur_job, ['number seats in the first layout (%s): no candidate gave fewer findings'
+                                       % ', '.join(failed)]
+    k = min(scored)[1]
+    side = sides[k]
+    if side and side[0] == 'stretch':
+        STRETCH_AT[side[1]] = side[2]
+    elif side:
+        LABEL_ALIGNS[side[0]] = side[1]
+    return found[k][0], found[k][1], jobs[k], ['number seats in the first layout (%s): %s; findings %d -> %d' % (
+        ', '.join(failed), 'bonds of %s grown to %.1f' % side[1:] if side and side[0] == 'stretch'
+        else 'H of %s drawn %s' % side if side else 'placed again', sum(before[n] for n in failed),
+        sum(_counts(found[k][1])[n] for n in failed))]
+
+
 def _room_choose(fig, result, found):
     """The scored room candidate (found: [(figure, checks, error)]) with the least shortfall among those with no
     detector gaining a finding, no stereo finding, no two molecules or arrows coming closer, no route signal the kept
@@ -1259,6 +1317,8 @@ def _room_round(out, fig, cur_fig, cur, cur_job, draw_args, stats, wrap):
             break
         tried.update(sign(grown + o[2]) for o in batch)
         jobs = [_room_job(cur_fig, cur_fig.saved, grown + choice) for _, _, choice in batch]
+        if STRETCH_AT:                 # a number seat's growth stays
+            jobs = [(r, dict(o, stretchAt={'refs': sorted(STRETCH_AT), 'ratio': max(STRETCH_AT.values())})) for r, o in jobs]
         found = _score([(r, wrap(o)) for r, o in jobs], out, fig, draw_args, stats)
         stats['room_draws'] = stats.get('room_draws', 0) + len(found)
         k = _room_choose(cur_fig, cur, found)
@@ -1515,6 +1575,7 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
     LABEL_ALIGNS.clear()
     STRETCH_AT.clear()
     ROOM_GROWN.clear()
+    NUMBERS_TRIED['fig'] = None
     retry_counts = {stage: {'draws': 0} for stage in ('first_layout', 'retry_placements')}
     DRAW_BUDGET['left'] = MAX_RETRY_DRAWS
     preflight = check_rules.run_checks(check_rules.Figure(resolved, {}, {}, None), input_only=True)
@@ -1558,13 +1619,19 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
                                              retry_counts['first_layout'])
             notes.extend(laid)
             resolved = fig.resolved
-            if ROOM_GROWN:                   # the later drawings keep the bonds the first layout grew
-                roomless = draw
-                def draw(resolved, dest, options=None, _plain=roomless, **kw):
-                    if not (options or {}).get('stretchBonds'):
-                        options = dict(options or {}, stretchBonds=[{'a': u, 'b': v, 'move': m, 'ratio': r}
-                                                                    for u, v, m, r in ROOM_GROWN])
-                    return _plain(resolved, dest, options=options, **kw)
+            kept_plain = draw            # the later drawings keep what the kept drawings chose (H sides, grown bonds)
+            def draw(resolved, dest, options=None, _plain=kept_plain, **kw):
+                if LABEL_ALIGNS:
+                    resolved = copy.deepcopy(resolved)
+                    for a in (a for p in resolved['panels'] for a in p['atoms']):
+                        if a['ref'] in LABEL_ALIGNS and 'native_align' not in a:
+                            a['native_align'] = LABEL_ALIGNS[a['ref']]
+                if STRETCH_AT and not (options or {}).get('stretchAt'):
+                    options = dict(options or {}, stretchAt={'refs': sorted(STRETCH_AT), 'ratio': max(STRETCH_AT.values())})
+                if ROOM_GROWN and not (options or {}).get('stretchBonds'):
+                    options = dict(options or {}, stretchBonds=[{'a': u, 'b': v, 'move': m, 'ratio': r}
+                                                                for u, v, m, r in ROOM_GROWN])
+                return _plain(resolved, dest, options=options, **kw)
         # the verdict of the first layout, before the fixes of arrows, numbers, texts and bond lengths
         first_drawing = {'failed': list(result['failed']),
                          'findings': {n: result['checks'][n]['findings'] for n in result['failed']},
@@ -1594,16 +1661,6 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
             retry_args = {'png_width': png_width, 'dpi': dpi, 'octet_dir': octet_dir,
                           'node_modules': node_modules, 'browser_cmd': browser_cmd}
             numbers_only = set(result['failed']) <= {'number_place', 'number_clear'}
-            unaligned = draw
-            def draw(resolved, dest, options=None, **kw):
-                if LABEL_ALIGNS:
-                    resolved = copy.deepcopy(resolved)
-                    for a in (a for p in resolved['panels'] for a in p['atoms']):
-                        if a['ref'] in LABEL_ALIGNS and 'native_align' not in a:
-                            a['native_align'] = LABEL_ALIGNS[a['ref']]
-                if STRETCH_AT and not (options or {}).get('stretchAt'):
-                    options = dict(options or {}, stretchAt={'refs': sorted(STRETCH_AT), 'ratio': max(STRETCH_AT.values())})
-                return unaligned(resolved, dest, options=options, **kw)
             try:
                 # Resolve saved arrow/number placement before trying molecular motions.
                 start = fig
