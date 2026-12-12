@@ -640,6 +640,51 @@ def _stereo_drawn(mol, pos):
     return _cip_double_bonds(m)
 
 
+def _text_sign(a):
+    """Whether an atom writes its charge as superscript text whatever the input asks: a charge of two or more (Zn2+), or
+    a charged radical."""
+    q = int(a.get('charge') or 0)
+    return bool(q) and not a.get('dummy') and (abs(q) >= 2 or bool(a.get('radical')))
+
+
+def sign_seat(a, dirs):
+    """How Octet seats the charge sign of atom a whose bonds point along dirs (degrees), as signSpot places it: 0 when
+    a raised seat after or before the label is 30 degrees or more off every bond; 1 when both are taken and the sign
+    goes out along the middle of the widest gap between the bonds (the one nearest the upper right among equal ones),
+    which points above the horizontal; 2 when that middle points more than 15 degrees below it, where the sign reads
+    as a subscript (Zn with 2+ at its lower right).  Octet also counts the far ink of the label in that last choice,
+    so a 1 may still drop."""
+    if not dirs:
+        return 0
+    size = 10.0 / 14.4                     # the label size against the bond, ACS
+    cap = 0.716 * size
+    q = int(a.get('charge') or 0)
+    vx = sum(math.cos(math.radians(d)) for d in dirs)
+    vy = sum(math.sin(math.radians(d)) for d in dirs)
+    rtl = vx > 1e-6 and not abs(vy) > abs(vx) * math.tan(math.radians(70))
+    sym, sign = a['symbol'], ('%d' % abs(q) if abs(q) > 1 else '') + ('+' if q > 0 else '-')
+    first, whole, w = text_width(sym[0], 10.0), text_width(sym, 10.0), 0.75 * text_width(sign, 10.0)
+    lo, hi = (first / 2.0 - whole, first / 2.0) if rtl else (-first / 2.0, -first / 2.0 + whole)
+    up = -cap / 2.0 + 0.33 * size + 0.75 * cap / 2.0
+    if any(all(adiff(seat, d) >= 30.0 for d in dirs) for seat in (ang(hi + w / 2.0, -up), ang(lo - w / 2.0, -up))):
+        return 0
+    ds = sorted(d % 360.0 for d in dirs)
+    best = None
+    for k, d in enumerate(ds):
+        span = (ds[k + 1] if k + 1 < len(ds) else ds[0] + 360.0) - d
+        mid = (d + span / 2.0) % 360.0
+        key = (-round(span, 6), adiff(mid, 45.0))
+        if best is None or key < best[0]:
+            best = (key, mid)
+    return 2 if math.sin(math.radians(best[1])) < -0.25 else 1
+
+
+def _sign_seats(mol, pos):
+    """The sum of sign_seat over the atoms of mol (pos: {index: (x, y)}, y down) that write their charge as text."""
+    return sum(sign_seat(a, [ang(pos[j][0] - pos[i][0], pos[j][1] - pos[i][1]) for j in mol.adj[i] if j in pos])
+               for i, a in enumerate(mol.atoms) if i in pos and mol.adj[i] and _text_sign(a))
+
+
 def depict(sp, force_rdkit=False, chain=False):
     """Shape of one species in its own frame: {map: (x, y)} (bond length 1.0, y down) and the main chain (maps).  chain:
     an open chain drawn as a zigzag even with a hydrogen bond inside it (Layout.fit_intra_hbonds)."""
@@ -652,6 +697,7 @@ def depict(sp, force_rdkit=False, chain=False):
                               and not any(i in ring_atoms for i in mol.polymer_path()))
     if (not mol.ring_bonds or poly_pendant_rings) and (not intra or chain):
         want = _stereo_wanted(mol)
+        signed = any(_text_sign(a) and mol.adj[i] for i, a in enumerate(mol.atoms))
         best = None
         for phase in (1, -1):
             cis = set()
@@ -668,6 +714,8 @@ def depict(sp, force_rdkit=False, chain=False):
                     if a in path and b in path:
                         cis ^= {e}
             score = sum(pos[j][1] for i in path for j in mol.adj[i] if j not in path and not mol.is_h[j])
+            if signed:              # the way round that leaves a charge sign its raised seat, as iupac_positions sets it
+                score += 1000.0 * _sign_seats(mol, iupac_positions(mol, pos))
             if best is None or score < best[0] - 1e-6:
                 best = (score, pos, path)
         _, pos, path = best
@@ -736,7 +784,7 @@ def depict(sp, force_rdkit=False, chain=False):
                 # Polymer SRUs run left-to-right on the 30-degree lattice (keeping rings level).
                 cand = (0 if w[0] > 0 else 1, round(tilt / 15.0), up, rot, mirror)
             else:
-                cand = (round(tilt / 30.0), up, rot, mirror)
+                cand = (_sign_seats(mol, p), round(tilt / 30.0), up, rot, mirror)
             if best is None or cand < best[0]:
                 best = (cand, p)
     pos = best[1]
@@ -2594,6 +2642,8 @@ class Layout(object):
             other = '%s.%s' % (pid, key)
             if other != sid and other not in self.xy and self.reference(other):
                 others += [p for p, _ in self.points_of(self.reference(other), self.xy[self.reference(other)])]
+        mol = self.mol[sid]
+        sign_at = mol.atoms[mol.idx[r]] if _text_sign(mol.atoms[mol.idx[r]]) else None
         best = None
         for perm in (p for cs in cand_sets for p in itertools.permutations(cs, len(free))):
             cost = 0.0
@@ -2608,6 +2658,8 @@ class Layout(object):
                         cost += 200.0 * (0.9 - d)
             alld = dict(zip(fixed, fdirs))
             alld.update(dirs)
+            if sign_at is not None and len(alld) == len(mol.nb_maps(r)):
+                cost += 1000.0 * sign_seat(sign_at, list(alld.values()))    # the turn that leaves the sign a raised seat
             for ar in panel['arrows']:
                 ends = [e for e in (ar['from'], ar['to']) if e['sid'] == sid and e['atom2'] is not None and r in (e['atom'], e['atom2'])]
                 if len(ends) == 2:
@@ -3131,6 +3183,8 @@ class Layout(object):
         self.iupac_hbond_spacing()
         from layout_repair import untangle_letters     # a molecule's letters against its own letters and bonds
         untangle_letters(self)
+        from layout_repair import raise_signs          # a charge sign the bonds would push below its symbol
+        raise_signs(self)
         from layout_repair import seat_satellites     # residues held only by hydrogen bonds, where a dotted line crosses
         seat_satellites(self)
         from settle import settle      # one score for every panel decides the last places

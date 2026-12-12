@@ -2439,10 +2439,34 @@ function crossingDots(mol: any, d: any, cls: string[], arrows: any[], f: any): S
   return skip;
 }
 
-function paint(mol: any, ctx: Ctx) {
+// A number written after its atom's symbol (the 3 of O3, a caption that moves with the atom) reads with the symbol as
+// one label: the dots of the atom's own hydrogen bonds stop a label margin short of it, as they stop short of the symbol.
+// numbered: the label-number captions (indices into mol.captions) with their atoms.
+function labelNumberDots(mol: any, d: any, cls: string[], ctx: Ctx, arrows: any[], numbered: {caption: number; atom: number}[]): Set<number> {
+  const skip = new Set<number>();
+  if (!numbered.length) return skip;
+  const px = atomPxOf(mol), hw = ctx.f.line / 2;
+  const boxOf = new Map(placed(mol, d, ctx, arrows).map((c: any) => [c.id, c.box as Box]));
+  for (const t of numbered) {
+    const box = boxOf.get(mol.captions?.[t.caption]?.id);
+    if (!box) continue;
+    for (const b of mol.bonds) {
+      if (b.type !== HBOND || !b.atoms.includes(t.atom)) continue;
+      const p = px[b.atoms[0]], q = px[b.atoms[1]];
+      d.polygons.forEach((poly: number[][], k: number) => {
+        if (cls[k] === 'hbond' && poly.every(([x, y]) => segDist([x, y], p, q) <= hw + 0.5)
+          && poly.some((v) => boxDist(v as Pt, box) <= ctx.f.margin)) skip.add(k);
+      });
+    }
+  }
+  return skip;
+}
+
+function paint(mol: any, ctx: Ctx, numbered: {caption: number; atom: number}[] = []) {
   const {style, f, pt, measure, capWidth} = ctx;
   const d = render(mol, f, measure, L), cls = classify(mol, d, ctx), arrows = fittedArrows(mol, ctx);
   const gapDots = crossingDots(mol, d, cls, arrows, f);
+  labelNumberDots(mol, d, cls, ctx, arrows, numbered).forEach((k) => gapDots.add(k));
   const canvas = document.querySelector('svg')! as SVGSVGElement;
   canvas.replaceChildren();
   for (const a of ['width', 'height', 'viewBox']) canvas.removeAttribute(a);
@@ -2608,7 +2632,8 @@ function viewOf(m: any, refs: string[], numberReqs: NumberReq[], placedIds: stri
   const cdxmlText = fitChemDrawPages(oct.slice(0, oct.lastIndexOf('<!--Octet 1 ')));     // Octet's toCdxml output: what a .cdxml holds
   T.save_reload = now() - t;
   t = now();
-  const {d, cls, canvas, g, bounds} = paint(M, ctx);
+  const {d, cls, canvas, g, bounds} = paint(M, ctx, ((job.attached ?? []) as {caption: number; atom: number}[])
+    .filter((t) => job.captionRoles?.[t.caption] === 'label_number'));
   const svg = exportSvg(canvas, bounds, pt, names);
   T.draw_export = now() - t;
 

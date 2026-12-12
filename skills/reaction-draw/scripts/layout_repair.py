@@ -1697,6 +1697,49 @@ def _turned_from_earlier(lay, sid, xy):
     return 1.0 if mirrored else deg / 180.0
 
 
+def raise_signs(lay):
+    """Layout.run, after untangle_letters: an atom that writes its charge as text (Zn2+) and whose bonds leave Octet no
+    raised seat for the sign, so that the sign may drop below the symbol and read as a subscript (layout.sign_seat), has
+    its other branches mirrored about one of its bonds, which keeps the bond angles; the mirror kept is the one that
+    seats the sign best (a raised seat, then a gap above) without a letter shortfall or a worse geometry, a ring
+    mirrored against the step before or a lone wedge, moving the fewest atoms."""
+    gap = rules.LETTER_CLEAR_PT / lay.style['bond_length_pt']
+    original = copy.deepcopy(lay.xy)
+    for sid in list(lay.xy):
+        if sid not in lay.mol or lay.sp[sid].get('intra_hbonds'):
+            continue
+        mol = lay.mol[sid]
+        for i, a in enumerate(mol.atoms):
+            xy = lay.xy[sid]
+            dirs = lambda pos: [layout.ang(pos[mol.map[j]][0] - pos[mol.map[i]][0], pos[mol.map[j]][1] - pos[mol.map[i]][1])
+                                for j in mol.adj[i]]
+            seat = layout.sign_seat(a, dirs(xy)) if layout._text_sign(a) and i not in mol.stereogenic else 0
+            if not seat:
+                continue
+            sides = {j: {mol.map[k] for k in mol.subtree(j, i)} for j in mol.adj[i] if frozenset((i, j)) not in mol.ring_bonds}
+            if len(sides) < len(mol.adj[i]) or any(sides[j] & sides[k] for j, k in itertools.combinations(sides, 2)):
+                continue                    # a ring through the atom: its branches do not mirror apart
+            before, geometry = _letter_shortfall(lay, sid, gap), _species_part(lay, sid)[0]
+            pairs = layout.wedge_pairs(mol, xy)
+            best = None
+            for j in mol.adj[i]:
+                moved = set().union(*(sides[k] for k in sides if k != j))
+                axis = layout.ang(xy[mol.map[j]][0] - xy[mol.map[i]][0], xy[mol.map[j]][1] - xy[mol.map[i]][1])
+                cand = _turn(xy, mol.map[i], moved, 0, mirror=True, axis=axis)
+                after = layout.sign_seat(a, dirs(cand))
+                if after >= seat or not _hand_shape_kept(lay, sid, cand, original) \
+                        or _ring_mirrored(lay, sid, xy, cand) or not pairs <= layout.wedge_pairs(mol, cand):
+                    continue
+                lay.xy[sid] = cand
+                ok = _letter_shortfall(lay, sid, gap) <= before + 1e-9 and _species_part(lay, sid)[0] <= geometry + 1e-9
+                lay.xy[sid] = xy
+                if ok and (best is None or (after, len(moved)) < best[0]):
+                    best = ((after, len(moved)), cand, '%s:%s mirrored about %s' % (sid, mol.map[i], mol.map[j]))
+            if best is not None:
+                lay.xy[sid] = best[1]
+                lay.notes.append('charge sign raised before the first drawing: %s' % best[2])
+
+
 def _ring_mirrored(lay, sid, old, new):
     """Whether a move of molecule sid from old to new mirrors a ring it carries against the same molecule in the
     nearest earlier panel: the moved atoms that are ring atoms there and here (bond orders aside, so a resonance form

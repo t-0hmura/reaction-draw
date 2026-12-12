@@ -11306,10 +11306,29 @@ function crossingDots(mol, d, cls, arrows, f) {
   }
   return skip;
 }
-function paint(mol, ctx) {
+function labelNumberDots(mol, d, cls, ctx, arrows, numbered) {
+  const skip = /* @__PURE__ */ new Set();
+  if (!numbered.length) return skip;
+  const px = atomPxOf(mol), hw = ctx.f.line / 2;
+  const boxOf3 = new Map(placed(mol, d, ctx, arrows).map((c) => [c.id, c.box]));
+  for (const t of numbered) {
+    const box = boxOf3.get(mol.captions?.[t.caption]?.id);
+    if (!box) continue;
+    for (const b of mol.bonds) {
+      if (b.type !== HBOND2 || !b.atoms.includes(t.atom)) continue;
+      const p = px[b.atoms[0]], q = px[b.atoms[1]];
+      d.polygons.forEach((poly, k) => {
+        if (cls[k] === "hbond" && poly.every(([x, y]) => segDist([x, y], p, q) <= hw + 0.5) && poly.some((v) => boxDist(v, box) <= ctx.f.margin)) skip.add(k);
+      });
+    }
+  }
+  return skip;
+}
+function paint(mol, ctx, numbered = []) {
   const { style, f, pt: pt2, measure, capWidth } = ctx;
   const d = render2(mol, f, measure, L), cls = classify(mol, d, ctx), arrows = fittedArrows(mol, ctx);
   const gapDots = crossingDots(mol, d, cls, arrows, f);
+  labelNumberDots(mol, d, cls, ctx, arrows, numbered).forEach((k) => gapDots.add(k));
   const canvas = document.querySelector("svg");
   canvas.replaceChildren();
   for (const a of ["width", "height", "viewBox"]) canvas.removeAttribute(a);
@@ -11490,7 +11509,7 @@ window.drawFigure = async (job) => {
   const cdxmlText = fitChemDrawPages(oct.slice(0, oct.lastIndexOf("<!--Octet 1 ")));
   T.save_reload = now() - t;
   t = now();
-  const { d, cls, canvas, g, bounds } = paint(M, ctx);
+  const { d, cls, canvas, g, bounds } = paint(M, ctx, (job.attached ?? []).filter((t2) => job.captionRoles?.[t2.caption] === "label_number"));
   const svg = exportSvg(canvas, bounds, pt2, names);
   T.draw_export = now() - t;
   t = now();

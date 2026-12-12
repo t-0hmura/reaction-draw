@@ -432,7 +432,7 @@ class Figure(object):
                                       'radius': _num(pair.get('radius_pt'), .09 * self.size), 'dots': [_pt(p) for p in pair.get('dots_pt', [])]})
         for c in rep.get('charges') or []:
             out['charges'].append({'ref': c.get('ref'), 'kind': c.get('kind'), 'center': _pt(c.get('center_pt')),
-                                   'outer_d': _num(c.get('outer_d_pt'))})
+                                   'outer_d': _num(c.get('outer_d_pt')), 'box': _box(c.get('box_pt')), 'text': c.get('text')})
         for t in rep.get('texts') or []:
             if t.get('role') == 'number':                        # numbers are read from "numbers"
                 continue
@@ -1851,6 +1851,11 @@ def det_ion_text(f):
                 out.append('%s: the charge %+d must be superscript text, not a circle' % (ref, a['charge']))
             elif kinds and 'text' not in kinds:
                 out.append('%s: the charge %+d is drawn as %s' % (ref, a['charge'], kinds))
+            # a sign wholly below the middle of its symbol reads as a subscript (Zn with 2+ at its lower right)
+            sym = f.symbol_box(ref) if a.get('label') else None
+            for c in by.get(ref, []):
+                if c['kind'] == 'text' and sym is not None and c.get('box') and c['box'][1] >= (sym[1] + sym[3]) / 2.0:
+                    out.append('%s: the charge %s sits below the middle of the symbol and reads as a subscript' % (ref, c.get('text') or '%+d' % a['charge']))
     return out
 
 
@@ -3793,6 +3798,7 @@ def repair_hints(f, name, findings):
                   'atom' if name == 'residue_codes' and 'side chain' in finding else
                   'draw the atom this abbreviation attaches through in the SMILES and abbreviate only the rest (an S '
                   'atom with the abbreviation CoA for SCoA)' if name == 'labels_drawn' and ' is drawn as ' in finding else
+                  NO_FIX if name == 'ion_text' and 'reads as a subscript' in finding else
                   actions.get(name, no_fix))
         action = action.replace('{move}', _spec_edit(f, refs or named))
         hints.append('%s: %s; %s. Action: %s.' % (name, '; '.join(dict.fromkeys(places)), finding, action))
