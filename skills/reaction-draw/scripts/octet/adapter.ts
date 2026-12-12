@@ -1131,11 +1131,23 @@ function hydrogenRoomShort(mol: any, ctx: Ctx, i: number): number {
   const field = new Field(pad(d.label[i], 8), {polys}), need = R.LETTER_CLEAR_PT * ctx.pt;
   return written.reduce((s: number, p: any) => s + Math.max(0, need - field.overBox(p.ink, 1)), 0);
 }
+// The directions (page degrees) of the hydrogen bonds atom i takes from a drawn H atom.
+function hbondHDirs(mol: any, i: number): number[] {
+  const px = atomPxOf(mol);
+  return mol.bonds.filter((b: any) => b.atoms.includes(i) && b.type === HBOND)
+    .map((b: any) => (b.atoms[0] === i ? b.atoms[1] : b.atoms[0]))
+    .filter((j: number) => mol.atoms[j].label === 'H' && !mol.atoms[j].hidden)
+    .map((j: number) => pageDeg(px[i], px[j]));
+}
 function placeFoldedHydrogens(mol: any, ctx: Ctx, job: any) {
   for (let i = 0; i < mol.atoms.length; i++) {
     const dotSeat = radicalSeat(mol, job, i);
     if (mol.atoms[i].hidden || (job.fixedLabelAligns ?? []).includes(i) || (!mol.bonds.some((b: any) => b.atoms.includes(i)) && dotSeat === null)) continue;
-    const stacked = ['above', 'below'].includes(mol.atoms[i].align) && !stackable(mol, i);
+    // the hydrogen bonds the atom takes from a drawn H: H written toward one read as H...H, so an atom with one may also
+    // write its H above or below its symbol (an atom that gives its own written H keeps them toward the bond: N-H...O)
+    const hbondDirs = hbondHDirs(mol, i);
+    const stackOk = stackable(mol, i) || hbondDirs.length > 0;
+    const stacked = ['above', 'below'].includes(mol.atoms[i].align) && !stackOk;
     if (!stacked && alignFree(mol, ctx, i)) continue;
     // written H on the reacting pair's seat count as H on bond ink; so do H written within 45 degrees of one of the
     // atom's drawn bonds, or toward one as one_label_bonds reads it (NH-C, H2N on the right of its bond): the heavy
@@ -1150,11 +1162,12 @@ function placeFoldedHydrogens(mol: any, ctx: Ctx, job: any) {
         // H written too near a bond of the molecule fail the checks as letters on a bond do
         + hydrogenRoomShort(mol, ctx, i) * 20000
         // H written on a drawn bond fails the checks and no later step moves it: it outweighs any contact of letters
-        + ((side !== undefined && bondDirs.some((b: number) => angDiff(side, b) < 45)) || hydrogenOnBond(mol, ctx, i) ? 1e6 : 0);
+        + ((side !== undefined && bondDirs.some((b: number) => angDiff(side, b) < 45)) || hydrogenOnBond(mol, ctx, i) ? 1e6 : 0)
+        + (side !== undefined && hbondDirs.some((b: number) => angDiff(side, b) < 46) ? 300000 : 0);
     };
     let best = stacked ? Infinity : cost(), chosen = mol.atoms[i].align;
     if (best < 1) continue;
-    for (const align of stackable(mol, i) ? ['left', 'right', 'above', 'below', 'centre'] : ['left', 'right', 'centre']) {
+    for (const align of stackOk ? ['left', 'right', 'above', 'below', 'centre'] : ['left', 'right', 'centre']) {
       mol.atoms[i].align = align;
       const value = cost();
       if (value < best) { best = value; chosen = align; }
@@ -1180,11 +1193,13 @@ function keepHydrogenSides(mol: any, ctx: Ctx, job: any) {
       if (!want) { want = side; first = i; continue; }
       const was = partners(first), now = partners(i);
       if (was.length && now.length && !now.some((m) => was.includes(m))) continue;
-      // only onto a side at least 60 degrees from each of its drawn bonds (the written H stand away from them)
-      // and never onto the seat of its reacting lone pair
+      // only onto a side at least 60 degrees from each of its drawn bonds (the written H stand away from them), never toward
+      // one of its hydrogen bonds (H...H), and never onto the seat of its reacting lone pair
       const px = atomPxOf(mol), toward = SIDE_DEG[want] ?? 0;
       if (mol.bonds.some((b: any) => b.atoms.includes(i) && b.type !== HBOND && !b.atoms.some((j: number) => mol.atoms[j].hidden)
-        && angDiff(pageDeg(px[i], px[b.atoms[0] === i ? b.atoms[1] : b.atoms[0]]), toward) < 60) || pairSeat(mol, job, i, ctx) === toward
+        && angDiff(pageDeg(px[i], px[b.atoms[0] === i ? b.atoms[1] : b.atoms[0]]), toward) < 60)
+        || hbondHDirs(mol, i).some((d: number) => angDiff(d, toward) < 46)
+        || pairSeat(mol, job, i, ctx) === toward
         || radicalSeat(mol, job, i) === toward) continue;
       // nor, within a bond, nearer the letters of another molecule than the side it leaves: the layout kept half a bond
       // of white beside the side the label had, and bonds still grow after this step (lengthenLabelBonds, a squeezed ring)
@@ -1608,7 +1623,10 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
     const retained = kept && !offMiddle(req.src, kept.from) && !offMiddle(req.snk, kept.to) && !besideHead(kept) && !tightHead(kept) ? kept : undefined;
     if (retained) {
       const arrow: any = {id: 900 + done.length, kind: req.electrons === 1 ? 'fishhook' : 'curved',
-        from: retained.from, to: retained.to, bend: retained.bend, colour: '#000000', start: retained.start ?? 'none', end: retained.end ?? (req.electrons === 1 ? 'left' : 'full')};
+        from: retained.from, to: retained.to, bend: retained.bend, colour: '#000000', start: retained.start ?? 'none'};
+      // a fishhook keeps Octet's own half head, as when it was routed (the saved file reads it back as 'half'; an explicit
+      // 'left' reads back as 'left' and fails arrows_head)
+      if (retained.end != null || req.electrons !== 1) arrow.end = retained.end ?? 'full';
       const path = arrowPath(arrow, L) as Pt[];
       const length = path.slice(1).reduce((sum, p, k) => sum + dist(p, path[k]), 0);
       done.push({req, arrow, polys: arrowShapes(arrow, f, L) as number[][][],

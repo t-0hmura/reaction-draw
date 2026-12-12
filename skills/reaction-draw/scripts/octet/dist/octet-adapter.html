@@ -10008,21 +10008,27 @@ function hydrogenRoomShort(mol, ctx, i) {
   const field = new Field(pad(d.label[i], 8), { polys }), need = R.LETTER_CLEAR_PT * ctx.pt;
   return written.reduce((s, p) => s + Math.max(0, need - field.overBox(p.ink, 1)), 0);
 }
+function hbondHDirs(mol, i) {
+  const px = atomPxOf(mol);
+  return mol.bonds.filter((b) => b.atoms.includes(i) && b.type === HBOND2).map((b) => b.atoms[0] === i ? b.atoms[1] : b.atoms[0]).filter((j) => mol.atoms[j].label === "H" && !mol.atoms[j].hidden).map((j) => pageDeg(px[i], px[j]));
+}
 function placeFoldedHydrogens(mol, ctx, job) {
   for (let i = 0; i < mol.atoms.length; i++) {
     const dotSeat = radicalSeat(mol, job, i);
     if (mol.atoms[i].hidden || (job.fixedLabelAligns ?? []).includes(i) || !mol.bonds.some((b) => b.atoms.includes(i)) && dotSeat === null) continue;
-    const stacked = ["above", "below"].includes(mol.atoms[i].align) && !stackable(mol, i);
+    const hbondDirs = hbondHDirs(mol, i);
+    const stackOk = stackable(mol, i) || hbondDirs.length > 0;
+    const stacked = ["above", "below"].includes(mol.atoms[i].align) && !stackOk;
     if (!stacked && alignFree(mol, ctx, i)) continue;
     const seat = pairSeat(mol, job, i, ctx), px = atomPxOf(mol);
     const bondDirs = mol.bonds.filter((b) => b.atoms.includes(i) && b.type !== HBOND2 && !b.atoms.some((j) => mol.atoms[j].hidden)).map((b) => pageDeg(px[i], px[b.atoms[0] === i ? b.atoms[1] : b.atoms[0]]));
     const cost = () => {
       const side = SIDE_DEG[hydrogenSide(mol, ctx, i) ?? ""];
-      return labelClash(mol, ctx, i) + (seat !== null && side === seat ? 2e5 : 0) + (dotSeat !== null && side === dotSeat ? 2e5 : 0) + foreignShort(mol, ctx, job, i) * 20 + hydrogenRoomShort(mol, ctx, i) * 2e4 + (side !== void 0 && bondDirs.some((b) => angDiff(side, b) < 45) || hydrogenOnBond(mol, ctx, i) ? 1e6 : 0);
+      return labelClash(mol, ctx, i) + (seat !== null && side === seat ? 2e5 : 0) + (dotSeat !== null && side === dotSeat ? 2e5 : 0) + foreignShort(mol, ctx, job, i) * 20 + hydrogenRoomShort(mol, ctx, i) * 2e4 + (side !== void 0 && bondDirs.some((b) => angDiff(side, b) < 45) || hydrogenOnBond(mol, ctx, i) ? 1e6 : 0) + (side !== void 0 && hbondDirs.some((b) => angDiff(side, b) < 46) ? 3e5 : 0);
     };
     let best = stacked ? Infinity : cost(), chosen = mol.atoms[i].align;
     if (best < 1) continue;
-    for (const align of stackable(mol, i) ? ["left", "right", "above", "below", "centre"] : ["left", "right", "centre"]) {
+    for (const align of stackOk ? ["left", "right", "above", "below", "centre"] : ["left", "right", "centre"]) {
       mol.atoms[i].align = align;
       const value = cost();
       if (value < best) {
@@ -10051,7 +10057,7 @@ function keepHydrogenSides(mol, ctx, job) {
       const was = partners(first), now2 = partners(i);
       if (was.length && now2.length && !now2.some((m) => was.includes(m))) continue;
       const px = atomPxOf(mol), toward = SIDE_DEG[want] ?? 0;
-      if (mol.bonds.some((b) => b.atoms.includes(i) && b.type !== HBOND2 && !b.atoms.some((j) => mol.atoms[j].hidden) && angDiff(pageDeg(px[i], px[b.atoms[0] === i ? b.atoms[1] : b.atoms[0]]), toward) < 60) || pairSeat(mol, job, i, ctx) === toward || radicalSeat(mol, job, i) === toward) continue;
+      if (mol.bonds.some((b) => b.atoms.includes(i) && b.type !== HBOND2 && !b.atoms.some((j) => mol.atoms[j].hidden) && angDiff(pageDeg(px[i], px[b.atoms[0] === i ? b.atoms[1] : b.atoms[0]]), toward) < 60) || hbondHDirs(mol, i).some((d) => angDiff(d, toward) < 46) || pairSeat(mol, job, i, ctx) === toward || radicalSeat(mol, job, i) === toward) continue;
       const saved = mol.atoms[i].align, short2 = foreignShort(mol, ctx, job, i, L);
       const fit = (stackable(mol, i) ? ["left", "right", "above", "below"] : ["left", "right"]).find((align) => {
         mol.atoms[i].align = align;
@@ -10520,9 +10526,9 @@ function routeArrows(mol, ctx, job, seats = []) {
         to: retained.to,
         bend: retained.bend,
         colour: "#000000",
-        start: retained.start ?? "none",
-        end: retained.end ?? (req.electrons === 1 ? "left" : "full")
+        start: retained.start ?? "none"
       };
+      if (retained.end != null || req.electrons !== 1) arrow.end = retained.end ?? "full";
       const path = arrowPath(arrow, L);
       const length = path.slice(1).reduce((sum, p, k) => sum + dist(p, path[k]), 0);
       done.push({

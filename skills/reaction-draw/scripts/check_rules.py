@@ -2903,6 +2903,22 @@ def det_hbond_dots(f):
         visible = max((r[1] for r in rows), default=0) - min((r[0] for r in rows), default=0)
         if visible < 2 * CAP * f.size - LENGTH_TOL_PT:
             bad.append('visible dotted span %.2f pt is less than twice the label height %.2f pt' % (visible, 2 * CAP * f.size))
+        # an H written with the label of the end that takes the bond from a drawn H, toward the bond, reads as H...H (the
+        # cosine of one_label_bonds); an end that gives its own written H keeps them toward the bond (N-H...O)
+        for ref, other in (pair, pair[::-1]):
+            a = f.atoms.get(ref) or {}
+            if (f.atoms.get(other) or {}).get('el') != 'H':
+                continue
+            sym = f.symbol_box(ref) if a.get('label') and a.get('el') not in ('C', 'H') else None
+            hs = [x['box'] for x in f.report['pieces'].get(ref) or [] if x['text'] == 'H'] if sym is not None else []
+            if not hs:
+                continue
+            h = min(hs, key=lambda b: box_gap(b, sym))
+            ux, uy = (h[0] + h[2] - sym[0] - sym[2]) / 2.0, (h[1] + h[3] - sym[1] - sym[3]) / 2.0
+            (x0, y0), (x1, y1) = f.xy(ref), f.xy(other)
+            vx, vy = x1 - x0, y1 - y0
+            if math.hypot(ux, uy) > 1e-6 and math.hypot(vx, vy) > 1e-6 and (ux * vx + uy * vy) / math.hypot(ux, uy) / math.hypot(vx, vy) > 0.7:
+                bad.append('it meets the H written with label %s at %s, which reads as H...H' % (a['label'], ref))
         out += ['hbond %s-%s: %s' % (pair[0], pair[1], msg) for msg in bad]
     return out
 
