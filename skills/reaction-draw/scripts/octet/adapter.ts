@@ -131,7 +131,7 @@ function renderPartialBonds(mol: any, f: any, measure: any, scale: number) {
   const marks: {poly: Pt[]; color: string | undefined; alpha: number}[] = [];
   type Stroke = {k: number; lo: number; hi: number};
   const lines: {p: Pt; ux: number; uy: number; offset: number; rows: Stroke[]; start: number; end: number}[] = [];
-  const corners = new Map<number, {point: Pt; trim: () => void}[]>();
+  const corners = new Map<number, {point: Pt; dir: Pt; trim: (amount: number) => void}[]>();
   mol.bonds.forEach((b: any, bi: number) => {
     if (b.display !== 'dashed' || ![1, 2].includes(b.type)) return;
     const p: Pt = [mol.atoms[b.atoms[0]].location[0] * scale, -mol.atoms[b.atoms[0]].location[1] * scale];
@@ -153,14 +153,24 @@ function renderPartialBonds(mol: any, f: any, measure: any, scale: number) {
     const line = {p, ux, uy, offset, rows, start, end};
     lines.push(line);
     // Two inner dashed lines can end at the same corner. Leave one line width
-    // on each side of that corner without shortening the solid bonds.
+    // between their nearest edges, accounting for the angle and the stroke width.
     if (b.type === 2) b.atoms.forEach((atom: number, i: number) => {
       const a = i ? end : start;
       const point: Pt = [p[0] + a * ux - offset * uy, p[1] + a * uy + offset * ux];
-      const trim = () => { if (i) line.end = end - f.line; else line.start = start + f.line; };
+      const dir: Pt = i ? [-ux, -uy] : [ux, uy];
+      const trim = (amount: number) => {
+        if (i) line.end = Math.min(line.end, end - amount);
+        else line.start = Math.max(line.start, start + amount);
+      };
       const other = corners.get(atom) ?? [];
-      for (const prev of other) if (dist(point, prev.point) < f.line) { trim(); prev.trim(); }
-      other.push({point, trim});
+      for (const prev of other) if (dist(point, prev.point) < f.line) {
+        const angle = Math.acos(Math.max(-1, Math.min(1, dir[0] * prev.dir[0] + dir[1] * prev.dir[1])));
+        if (angle > 0) {
+          const inset = f.line / (2 * Math.tan(angle / 4));
+          trim(inset); prev.trim(inset);
+        }
+      }
+      other.push({point, dir, trim});
       corners.set(atom, other);
     });
   });
@@ -170,7 +180,7 @@ function renderPartialBonds(mol: any, f: any, measure: any, scale: number) {
     const n = Math.max(3, rows.length);
     const width = dashed ? Math.min(rows[0].hi - rows[0].lo, (end - start) / (2 * n - 1)) : f.line;
     const lo = start + width / 2, hi = end - width / 2;
-    if (hi < lo) continue;
+    if (width <= 0 || hi < lo) continue;
     rows.forEach((r) => remove.add(r.k));
     const count = dashed ? n : Math.max(3, Math.round((hi - lo) / (f.hash / 2)) + 1);
     for (let k = 0; k < count; k++) {

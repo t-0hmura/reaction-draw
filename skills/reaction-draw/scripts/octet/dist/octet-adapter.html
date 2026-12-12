@@ -9056,16 +9056,21 @@ function renderPartialBonds(mol, f, measure, scale) {
     if (b.type === 2) b.atoms.forEach((atom, i) => {
       const a = i ? end : start;
       const point = [p[0] + a * ux - offset * uy, p[1] + a * uy + offset * ux];
-      const trim = () => {
-        if (i) line.end = end - f.line;
-        else line.start = start + f.line;
+      const dir = i ? [-ux, -uy] : [ux, uy];
+      const trim = (amount) => {
+        if (i) line.end = Math.min(line.end, end - amount);
+        else line.start = Math.max(line.start, start + amount);
       };
       const other = corners.get(atom) ?? [];
       for (const prev of other) if (dist(point, prev.point) < f.line) {
-        trim();
-        prev.trim();
+        const angle2 = Math.acos(Math.max(-1, Math.min(1, dir[0] * prev.dir[0] + dir[1] * prev.dir[1])));
+        if (angle2 > 0) {
+          const inset = f.line / (2 * Math.tan(angle2 / 4));
+          trim(inset);
+          prev.trim(inset);
+        }
       }
-      other.push({ point, trim });
+      other.push({ point, dir, trim });
       corners.set(atom, other);
     });
   });
@@ -9074,7 +9079,7 @@ function renderPartialBonds(mol, f, measure, scale) {
     const n = Math.max(3, rows.length);
     const width = dashed ? Math.min(rows[0].hi - rows[0].lo, (end - start) / (2 * n - 1)) : f.line;
     const lo = start + width / 2, hi = end - width / 2;
-    if (hi < lo) continue;
+    if (width <= 0 || hi < lo) continue;
     rows.forEach((r) => remove.add(r.k));
     const count = dashed ? n : Math.max(3, Math.round((hi - lo) / (f.hash / 2)) + 1);
     for (let k = 0; k < count; k++) {
