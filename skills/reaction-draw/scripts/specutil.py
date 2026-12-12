@@ -1135,7 +1135,10 @@ def _assign_numbers(spec):
 
 # ------------------------------------------------------------------------------------------ the resolved figure
 def _is_monatomic_ion(sp, a):
-    return len(sp['graph']['atoms']) == 1 and not a['dummy'] and a['charge'] != 0 and not a['h']
+    # A free ion may share the SMILES with another product after a dot.
+    return (not a['dummy'] and a['charge'] != 0 and not a['h']
+            and (len(sp['graph']['atoms']) == 1 or '.' in sp['smiles']
+                 and all(a['i'] not in (b['a'], b['b']) for b in sp['graph']['bonds'])))
 
 
 def atom_kind(sp, a):

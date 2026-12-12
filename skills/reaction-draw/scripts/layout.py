@@ -1986,6 +1986,40 @@ class Layout(object):
                         if j not in mol.adj[i]] or [9.0])
         return least(shift) >= min(0.75, least((0.0, 0.0))) - 1e-9
 
+    def separate_fragments(self, sid, xy):
+        """Keep disconnected products apart even when written as one dot-separated SMILES.
+        A refit to the preceding panel can leave a released ion in the middle of a ring.
+        Translate whole fragments, keeping the largest in place and preserving each shape."""
+        mol = self.mol[sid]
+        if '.' not in mol.sp['smiles'] or mol.sp.get('ts') or mol.sp.get('intra_hbonds') or mol.sp.get('geometry'):
+            return xy
+        left, parts = set(range(mol.n)), []
+        while left:
+            part = set(mol.subtree(min(left), None))
+            left -= part
+            parts.append(sorted(mol.map[i] for i in part))
+        if len(parts) == 1:
+            return xy
+        xy = dict(xy)
+        expanded = self.expanded(sid, xy)
+        placed = []
+        for maps in sorted(parts, key=len, reverse=True):
+            boxes = [self.label_box(sid, m, expanded) for m in maps]
+            l, t, r, b = (fn(box[i] for box in boxes) for i, fn in enumerate((min, min, max, max)))
+            # The nearest clear seat along either axis, including the original position.
+            shifts = [(0., 0.)]
+            for x1, y1, x2, y2 in placed:
+                shifts.extend([(x1 - SPECIES_GAP - r, 0.), (x2 + SPECIES_GAP - l, 0.),
+                               (0., y1 - SPECIES_GAP - b), (0., y2 + SPECIES_GAP - t)])
+            for dx, dy in sorted(shifts, key=lambda d: math.hypot(*d)):
+                box = (l + dx, t + dy, r + dx, b + dy)
+                if all(_box_gap(box, other) >= SPECIES_GAP - 1e-9 for other in placed):
+                    placed.append(box)
+                    for m in maps:
+                        xy[m] = add(xy[m], (dx, dy))
+                    break
+        return xy
+
     def place(self, sid, xy):
         sp = self.sp[sid]
         mark = len(self.notes)
@@ -2139,6 +2173,7 @@ class Layout(object):
             xy = self.own_shape_if_better(sid, xy)
             if sid in self.reshaped:            # the notes on repairs of the hand coordinates set aside go with them
                 self.notes[mark:-1] = [n for n in self.notes[mark:-1] if not n.startswith(sid + ': ')]
+        xy = self.separate_fragments(sid, xy)
         if sp['xy']:
             # hand coordinates keep their shape, but not on top of what the panel already holds (the molecule placed
             # first can move when its own hand coordinates are made regular)
