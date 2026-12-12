@@ -78,6 +78,17 @@ class LayoutError(ValueError):
 
 
 # ------------------------------------------------------------------------------------------ geometry
+def _octet():
+    """The drawing backend (octet/octet_draw.py), for what it decides about a label."""
+    import sys
+    from pathlib import Path
+    here = str(Path(__file__).resolve().parent / 'octet')
+    if here not in sys.path:
+        sys.path.insert(1, here)
+    import octet_draw
+    return octet_draw
+
+
 def vec(deg):
     r = math.radians(deg)
     return (math.cos(r), -math.sin(r))
@@ -1569,6 +1580,10 @@ class Layout(object):
         low = SUBSCRIPT_DROP if kind != 'residue' and sub else 0.0
         nbrs = [xy[mol.map[j]] for j in mol.adj[mol.idx[m]]]
         dx = sum(p[0] - x for p in nbrs)
+        if kind == 'abbrev' and nbrs and dx > 0 and abs(dx) >= 0.3 * math.hypot(dx, sum(p[1] - y for p in nbrs)):
+            ab = self.sp[sid]['abbrev'][m]
+            if (ab['element'] or 'C') == 'C' and not ab['charge'] and _octet().reversed_badly(text):
+                kind = 'residue'                   # read to the left, Octet would garble it: written as a residue's name
         if kind == 'residue':                      # beside the root vertex, away from its bond (octet_draw.text_side)
             if name:
                 w = text_width(plain, size, self.style['bond_length_pt'])

@@ -166,6 +166,111 @@ def number_after_seat(me, bonds, half, width, cap_h):
     return max(shifts, key=gap)
 
 
+# Octet's reading of a label (labels.ts units): its elements, its groups and its generic labels
+OCTET_ELEMENTS = set((
+    'H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr '
+    'Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt '
+    'Au Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr Rf Db Sg Bh Hs Mt Ds Rg Cn Nh Fl Mc Lv Ts Og D T').split())
+OCTET_GROUPS = sorted((
+    'Me Et Pr iPr nPr Bu nBu iBu sBu tBu Ph Bn Ar Ac Bz Piv Boc Cbz Fmoc Alloc Troc Ts Ms Tf Ns TMS TES TBS TBDMS TIPS '
+    'TBDPS PMB PMP MOM THP Tr Cp Cy Mes Tol').split(), key=len, reverse=True)
+OCTET_GENERICS = set((
+    'A M Q X R AH MH QH XH G GH G* GH* ACY ACH ABC ABH AYL AYH ALK ALH AEL AEH AHC AHH AOX AOH CYC CYH CBC CBH ARY ARH '
+    'CAL CAH CEL CEH CHC CHH HAR HAH CXX CXH Y').split())
+# names a reader takes as one piece when a label is read backwards (CoAS, ACPS), with the elements
+READ_AS_ONE = sorted(('CoA', 'ACP', 'Ado', 'SAM', 'TBS', 'Boc', 'Ph', 'Me', 'Et', 'Ac', 'Bn', 'Ts', 'Tf', 'Ms'), key=len, reverse=True)
+
+
+def _octet_token(rest):
+    group = next((g for g in OCTET_GROUPS if rest.startswith(g) and not re.match('[a-z]', rest[len(g):len(g) + 1])), None)
+    two = rest[:2]
+    text = group or (two if two in OCTET_ELEMENTS and re.fullmatch('[A-Z][a-z]', two) else rest[0])
+    return text, 'group' if group else 'element' if text in OCTET_ELEMENTS else 'other'
+
+
+def _octet_word(w):
+    ts, k = [], 0
+    while k < len(w):
+        ts.append(_octet_token(w[k:]))
+        k += len(ts[-1][0])
+    if not any(kind == 'other' and t not in ('R', 'X') for t, kind in ts):
+        return None
+    head = ([ts[0]] + ([ts[1]] if len(ts) > 1 and ts[1][0] == 'H' else [])) if ts[0][1] == 'element' and ts[0][0] not in ('H', 'D', 'T') else []
+    rest = w[sum(len(t) for t, _ in head):]
+    ok = head and (len(rest) >= 3 or re.fullmatch('[A-Z][a-z]', rest) or (len(head) == 2 and re.fullmatch('[A-Z]{2}', rest)))
+    return [t for t, _ in head] + [rest] if ok else [w]
+
+
+def octet_units(label):
+    """The units Octet reads a label as (labels.ts unitsOf), each with its count: peptide p|e|p|t|i|d|e, CO2 C|O2."""
+    if (label in OCTET_GENERICS or re.fullmatch(r"R([1-9][0-9]?)?'{0,2}", label)) and not re.search('[0-9]', label):
+        return [label]
+    out, i = [], 0
+    while i < len(label):
+        rest = label[i:]
+        if rest[0] == '(':
+            close = rest.find(')')
+            unit = rest[:close + 1] if close > 0 else rest
+        else:
+            w = re.match('[A-Z]+[a-z]*', rest).group(0) if re.match('[A-Z]', rest) and not (i and re.match('[A-Z]', label[i - 1])) else ''
+            word = _octet_word(w) if w else None
+            if word:
+                out += word[:-1]
+                unit = word[-1]
+                i += len(w) - len(unit)
+            else:
+                unit = _octet_token(rest)[0]
+        i += len(unit)
+        count = re.match('[0-9]*', label[i:]).group(0)
+        i += len(count)
+        out.append(unit + count)
+    return out
+
+
+def label_readings(text):
+    """The ways a reader takes a label as written: as it is, and backwards when it is a formula of elements and named
+    groups (OPP as PPO, CO2 as O2C, SCoA as CoAS), each count and prime staying with the piece before it."""
+    pieces, formula, i = [], True, 0
+    while i < len(text):
+        name = next((n for n in READ_AS_ONE if text.startswith(n, i)), None)
+        if name:
+            piece = name
+        elif re.match('[A-Z]', text[i]):
+            two = text[i:i + 2]
+            if re.fullmatch('[A-Z][a-z]', two) and two in OCTET_ELEMENTS and not re.match('[a-z]', text[i + 2:i + 3]):
+                piece = two
+            elif text[i] in OCTET_ELEMENTS and not re.match('[a-z]', text[i + 1:i + 2]):
+                piece = text[i]
+            else:
+                piece = re.match('[A-Z][a-z]*', text[i:]).group(0)
+                formula = formula and piece in ('R', 'X')
+        elif re.match('[a-z]', text[i]):
+            piece = re.match('[a-z]+', text[i:]).group(0)
+            formula = False
+        elif re.match('[0-9\'′″]', text[i]):
+            piece = re.match('[0-9\'′″]+', text[i:]).group(0)
+            if pieces:
+                pieces[-1] += piece
+                i += len(piece)
+                continue
+            formula = False
+        else:
+            piece = text[i]
+            formula = False
+        pieces.append(piece)
+        i += len(piece)
+    return {text, ''.join(reversed(pieces))} if formula else {text}
+
+
+def reversed_badly(text):
+    """True for a label that Octet garbles when it reads it right to left (align 'right'): it then writes the units of
+    the label in reverse order (render.ts), and its units cut a word in lower case into letters, a word that starts
+    with an element into that element and the rest, and a prime off its letter, so peptide reads editpep, R′ ′R and
+    NADH ADHN.  A formula (OPP, CO2, OAc) reverses as a reader takes it, and a word Octet keeps whole (Ado, Ser195)
+    stays as it is."""
+    return ''.join(reversed(octet_units(text))) not in label_readings(text)
+
+
 def text_side(me, nbrs):
     """Alignment of a written label (abbreviation) from its bonds: 'left' (reads away to the right), 'right', 'centre' (Octet's value)."""
     if not nbrs:
@@ -405,6 +510,9 @@ def build_job(resolved, options=None):
         if a.get('kind') == 'cut':
             e['attach'] = True       # Octet's wavy attachment point: the chain is cut here (CDXML: a wavy external connection)
         residue = label if label and (a.get('kind') == 'residue' or el in ('*', 'R')) else None
+        if (label and a.get('kind') == 'abbrev' and el == 'C' and not a.get('chemical') and not charge
+                and reversed_badly(label) and text_side((x, y), shown[ref]) == 'right'):
+            residue = label     # read to the left, Octet would garble it (reversed_badly): written as a residue's name
         numbered = NUMBERED.match(label) if label and a.get('kind', 'atom') == 'atom' and not residue else None
         if numbered and numbered.group(1) == el and el != 'H':
             want_h = (int(a.get('display_h', a.get('h')) or 0) if a.get('preserve_h') or a.get('ts')
@@ -437,7 +545,7 @@ def build_job(resolved, options=None):
             else:
                 up = sum(q[1] - y for q in shown[ref]) > 0          # bond goes down: the name goes above
                 c = caption(residue, x, -(y - ROOT_GAP) if up else -(y + ROOT_GAP + cap_h), 'center', color=color)
-            attached.append({'caption': cap(c, 'residue'), 'atom': k})
+            attached.append({'caption': cap(c, 'abbrev' if a.get('kind') == 'abbrev' else 'residue'), 'atom': k})
         elif label and (label != el or a.get('kind') == 'abbrev'):   # an abbreviation spelled like its element (P) is text, not the atom (PH2)
             form = parse_h_label(label, el) if ELEMENT.match(el) else None
             want_h = int(a.get('display_h', a.get('h')) or 0) if a.get('preserve_h') or a.get('ts') else max(0, octet_hydrogens(el, charge, used[ref]) - int(a.get('radical') or 0))

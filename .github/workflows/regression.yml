@@ -25,6 +25,8 @@ jobs:
           python -m playwright install --with-deps chromium
       - name: Test the output lock
         run: python tests/test_lock.py
+      - name: Test how labels read backwards
+        run: python tests/test_labels.py
       - name: Check the environment
         run: python skills/reaction-draw/scripts/draw_figure.py --check-env
       - name: Draw the templates and test inputs
@@ -55,6 +57,8 @@ jobs:
           .venv\Scripts\python -m playwright install chromium
       - name: Test the output lock
         run: .venv\Scripts\python tests/test_lock.py
+      - name: Test how labels read backwards
+        run: .venv\Scripts\python tests/test_labels.py
       - name: Check the environment
         run: .venv\Scripts\python skills/reaction-draw/scripts/draw_figure.py --check-env
       - name: Draw the templates and test inputs

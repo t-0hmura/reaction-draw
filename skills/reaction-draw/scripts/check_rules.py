@@ -34,6 +34,7 @@ from rules import RULES  # noqa: E402  (the limits below that the drawing page a
 import stereochemistry as stereo  # noqa: E402
 sys.path.insert(1, str(Path(__file__).resolve().parent / "octet"))
 from octet_draw import delocalized_ring, ring_side  # noqa: E402  (the backend's ring choice for 1.5 bonds)
+from octet_draw import label_readings  # noqa: E402  (the orders a label may be read in)
 
 ANGLE_TOL = 10.0               # degrees from 120 (chains) and from the four-bond layout
 LENGTH_TOL_PT = 0.3            # a standard bond may differ this much from style.bond_length_pt
@@ -596,16 +597,28 @@ class Figure(object):
             if not t['box']:
                 continue
             owner = t.get('ref')
-            if owner is None and (t.get('role') == 'residue' or t['text'] in residue):
+            if owner is None and (t.get('role') in ('residue', 'abbrev') or t['text'] in residue):
                 owner = self.residue_atom(t, residues)
-            if owner is not None and t.get('role') == 'residue' and any(o == owner and k == 'label' for o, k, _, _ in out):
+            if owner is not None and t.get('role') in ('residue', 'abbrev') and any(o == owner and k == 'label' for o, k, _, _ in out):
                 continue                                # a residue name the report gives both as a label and as a text
             out.append((owner, 'text', t['text'], t['box']))
         return out
 
     def residue_atoms(self):
-        """[(ref, label)] of the residue atoms."""
-        return [(r, a['label']) for r, a in self.atoms.items() if a.get('kind') == 'residue']
+        """[(ref, label)] of the atoms named by a caption beside a bare root vertex: the residue atoms, and the
+        abbreviations the drawing writes so because Octet would garble them read to the left (octet_draw.reversed_badly;
+        a report text of role abbrev, given to the nearest abbreviation of that text)."""
+        out = [(r, a['label']) for r, a in self.atoms.items() if a.get('kind') == 'residue']
+        abbrevs = [(r, a['label']) for r, a in self.atoms.items() if a.get('kind') == 'abbrev' and a.get('label')]
+        for t in self.report['texts']:
+            cands = [r for r, label in abbrevs if label == t['text']] if t.get('role') == 'abbrev' and t['box'] else []
+            if cands:
+                out.append((min(cands, key=lambda r: pt_box_gap(self.xy(r), t['box'])), t['text']))
+        return out
+
+    def caption_abbrevs(self):
+        """Refs of the abbreviations written as a caption beside a bare root vertex (residue_atoms)."""
+        return {r for r, _ in self.residue_atoms() if self.atoms[r].get('kind') == 'abbrev'}
 
     def residue_atom(self, t, residues=None):
         """The atom a residue name (a text of the report) belongs to: the nearest residue atom of that name, or None.
@@ -1072,11 +1085,12 @@ def det_graph(f):
         out.append('atoms missing after reload: %s' % sorted(want - have)[:12])
     if have - want:
         out.append('atoms after reload that the figure does not have: %s' % sorted(have - want)[:12])
+    captions = f.caption_abbrevs()
     for ref in sorted(want & have):
         a, g = f.atoms[ref], rl['atoms'][ref]
         if g['el'] is not None and g['el'] != a['el']:
             out.append('%s: element %s after reload, %s asked' % (ref, g['el'], a['el']))
-        if a.get('kind') == 'abbrev' and g['label'] != a['label']:
+        if a.get('kind') == 'abbrev' and ref not in captions and g['label'] != a['label']:
             out.append('%s: label %r after reload, %r asked' % (ref, g['label'], a['label']))
         if a.get('ts') and g['label'] and g['label'] != a.get('label'):
             out.append('%s: TS label %r after reload, %r asked' % (ref, g['label'], a.get('label')))
@@ -1152,13 +1166,15 @@ def _kekule_doubles(wb, got, when):
 
 
 def _residue_names(f, rl, when):
-    """Every residue name asked for is in the reloaded file: as a residue caption or as its root atom's text."""
+    """Every residue name asked for is in the reloaded file: as a residue caption or as its root atom's text; and every
+    abbreviation drawn as a caption (Figure.caption_abbrevs) is there as one."""
     want = collections.Counter(a['label'] for a in f.atoms.values() if a.get('kind') == 'residue')
-    if not want:
-        return []
     have = collections.Counter(c['text'] for c in rl['captions'] if c['role'] == 'residue')
     have.update(g['label'] for r, g in rl['atoms'].items() if g['label'] and f.atoms.get(r, {}).get('kind') == 'residue')
-    return ['residue name %r: %d %s, %d asked' % (k, have.get(k, 0), when, n) for k, n in sorted(want.items()) if have.get(k, 0) < n]
+    out = ['residue name %r: %d %s, %d asked' % (k, have.get(k, 0), when, n) for k, n in sorted(want.items()) if have.get(k, 0) < n]
+    want = collections.Counter(f.atoms[r]['label'] for r in f.caption_abbrevs())
+    have = collections.Counter(c['text'] for c in rl['captions'] if c['role'] == 'abbrev')
+    return out + ['abbreviation %r: %d %s, %d drawn' % (k, have.get(k, 0), when, n) for k, n in sorted(want.items()) if have.get(k, 0) < n]
 
 
 def det_charges(f):
@@ -1181,10 +1197,14 @@ def det_hydrogens(f):
     return out
 
 
+LABEL_MARK = re.compile('^[0-9]*[+\\-\u2013\u2212]+$|^[\u2022\u00b7]+$')     # a charge sign or a radical dot among a label's pieces
+
+
 def det_labels_drawn(f):
     out = []
+    captions = f.caption_abbrevs()
     for ref, a in f.atoms.items():
-        if not a.get('label') or a.get('kind', 'atom') == 'residue':      # a residue's name is a caption beside its root
+        if not a.get('label') or a.get('kind', 'atom') == 'residue' or ref in captions:   # a name is a caption beside its root
             continue
         if not f.label_box(ref):
             out.append('%s: label %r is not drawn (the drawing has no label box for it)' % (ref, a['label']))
@@ -1192,6 +1212,18 @@ def det_labels_drawn(f):
         g = f.reload['atoms'].get(ref)
         if g is not None and g.get('shown') is False and a.get('el') == 'C' and a.get('kind', 'atom') == 'atom':
             out.append('%s: carbon %r is not shown in the saved file (Octet hides carbon symbols unless shown)' % (ref, a['label']))
+        # the letters as drawn, left to right (charge signs and radical dots aside): the label as written, or a formula
+        # backwards (CO2 as O2C); an atom numbered with its element (O3) draws its symbol, the number being a caption
+        pieces = sorted((p for p in f.report['pieces'].get(ref, []) if not LABEL_MARK.match(p['text'])), key=lambda p: p['box'][0])
+        if not pieces or any(p['box'] is None for p in pieces):
+            continue
+        drawn = ''.join(p['text'] for p in pieces).replace("'", '\u2032')
+        want = {w.replace("'", '\u2032') for w in label_readings(a['label'])}
+        numbered = re.match(r"^([A-Z][a-z]?)[0-9]+['\u2032\u2033]*$", a['label'])
+        if numbered and a.get('kind', 'atom') == 'atom' and numbered.group(1) == a.get('el'):
+            want.add(numbered.group(1))
+        if drawn not in want:
+            out.append('%s: label %r is drawn as %r' % (ref, a['label'], drawn))
     return out
 
 
@@ -2078,6 +2110,7 @@ def det_cdxml(f):
     if c['lost']:
         out.append('CDXML alone: the reader lost %d item(s): %s' % (c['lost'], json.dumps(c['lost_raw'], ensure_ascii=False)[:200]))
     want, have = set(f.atoms), set(c['atoms'])
+    captions = f.caption_abbrevs()
     if want - have:
         out.append('CDXML alone: atoms missing: %s' % sorted(want - have)[:12])
     if have - want:
@@ -2091,7 +2124,7 @@ def det_cdxml(f):
             out.append('CDXML alone: %s is %s, %s asked' % (ref, g['el'], a['el']))
         if g['charge'] != q:
             out.append('CDXML alone: %s has charge %+d, %+d asked' % (ref, g['charge'], q))
-        if a.get('kind') == 'abbrev' and g['label'] != a['label']:
+        if a.get('kind') == 'abbrev' and ref not in captions and g['label'] != a['label']:
             out.append('CDXML alone: %s reads %r, %r asked' % (ref, g['label'], a['label']))
         if a.get('ts') and a.get('kind', 'atom') == 'atom' and g['h'] != int(a.get('h') or 0):
             out.append('CDXML alone: TS %s has %s H, %s asked' % (ref, g['h'], a.get('h') or 0))
@@ -3722,7 +3755,10 @@ def repair_hints(f, name, findings):
                   'give the named text a "near" direction away from the other name, or move the molecule of a residue '
                   'name with offset' if name == 'overlap_text_text' and finding.startswith('names ') else
                   'draw the side chain the residue name stands for in the SMILES between the name and the reacting '
-                  'atom' if name == 'residue_codes' and 'side chain' in finding else actions.get(name, no_fix))
+                  'atom' if name == 'residue_codes' and 'side chain' in finding else
+                  'draw the atom this abbreviation attaches through in the SMILES and abbreviate only the rest (an S '
+                  'atom with the abbreviation CoA for SCoA)' if name == 'labels_drawn' and ' is drawn as ' in finding else
+                  actions.get(name, no_fix))
         action = action.replace('{move}', _spec_edit(f, refs or named))
         hints.append('%s: %s; %s. Action: %s.' % (name, '; '.join(dict.fromkeys(places)), finding, action))
     return hints
