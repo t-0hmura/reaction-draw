@@ -1712,7 +1712,10 @@ class Layout(object):
                     return (x - first / 2, y - h / 2 - 0.05, x - first / 2 + w + sign, y + h / 2 + 0.05 + low)
                 hw = max(text_width(a['symbol'], size, self.style['bond_length_pt']),
                          label_width(plain.replace(a['symbol'], '', 1), size, self.style['bond_length_pt']))
-                if clear((0, -1)):
+                # Match hydrogenInDoubleBondV: the H of an imine lies outside the angle at N.
+                inside = len(drawn) == 2 and all(p[1] < y for p in drawn) and any(
+                    mol.order[frozenset((mol.idx[m], j))] == 2 for j in mol.adj[mol.idx[m]])
+                if clear((0, -1)) and not inside:
                     return (x - hw / 2, y - h / 2 - 1.25 * h, x + hw / 2, y + h / 2 + 0.05 + low + sign)
                 return (x - hw / 2, y - h / 2 - 0.05 - sign, x + hw / 2, y + h / 2 + 1.25 * h + low)
         if kind == 'atom' and a['symbol'] != 'H' and plain.startswith(a['symbol'] + 'H') and len(nbrs) >= 2:
