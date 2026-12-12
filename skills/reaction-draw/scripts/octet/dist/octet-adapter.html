@@ -9464,11 +9464,15 @@ function readEnd(mol, px, symbolBox, p, drawing, cls) {
     along = l2 ? ((p[0] - a[0]) * (c[0] - a[0]) + (p[1] - a[1]) * (c[1] - a[1])) / l2 : 0;
   }
   const middle2 = bond >= 0 && along > R.BOND_MIDDLE[0] && along < R.BOND_MIDDLE[1];
-  if (middle2 && dB >= dA && [2, 3].includes(mol.bonds[bond].type) && mol.bonds[bond].atoms.includes(atom)) {
+  if (middle2 && dB >= dA && [2, 3].includes(mol.bonds[bond].type) && mol.bonds[bond].atoms.includes(atom) && mol.bonds[bond].atoms.every((i) => symbolBox(i))) {
+    const [a, b] = mol.bonds[bond].atoms.map((i) => px[i]);
+    const project = (q) => (q[0] - a[0]) * (b[0] - a[0]) + (q[1] - a[1]) * (b[1] - a[1]);
     const owners = polygonOwners(mol, drawing, cls);
     owners.forEach((owner, k) => {
       if (owner !== bond) return;
       const poly = drawing.polygons[k];
+      const ts = poly.map(project), lo = Math.min(...ts), hi = Math.max(...ts);
+      if (hi <= lo || Math.abs((project(p) - lo) / (hi - lo) - 0.5) > R.BOND_END_OFF) return;
       for (let i = 0; i < poly.length; i++) dB = Math.min(dB, segDist(p, poly[i], poly[(i + 1) % poly.length]));
     });
   }

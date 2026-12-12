@@ -531,11 +531,17 @@ function readEnd(mol: any, px: Pt[], symbolBox: (j: number) => Box | null, p: Pt
   // than either letter even when its axis is not. Measure the actual strokes
   // (including their clipping at the labels), without changing the bond or
   // the part of its length that can be read as a bond end.
-  if (middle && dB >= dA && [2, 3].includes(mol.bonds[bond].type) && mol.bonds[bond].atoms.includes(atom)) {
+  if (middle && dB >= dA && [2, 3].includes(mol.bonds[bond].type) && mol.bonds[bond].atoms.includes(atom)
+      && mol.bonds[bond].atoms.every((i: number) => symbolBox(i))) {
+    const [a, b] = mol.bonds[bond].atoms.map((i: number) => px[i]);
+    const project = (q: Pt) => (q[0] - a[0]) * (b[0] - a[0]) + (q[1] - a[1]) * (b[1] - a[1]);
     const owners = polygonOwners(mol, drawing, cls);
     owners.forEach((owner, k) => {
       if (owner !== bond) return;
       const poly: Pt[] = drawing.polygons[k];
+      // Near a clipped end the arrow can still refer to the atom itself.
+      const ts = poly.map(project), lo = Math.min(...ts), hi = Math.max(...ts);
+      if (hi <= lo || Math.abs((project(p) - lo) / (hi - lo) - 0.5) > R.BOND_END_OFF) return;
       for (let i = 0; i < poly.length; i++) dB = Math.min(dB, segDist(p, poly[i], poly[(i + 1) % poly.length]));
     });
   }
