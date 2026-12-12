@@ -1109,6 +1109,22 @@ def iupac_positions(mol, positions, kept=(), crowded=None, blocked=None):
     return pos
 
 
+def wedge_pairs(mol, xy):
+    """Maps of the stereocenters with four bonds where two bonds that may carry the wedge and the hash (single, out of
+    rings, to no other stereocenter: iupac_stereobonds) stand 60 degrees apart (10 either way).  xy: {map: (x, y)}."""
+    out = set()
+    for i in mol.stereogenic:
+        nb = mol.adj[i]
+        if len(nb) != 4 or mol.atoms[i]['map'] not in xy:
+            continue
+        p = xy[mol.atoms[i]['map']]
+        simple = [ang(xy[mol.map[j]][0] - p[0], xy[mol.map[j]][1] - p[1]) for j in nb if j not in mol.stereogenic
+                  and frozenset((i, j)) not in mol.ring_bonds and mol.order[frozenset((i, j))] == 1]
+        if any(abs(adiff(a, b) - 60) <= 10 for a, b in itertools.combinations(simple, 2)):
+            out.add(mol.atoms[i]['map'])
+    return out
+
+
 def iupac_stereobonds(mol, xy, styles):
     """Prefer adjacent wedge/hash pairs on four explicit neighbors; validate their CIP assignment."""
     import stereochemistry

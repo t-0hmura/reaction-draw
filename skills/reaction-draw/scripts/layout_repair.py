@@ -1744,7 +1744,8 @@ def untangle_letters(lay):
     branch moves of the automatic layout search (_alternatives) before the first drawing; a move is kept only when it
     lowers that shortfall without a worse geometry, without mirroring a ring against the step before (_ring_mirrored)
     and without bringing a residue name nearer an atom label at its height (_name_runs), the best first, at most
-    MAX_MOVES.  At a metal only the moves that keep the bond angles (swaps, reflections) are tried."""
+    MAX_MOVES.  At a metal only the moves that keep the bond angles (swaps, reflections) are tried; a move that takes
+    from a stereocenter the two bonds 60 degrees apart that carry its wedge and hash (layout.wedge_pairs) is not."""
     from iupac_features import METALS
     gap = rules.LETTER_CLEAR_PT / lay.style['bond_length_pt']
     original = copy.deepcopy(lay.xy)
@@ -1761,6 +1762,7 @@ def untangle_letters(lay):
             roots = _crowded_roots(lay, sid, gap)
             xy, best = lay.xy[sid], None
             runs = _name_runs(lay, sid)
+            pairs = layout.wedge_pairs(mol, xy)
             for candidate, reason in _alternatives(lay, sid, roots):
                 if reason.endswith('standard bond slots') and reason.split(':')[-1].split()[0] in centers:
                     continue
@@ -1768,6 +1770,8 @@ def untangle_letters(lay):
                     continue
                 if _ring_mirrored(lay, sid, xy, candidate):
                     continue        # a ring stays the way round it stands in the step before
+                if not pairs <= layout.wedge_pairs(mol, candidate):
+                    continue        # a stereocenter would draw a lone wedge with three plain bonds in a semicircle
                 lay.xy[sid] = candidate
                 after = _letter_shortfall(lay, sid, gap)
                 if after < before - 1e-9 and _species_part(lay, sid)[0] <= geometry + 1e-9 \
