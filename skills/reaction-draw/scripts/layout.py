@@ -1691,10 +1691,12 @@ class Layout(object):
         sign = SIGN_ROOM if (kind == 'atom' and abs(a['charge']) == 1 and not specutil._is_monatomic_ion(self.sp[sid], a)
                              and not a.get('radical') and not self.spec.get('drawing', {}).get('charge_circles', True)) else 0.0
         if kind == 'atom' and a['charge'] and specutil._is_monatomic_ion(self.sp[sid], a):
-            # a lone ion (Cl-, Zn2+) writes its sign after the label, raised, as wide as its text at three quarters size
+            # A free ion can put its superscript on either side of the element.
             q = abs(int(a['charge']))
             sign = SIGN_ROOM - 0.75 * text_width('+', size, self.style['bond_length_pt']) \
                 + 0.75 * text_width(('%d' % q if q > 1 else '') + '+', size, self.style['bond_length_pt'])
+            if '.' in self.sp[sid]['smiles']:  # another fragment shares this species
+                return (x - first / 2 - sign, y - h / 2 - 0.05, x - first / 2 + w + sign, y + h / 2 + 0.05)
         drawn = [xy[mol.map[j]] for j in mol.adj[mol.idx[m]] if not mol.atoms[j].get('hidden_h')]
         if kind == 'atom' and a['symbol'] != 'H' and len(drawn) >= 2 and re.match(r'^H\d*%s$' % re.escape(a['symbol']), plain) \
                 and abs(sum((p[1] - y) / dist(p, (x, y)) for p in drawn)) \

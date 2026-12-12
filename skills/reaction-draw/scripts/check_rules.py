@@ -95,6 +95,13 @@ DETECTOR_FEATURES = {
 }
 
 
+def _gap_group(atom, neighbors):
+    """A free ion needs its own white space even in a dot-separated species."""
+    if atom.get('ion_text') and not neighbors.get(atom['ref']):
+        return atom['ref']
+    return atom['species']
+
+
 def figure_features(resolved):
     """Derive applicability from resolved chemistry and requested display, never from a filename."""
     from iupac_features import METALS
@@ -118,7 +125,7 @@ def figure_features(resolved):
         'lone_pairs': any(p.get('lone_pairs') for p in panels),
         'curved': bool(curved), 'reaction_arrows': bool(resolved.get('reaction_arrows')),
         'arrows': bool(curved or resolved.get('reaction_arrows')), 'multi_panel': len(panels) > 1,
-        'species_pairs': any(len({a['species'] for a in p['atoms']}) > 1 for p in panels),
+        'species_pairs': any(len({_gap_group(a, degrees) for a in p['atoms']}) > 1 for p in panels),
         'plus': any(t.get('text') == '+' for p in panels for t in p.get('texts', [])),
         'color': bool(resolved.get('colors')) or any(a.get('color') for a in atoms) or any(b.get('color') for b in bonds),
         'metals': any(a['el'] in METALS or a.get('oxidation') is not None or a.get('center') for a in atoms)
@@ -3539,9 +3546,10 @@ def det_species_gap(f):
     """Two species of a panel closer than half a bond length of white; the ends of a hydrogen bond are exempt."""
     limit = RULES['SPECIES_GAP_BONDS'] * f.bond_pt
     groups = collections.defaultdict(list)
+    group = {ref: _gap_group(a, f.nbrs) for ref, a in f.atoms.items()}
     def add(ref, shape):
         if ref in f.atoms:
-            groups[f.atoms[ref]['species']].append((ref, shape))
+            groups[group[ref]].append((ref, shape))
     for ref, a in f.atoms.items():
         if not a.get('hidden_h'):
             parts = f.label_parts(ref)
@@ -3562,7 +3570,7 @@ def det_species_gap(f):
     boxes = {sp: _boxes([shape for _, shape in group]) for sp, group in groups.items()}
     out = []
     for panel in f.resolved['panels']:
-        species = list(dict.fromkeys(a['species'] for a in panel['atoms'] if not a.get('hidden_h')))
+        species = list(dict.fromkeys(group[a['ref']] for a in panel['atoms'] if not a.get('hidden_h')))
         for i, sa in enumerate(species):
             for sb in species[i + 1:]:
                 gap, pair = limit, None
@@ -3579,17 +3587,17 @@ def det_species_gap(f):
                                        atoms=pair, value=_shown(gap, 1), kind='species gap'))
     # a residue name written on the line of another molecule's letters reads as one label with them (Cl- Ser132): the
     # two keep half a bond apart along the line
-    found = {frozenset((f.atoms[a]['species'], f.atoms[b]['species'])) for x in out for a, b in [x.atoms]}
+    found = {frozenset((group[a], group[b])) for x in out for a, b in [x.atoms]}
     letters = [(ref, box) for ref, a in f.atoms.items() if not a.get('hidden_h') for box in f.label_parts(ref)]
     residues = f.residue_atoms()
     for t in f.report['texts']:
         owner = (t.get('ref') or f.residue_atom(t, residues)) if t['box'] and t.get('role') in ('residue', 'abbrev') else None
         if owner not in f.atoms:
             continue
-        sa, box = f.atoms[owner]['species'], t['box']
+        sa, box = group[owner], t['box']
         near = {}
         for ref, other in letters:
-            sb = f.atoms[ref]['species']
+            sb = group[ref]
             if sb == sa or sb.split('.', 1)[0] != sa.split('.', 1)[0] or frozenset((owner, ref)) in exempt:
                 continue
             if min(box[3], other[3]) - max(box[1], other[1]) < 0.6 * min(box[3] - box[1], other[3] - other[1]):
