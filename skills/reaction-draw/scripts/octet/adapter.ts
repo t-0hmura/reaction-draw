@@ -545,6 +545,51 @@ function branchSide(mol: any, start: number, across: number, cut: number, skipPa
   return seen.has(across) ? null : [...seen];
 }
 
+// A delocalized edge in a covalent ring cannot grow by translating a branch.
+// Swing one end about its other ring neighbour, carrying its substituents with
+// it. Keep all other covalent lengths, and try the end without written H first.
+function growRingEdge(mol: any, ctx: Ctx, bi: number, visible: number) {
+  const ends: number[] = mol.bonds[bi].atoms, minimum = 0.4 * L;
+  const save = ends.map((i: number) => mol.atoms[i].align);
+  const sides = ends.map((i: number) => hydrogenSide(mol, ctx, i));
+  ends.forEach((i: number, k: number) => {
+    // Anchor the element at the vertex instead of centering the entire CH label.
+    if (save[k] === 'centre' && sides[k] === 'right') mol.atoms[i].align = 'left';
+  });
+  for (const k of sides[0] && !sides[1] ? [1, 0] : [0, 1]) {
+    const moving = ends[k], anchor = mol.atoms[ends[1 - k]].location;
+    const branch = [moving], pivots: number[] = [];
+    mol.bonds.forEach((e: any, index: number) => {
+      if (index === bi || e.type === HBOND || (e.type === 1 && e.display === 'dashed') || !e.atoms.includes(moving)) return;
+      const j = e.atoms.find((a: number) => a !== moving);
+      const atoms = branchSide(mol, j, moving, index, true);
+      if (atoms) branch.push(...atoms);
+      else pivots.push(j);
+    });
+    if (pivots.length !== 1) continue;
+    const pivot = mol.atoms[pivots[0]].location, was = branch.map(i => mol.atoms[i].location);
+    const length = dist(was[0], anchor), x = was[0][0] - pivot[0], y = was[0][1] - pivot[1];
+    for (let deg = 1; deg <= 10; deg++) for (const sign of [1, -1]) {
+      const angle = sign * deg * Math.PI / 180, c = Math.cos(angle), s = Math.sin(angle);
+      const q: Pt = [pivot[0] + x * c - y * s, pivot[1] + y * c + x * s];
+      const next = dist(q, anchor);
+      if (next <= length || next > R.STRETCH_MAX) continue;
+      branch.forEach((i, j) => {
+        const p = was[j];
+        mol.atoms[i].location = [p[0] + q[0] - was[0][0], p[1] + q[1] - was[0][1], ...p.slice(2)];
+      });
+      const test = drawn(mol, ctx);
+      const shown = bondVisible(mol, test.d, ctx, test.cls, bi)?.visible ?? 0;
+      if (shown >= minimum + ctx.f.line / 2 && shown <= LINE_SHOW) {
+        return {bond: bi, moving, named: false, branch, moved_px: dist(q, was[0]) * L,
+          length_before_px: length * L, length_px: next * L, visible_before_px: visible, visible_px: shown, target_px: minimum};
+      }
+      branch.forEach((i, j) => { mol.atoms[i].location = was[j]; });
+    }
+  }
+  ends.forEach((i: number, k: number) => { mol.atoms[i].align = save[k]; });
+}
+
 // ---------------------------------------------------------------- 1. label-label bonds ---------
 // A bond between two labels keeps the standard length.  Only when its line would read as a dot (under LINE_DOT), a
 // curved arrow starts from or ends at it, or a circled charge sits squeezed between the two labels (`extra`), the
@@ -567,7 +612,12 @@ function lengthenLabelBonds(mol: any, ctx: Ctx, job: any, extra: Set<number> = n
     const asked = moveEnds.find((r: any) => r.bond === bi)?.atom;
     const ends = b.atoms.map((i: number) => ({i, atoms: side(i, b.atoms[0] === i ? b.atoms[1] : b.atoms[0], bi)})).filter((c: any) => c.atoms)
       .sort((p: any, q: any) => Number(q.i === asked) - Number(p.i === asked) || p.atoms.length - q.atoms.length);
-    if (!ends.length) { skipped.push({bond: bi, reason: 'ring bond'}); return; }
+    if (!ends.length) {
+      const grown = marked && b.type === 2 && visible < 0.4 * L && growRingEdge(mol, ctx, bi, visible);
+      if (grown) rows.push(grown);
+      else skipped.push({bond: bi, reason: 'ring bond'});
+      return;
+    }
     const {i: moving, atoms} = ends[0], anchor = b.atoms[0] === moving ? b.atoms[1] : b.atoms[0];
     const from = mol.atoms[anchor].location, to = mol.atoms[moving].location, length = Math.hypot(to[0] - from[0], to[1] - from[1]);
     const grow = (LINE_SHOW - visible) / L, ux = (to[0] - from[0]) / length, uy = (to[1] - from[1]) / length;   // the visible line grows as the bond does

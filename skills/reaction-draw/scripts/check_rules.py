@@ -4110,7 +4110,7 @@ def summary_lines(result, layout_actions=False):
     for lb in t['lengthened_bonds']:
         lines.append('  label-label bond %s: %s pt long (%s bond lengths), visible line %s pt%s' % (
             lb['bond'], lb['length_pt'], lb['length_bond_lengths'], lb['visible_line_pt'],
-            ' (ring bond: kept at the standard length)' if lb.get('ring') else ''))
+            ' (ring bond)' if lb.get('ring') else ''))
     for n in DETECTORS:
         repairs = [hint.partition('. Action: ') for hint in c[n].get('repairs', [])]
         shown = set()                                 # each distinct action once, at the first finding it applies to

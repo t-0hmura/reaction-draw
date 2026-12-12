@@ -3263,6 +3263,29 @@ class Layout(object):
             self.panel_est = est
         self.snap_substituents()
         self.face_partners()
+        # The full-size number following an element (O3) cannot sit between
+        # two bonds opening to the right in a cyclic transition state.
+        for sid, xy in self.xy.items():
+            sp = self.sp[sid]
+            if not sp.get('ts') or sp['xy'] or sp['rotate'] or sp['flip'] or sp['offset'] or not sp['label'] \
+                    or len(self.panels[self.pidx[sp['panel']]]['species']) != 1:
+                continue
+            mol = self.mol[sid]
+            numbered = [m for m, name in sp['label'].items() if mol.in_ring[mol.idx[m]] and _octet().NUMBERED.fullmatch(name)]
+
+            def blocked(pos):
+                count = 0
+                for m in numbered:
+                    x, y = pos[m]
+                    dy = [q[1] - y for j in mol.adj[mol.idx[m]] if (q := pos[mol.map[j]])[0] - x > 0.3 * dist(pos[m], q)]
+                    if dy and min(dy) <= 0 <= max(dy) and len(dy) >= 2:
+                        count += 1
+                return count
+
+            if numbered and blocked(xy):
+                turned = transform(xy, 180)
+                if blocked(turned) < blocked(xy):
+                    self.xy[sid] = turned
         return self.arrange()
 
     def face_partners(self):

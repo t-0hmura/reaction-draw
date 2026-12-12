@@ -9481,6 +9481,60 @@ function branchSide(mol, start, across, cut, skipPartial = false) {
   }
   return seen.has(across) ? null : [...seen];
 }
+function growRingEdge(mol, ctx, bi, visible) {
+  const ends = mol.bonds[bi].atoms, minimum = 0.4 * L;
+  const save = ends.map((i) => mol.atoms[i].align);
+  const sides2 = ends.map((i) => hydrogenSide(mol, ctx, i));
+  ends.forEach((i, k) => {
+    if (save[k] === "centre" && sides2[k] === "right") mol.atoms[i].align = "left";
+  });
+  for (const k of sides2[0] && !sides2[1] ? [1, 0] : [0, 1]) {
+    const moving = ends[k], anchor = mol.atoms[ends[1 - k]].location;
+    const branch = [moving], pivots = [];
+    mol.bonds.forEach((e, index) => {
+      if (index === bi || e.type === HBOND2 || e.type === 1 && e.display === "dashed" || !e.atoms.includes(moving)) return;
+      const j = e.atoms.find((a) => a !== moving);
+      const atoms = branchSide(mol, j, moving, index, true);
+      if (atoms) branch.push(...atoms);
+      else pivots.push(j);
+    });
+    if (pivots.length !== 1) continue;
+    const pivot = mol.atoms[pivots[0]].location, was = branch.map((i) => mol.atoms[i].location);
+    const length = dist(was[0], anchor), x = was[0][0] - pivot[0], y = was[0][1] - pivot[1];
+    for (let deg2 = 1; deg2 <= 10; deg2++) for (const sign3 of [1, -1]) {
+      const angle2 = sign3 * deg2 * Math.PI / 180, c = Math.cos(angle2), s = Math.sin(angle2);
+      const q = [pivot[0] + x * c - y * s, pivot[1] + y * c + x * s];
+      const next = dist(q, anchor);
+      if (next <= length || next > R.STRETCH_MAX) continue;
+      branch.forEach((i, j) => {
+        const p = was[j];
+        mol.atoms[i].location = [p[0] + q[0] - was[0][0], p[1] + q[1] - was[0][1], ...p.slice(2)];
+      });
+      const test = drawn2(mol, ctx);
+      const shown = bondVisible(mol, test.d, ctx, test.cls, bi)?.visible ?? 0;
+      if (shown >= minimum + ctx.f.line / 2 && shown <= LINE_SHOW) {
+        return {
+          bond: bi,
+          moving,
+          named: false,
+          branch,
+          moved_px: dist(q, was[0]) * L,
+          length_before_px: length * L,
+          length_px: next * L,
+          visible_before_px: visible,
+          visible_px: shown,
+          target_px: minimum
+        };
+      }
+      branch.forEach((i, j) => {
+        mol.atoms[i].location = was[j];
+      });
+    }
+  }
+  ends.forEach((i, k) => {
+    mol.atoms[i].align = save[k];
+  });
+}
 var LINE_SHOW = 0.6 * L;
 var LINE_DOT = 0.25 * L;
 function lengthenLabelBonds(mol, ctx, job, extra = /* @__PURE__ */ new Set()) {
@@ -9498,7 +9552,9 @@ function lengthenLabelBonds(mol, ctx, job, extra = /* @__PURE__ */ new Set()) {
     const asked = moveEnds.find((r) => r.bond === bi)?.atom;
     const ends = b.atoms.map((i) => ({ i, atoms: side(i, b.atoms[0] === i ? b.atoms[1] : b.atoms[0], bi) })).filter((c) => c.atoms).sort((p, q) => Number(q.i === asked) - Number(p.i === asked) || p.atoms.length - q.atoms.length);
     if (!ends.length) {
-      skipped.push({ bond: bi, reason: "ring bond" });
+      const grown = marked && b.type === 2 && visible < 0.4 * L && growRingEdge(mol, ctx, bi, visible);
+      if (grown) rows.push(grown);
+      else skipped.push({ bond: bi, reason: "ring bond" });
       return;
     }
     const { i: moving, atoms } = ends[0], anchor = b.atoms[0] === moving ? b.atoms[1] : b.atoms[0];
