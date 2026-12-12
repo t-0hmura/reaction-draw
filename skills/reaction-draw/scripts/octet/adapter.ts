@@ -508,12 +508,12 @@ function ownSymbol(mol: any, pcs: {text: string; box: Box; sign: boolean}[][], p
 }
 
 // What an arrow end reads as: the nearest atom (the box of its symbol letters, or the point of a bare vertex), unless a
-// bond's axis is nearer and the end sits beside the middle part of that bond (20-80 % along it): then that bond.
+// bond is nearer and the end sits beside the middle part of that bond (20-80 % along it): then that bond.
 // `center` is the atom whose center is nearest.  The router keeps every end reading as what was asked; the report
 // gives this reading for each end.
 // of a bond's length: how far a bond end of an arrow stays inside the part of the bond that reads as the bond
 const BOND_END_EDGE = 0.03;
-function readEnd(mol: any, px: Pt[], symbolBox: (j: number) => Box | null, p: Pt) {
+function readEnd(mol: any, px: Pt[], symbolBox: (j: number) => Box | null, p: Pt, drawing: any, cls: string[]) {
   let atom = -1, dA = 1e9, center = -1, dC = 1e9, bond = -1, dB = 1e9, along = 0;
   px.forEach((q, j) => {
     if (mol.atoms[j].hidden) return;
@@ -527,6 +527,18 @@ function readEnd(mol: any, px: Pt[], symbolBox: (j: number) => Box | null, p: Pt
     along = l2 ? ((p[0] - a[0]) * (c[0] - a[0]) + (p[1] - a[1]) * (c[1] - a[1])) / l2 : 0;
   }
   const middle = bond >= 0 && along > R.BOND_MIDDLE[0] && along < R.BOND_MIDDLE[1];
+  // Between two symbols the outer line of a multiple bond can be nearer
+  // than either letter even when its axis is not. Measure the actual strokes
+  // (including their clipping at the labels), without changing the bond or
+  // the part of its length that can be read as a bond end.
+  if (middle && dB >= dA && [2, 3].includes(mol.bonds[bond].type) && mol.bonds[bond].atoms.includes(atom)) {
+    const owners = polygonOwners(mol, drawing, cls);
+    owners.forEach((owner, k) => {
+      if (owner !== bond) return;
+      const poly: Pt[] = drawing.polygons[k];
+      for (let i = 0; i < poly.length; i++) dB = Math.min(dB, segDist(p, poly[i], poly[(i + 1) % poly.length]));
+    });
+  }
   return {kind: (middle && dB < dA ? 'bond' : 'atom') as 'atom' | 'bond', atom, bond, center, dA, dB, middle, along};
 }
 
@@ -1603,7 +1615,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
     e.atom === end.atoms[0] && (e.key?.startsWith('pair') || e.key?.startsWith('radical')) && dist(p, e.at) <= PAIR_GAP + .1);
   const misread = (p: Pt, end: End) => {
     if (end.kind === 'gap' || sideHasPair(p, end)) return 0;
-    const r = readEnd(mol, px, atomBox, p);
+    const r = readEnd(mol, px, atomBox, p, d0, cls);
     if (end.kind === 'atom') {
       const j = end.atoms[0];
       return (r.kind !== 'atom' || r.atom !== j ? 600 : 0) + (r.center !== j ? 600 : 0) + (r.middle && r.dB < r.dA + 4 ? (r.dA + 4 - r.dB) * 30 : 0);
@@ -1877,7 +1889,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
       }
       return out;
     };
-    const matches = (p: Pt, end: End) => { if (end.kind === 'gap' || sideHasPair(p, end)) return true; const r = readEnd(mol, px, atomBox, p); return end.kind === 'atom' ? r.kind === 'atom' && r.atom === end.atoms[0] && r.center === end.atoms[0] : r.kind === 'bond' && r.bond === bondIndex(end.atoms[0], end.atoms[1]); };
+    const matches = (p: Pt, end: End) => { if (end.kind === 'gap' || sideHasPair(p, end)) return true; const r = readEnd(mol, px, atomBox, p, d0, cls); return end.kind === 'atom' ? r.kind === 'atom' && r.atom === end.atoms[0] && r.center === end.atoms[0] : r.kind === 'bond' && r.bond === bondIndex(end.atoms[0], end.atoms[1]); };
     const srcPts = ends(req.src, 0.17 * L, [0.14 * L, 0.2 * L, 0.28 * L]).filter((s) => !repair || matches(s.p, req.src));
     // a head does not end beside a drawn pair (or unpaired electron) of the atom it points at: the dots belong to another arrow
     const headAtPair = (i: number, p: Pt): number => d0.electrons.some((e: any) => e.atom === i && (e.key?.startsWith('pair') || e.key?.startsWith('radical')) &&
@@ -2788,7 +2800,7 @@ function viewOf(m: any, refs: string[], numberReqs: NumberReq[], placedIds: stri
       const pair = d.electrons.find((e: any) => e.key?.startsWith('pair') && refOf(e.atom) === pairRef && dist(p, e.at) <= PAIR_GAP + .2);
       if (pair) return {kind: 'atom', refs: [pairRef], distance_pt: P(dist(p, pair.at))};
     }
-    const r = readEnd(M, px, symbolBox, p);
+    const r = readEnd(M, px, symbolBox, p, d, cls);
     if (r.kind === 'bond') { const b = M.bonds[r.bond]; return {kind: 'bond', refs: [refOf(b.atoms[0]), refOf(b.atoms[1])], distance_pt: P(r.dB)}; }
     return {kind: 'atom', refs: [refOf(r.atom)], distance_pt: P(r.dA)};
   };

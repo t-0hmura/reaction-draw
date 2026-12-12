@@ -9437,7 +9437,7 @@ function ownSymbol(mol, pcs, px, i) {
   return own.length ? own.reduce((a, b) => boxDist(px[i], a.box) <= boxDist(px[i], b.box) ? a : b).box : union3(pcs[i].filter((p) => !p.sign).map((p) => p.box));
 }
 var BOND_END_EDGE = 0.03;
-function readEnd(mol, px, symbolBox, p) {
+function readEnd(mol, px, symbolBox, p, drawing, cls) {
   let atom = -1, dA = 1e9, center = -1, dC = 1e9, bond = -1, dB = 1e9, along = 0;
   px.forEach((q, j) => {
     if (mol.atoms[j].hidden) return;
@@ -9464,6 +9464,14 @@ function readEnd(mol, px, symbolBox, p) {
     along = l2 ? ((p[0] - a[0]) * (c[0] - a[0]) + (p[1] - a[1]) * (c[1] - a[1])) / l2 : 0;
   }
   const middle2 = bond >= 0 && along > R.BOND_MIDDLE[0] && along < R.BOND_MIDDLE[1];
+  if (middle2 && dB >= dA && [2, 3].includes(mol.bonds[bond].type) && mol.bonds[bond].atoms.includes(atom)) {
+    const owners = polygonOwners(mol, drawing, cls);
+    owners.forEach((owner, k) => {
+      if (owner !== bond) return;
+      const poly = drawing.polygons[k];
+      for (let i = 0; i < poly.length; i++) dB = Math.min(dB, segDist(p, poly[i], poly[(i + 1) % poly.length]));
+    });
+  }
   return { kind: middle2 && dB < dA ? "bond" : "atom", atom, bond, center, dA, dB, middle: middle2, along };
 }
 function branchSide(mol, start, across, cut, skipPartial = false) {
@@ -10481,7 +10489,7 @@ function routeArrows(mol, ctx, job, seats = []) {
   const sideHasPair = (p, end) => end.kind === "atom" && d0.electrons.some((e) => e.atom === end.atoms[0] && (e.key?.startsWith("pair") || e.key?.startsWith("radical")) && dist(p, e.at) <= PAIR_GAP + 0.1);
   const misread = (p, end) => {
     if (end.kind === "gap" || sideHasPair(p, end)) return 0;
-    const r = readEnd(mol, px, atomBox, p);
+    const r = readEnd(mol, px, atomBox, p, d0, cls);
     if (end.kind === "atom") {
       const j = end.atoms[0];
       return (r.kind !== "atom" || r.atom !== j ? 600 : 0) + (r.center !== j ? 600 : 0) + (r.middle && r.dB < r.dA + 4 ? (r.dA + 4 - r.dB) * 30 : 0);
@@ -10773,7 +10781,7 @@ function routeArrows(mol, ctx, job, seats = []) {
       };
       const matches = (p, end) => {
         if (end.kind === "gap" || sideHasPair(p, end)) return true;
-        const r = readEnd(mol, px, atomBox, p);
+        const r = readEnd(mol, px, atomBox, p, d0, cls);
         return end.kind === "atom" ? r.kind === "atom" && r.atom === end.atoms[0] && r.center === end.atoms[0] : r.kind === "bond" && r.bond === bondIndex(end.atoms[0], end.atoms[1]);
       };
       const srcPts = ends(req.src, 0.17 * L, [0.14 * L, 0.2 * L, 0.28 * L]).filter((s) => !repair || matches(s.p, req.src));
@@ -11669,7 +11677,7 @@ window.drawFigure = async (job) => {
       const pair2 = d.electrons.find((e) => e.key?.startsWith("pair") && refOf(e.atom) === pairRef && dist(p, e.at) <= PAIR_GAP + 0.2);
       if (pair2) return { kind: "atom", refs: [pairRef], distance_pt: P(dist(p, pair2.at)) };
     }
-    const r = readEnd(M, px, symbolBox, p);
+    const r = readEnd(M, px, symbolBox, p, d, cls);
     if (r.kind === "bond") {
       const b = M.bonds[r.bond];
       return { kind: "bond", refs: [refOf(b.atoms[0]), refOf(b.atoms[1])], distance_pt: P(r.dB) };
