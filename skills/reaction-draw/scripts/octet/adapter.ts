@@ -118,6 +118,7 @@ const raySeg = (p: Pt, u: Pt, a: Pt, b: Pt): number | null => {
   const s = ((a[0] - p[0]) * ey - (a[1] - p[1]) * ex) / den, w = ((a[0] - p[0]) * u[1] - (a[1] - p[1]) * u[0]) / den;
   return s >= 0 && w >= 0 && w <= 1 ? s : null;
 };
+const PAIR_SEAT_TIE_DEG = 15;   // a reacting pair's seat on the narrow side of the bond its hook comes back onto counts this many degrees farther (narrowSide)
 const pageDeg = (from: Pt, to: Pt) => (((Math.atan2(-(to[1] - from[1]), to[0] - from[0]) * 180) / Math.PI) + 360) % 360;   // counterclockwise on the page
 const angDiff = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
 const r2 = (v: number, k = 100) => Math.round(v * k) / k;
@@ -838,7 +839,7 @@ function placeLonePairs(mol: any, ctx: Ctx, job: any) {
     const saved = {...(mol.atoms[i].angles ?? {})}, used: number[] = [];
     const end = sources.get(i), target: Pt | null = !end ? null : end.kind === 'atom' ? px[end.atoms[0]]
       : [(px[end.atoms[0]][0] + px[end.atoms[1]][0]) / 2, (px[end.atoms[0]][1] + px[end.atoms[1]][1]) / 2];
-    const want = target ? pageDeg(px[i], target) : 90;
+    const want = target ? pageDeg(px[i], target) : 90, narrow = narrowSide(mol, px, i, end);
     for (let pairIndex = 0; pairIndex < count; pairIndex++) {
       const key = `pair${pairIndex}`;
       mol.atoms[i].pairs = pairIndex + 1;  // later pairs must not occupy unassigned seats
@@ -906,7 +907,7 @@ function placeLonePairs(mol: any, ctx: Ctx, job: any) {
         // a reacting pair keeps off the side where a local arrow's hook comes onto the same atom (the two would touch)
         const hooked = pairIndex === 0 && target && hookDirs(mol, job, i, px).some((h: number) => angDiff(deg, h) < 70) ? 100 : 0;
         const score = Math.max(0, 1 - clear) * 1000 + Math.max(0, 35 - sep) * 30 + (deg % 90 ? 180 : 0) + (away ? 1000 : 0) + hooked
-          + (pairIndex === 0 && target ? angDiff(deg, want) : -sep * 0.2);
+          + (pairIndex === 0 && target ? angDiff(deg, want) + narrow(deg) : -sep * 0.2);
         if (score < best) { best = score; pick = deg; bestClear = clear; pickOpen = !(deg % 90) && clear >= 1 && sep >= 35 && !away && !hooked; }
       }
       if (countBlocks) { angle = pick; firstClear = bestClear; }
@@ -1043,7 +1044,9 @@ function hydrogenOnBond(mol: any, ctx: Ctx, i: number): boolean {
 }
 // The axial seat atom i's reacting lone pair takes in placeLonePairs (35 degrees or more from each bond, within 90
 // degrees of what it attacks, nearest that), or null: the written H keep off it.  A label with H and one bond keeps
-// its heavy atom at the bond (H2N, HO): the side across from the bond is the H's, not a seat.
+// its heavy atom at the bond (H2N, HO): the side across from the bond is the H's, not a seat.  For a hook back onto
+// one of i's own bonds, a seat on the side of that bond where the hook has less room counts PAIR_SEAT_TIE_DEG farther
+// (narrowSide), as in placeLonePairs.
 function pairSeat(mol: any, job: any, i: number, ctx?: Ctx): number | null {
   if (!mol.atoms[i].pairs) return null;
   let end: End | null = null;
@@ -1058,7 +1061,23 @@ function pairSeat(mol: any, job: any, i: number, ctx?: Ctx): number | null {
   const free = [0, 90, 180, 270].filter((deg) => deg !== hSide && angDiff(deg, want) <= 90 && bondDirs.every((b: number) => angDiff(deg, b) >= 35));
   const hooks = hookDirs(mol, job, i, px), clear = free.filter((deg) => hooks.every((h: number) => angDiff(deg, h) >= 70));
   const seats = clear.length ? clear : free;
-  return seats.length ? seats.reduce((a, b) => (angDiff(b, want) < angDiff(a, want) ? b : a)) : null;
+  if (!seats.length) return null;
+  const narrow = narrowSide(mol, px, i, end);
+  return seats.reduce((a, b) => (angDiff(b, want) + narrow(b) < angDiff(a, want) + narrow(a) ? b : a));
+}
+// For a reacting pair of atom i whose arrow hooks back onto one of i's own bonds (i-j): PAIR_SEAT_TIE_DEG for a seat
+// (degrees) on the side of i-j where the hook has less room (the angle at j from j->i to j's next bond on that side),
+// else 0: a seat that far nearer what it attacks still wins.  Any other pair: 0 for every seat.
+function narrowSide(mol: any, px: Pt[], i: number, end: End | null | undefined): (deg: number) => number {
+  if (!end || end.kind !== 'bond' || !end.atoms.includes(i)) return () => 0;
+  const j = end.atoms[0] === i ? end.atoms[1] : end.atoms[0], u = pageDeg(px[i], px[j]), back = pageDeg(px[j], px[i]);
+  const signed = (x: number) => ((x % 360) + 540) % 360 - 180;
+  // a bond of j on a seat's side of i-j turns from j->i the other way than the seat turns from i->j
+  const turns = mol.bonds.filter((b: any) => b.type !== HBOND && b.atoms.includes(j) && !b.atoms.includes(i))
+    .map((b: any) => signed(pageDeg(px[j], px[b.atoms[0] === j ? b.atoms[1] : b.atoms[0]]) - back));
+  const room = (side: number) => turns.filter((t: number) => Math.sign(t) === -side).reduce((r: number, t: number) => Math.min(r, Math.abs(t)), 180);
+  const left = room(1), right = room(-1);
+  return (deg: number) => { const side = Math.sign(signed(deg - u)); return (side > 0 ? left < right - 1e-6 : side < 0 && right < left - 1e-6) ? PAIR_SEAT_TIE_DEG : 0; };
 }
 // The side (0 right, 180 left) toward which a fishhook leaves atom i's unpaired electron, or null: the written H keep
 // off it, so that the dot and the arrow read as the heavy atom's (OH*, not *HO).

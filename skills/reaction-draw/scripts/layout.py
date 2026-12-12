@@ -27,6 +27,8 @@ ROW_WIDTH_PT = 504.0        # the ACS double column (7 in, draw_figure.ACS_COLUM
                             # panels wrap into rows that fit it, two or more panels to a row
 SPECIES_GAP = 0.5           # white space kept between two species of a panel (bond lengths; check_rules.det_species_gap)
 PAIR_PAD = 0.27             # how far the dots of a reacting pair reach outside the label box (bond lengths; 3 pt and a margin for the label estimate)
+CUT_WAVE = 0.3              # the wavy mark at a cut atom reaches this far each side of it, across its bond (bond lengths;
+                            # Octet Draw's render.ts draws a wave 0.6 bond lengths long)
 NEAR_DIST = 1.3             # default distance of a "near" placement of a species (atom to its middle)
 HEAD_LANE = (0.3, 1.0)      # bonds: the stretch out from an atom that a curved arrow's head comes in along ...
 HEAD_ROOM = 0.3             # ... and the white (bonds) it wants on each side there, within check_rules.HEAD_BESIDE_DEG
@@ -1449,7 +1451,22 @@ class Layout(object):
         for e in mol.order:
             a, b = (mol.map[i] for i in e)
             pts += [(ex[a][0] + t * (ex[b][0] - ex[a][0]), ex[a][1] + t * (ex[b][1] - ex[a][1])) for t in (0.25, 0.5, 0.75)]
-        return pts, boxes
+        return pts + self.cut_waves(sid, ex, skip), boxes
+
+    def cut_waves(self, sid, xy, skip=()):
+        """Points along the wavy mark drawn across the bond at each cut atom of sid (CUT_WAVE either side of the atom):
+        the ink the checks read there, which the atom's small box does not reach."""
+        import specutil
+        mol, out = self.mol[sid], []
+        for i, a in enumerate(mol.atoms):
+            if a['map'] in skip or not mol.adj[i] or specutil.atom_kind(self.sp[sid], a) != 'cut':
+                continue
+            p, q = xy[a['map']], xy[mol.map[mol.adj[i][0]]]
+            d = dist(p, q)
+            if d > 1e-9:
+                n = ((p[1] - q[1]) / d, (q[0] - p[0]) / d)
+                out += [(p[0] + s * n[0], p[1] + s * n[1]) for s in (-CUT_WAVE, -CUT_WAVE / 2, CUT_WAVE / 2, CUT_WAVE)]
+        return out
 
     def panel_ink(self, pid, skip=None, pads=False, ends=None):
         """The ink of everything placed in a panel except species skip, with the hydrogen-bond lines between them.
@@ -3612,6 +3629,9 @@ class Layout(object):
             pa, pb = self.xy[a['sid']][a['atom']], self.xy[b['sid']][b['atom']]
             count = max(2, int(dist(pa, pb) / .15))
             pts += [(add(pa, (pb[0] - pa[0], pb[1] - pa[1]), k / count), False) for k in range(count + 1)]
+        for pa, pb in self.arrow_lines(pid):   # a curved arrow between two molecules runs near this line: a text keeps off it
+            count = max(2, int(dist(pa, pb) / .15))
+            pts += [(add(pa, (pb[0] - pa[0], pb[1] - pa[1]), k / count), False) for k in range(count + 1)]
         for b in p['boxes']:            # the two sides of a transition state's brackets, drawn round its species (arrange)
             if b.get('ts'):
                 x1, y1, x2, y2 = self.bbox(['%s.%s' % (pid, k) for k in b['species']])
@@ -3739,6 +3759,22 @@ class Layout(object):
             x = c[0] - {'center': 0.0, 'left': w / 2.0, 'right': -w / 2.0}[align]
             out.append({'text': text, 'x': x, 'y': c[1], 'size': t['size'], 'align': align, 'box': box,
                         **({'near': '%s:%s' % (t['near']['sid'], t['near']['atom'])} if 'xy' not in t else {})})
+        return out
+
+    def arrow_lines(self, pid):
+        """[(start, end)] of the panel's curved arrows between two molecules: from the middle of the atoms it leaves to
+        the middle of those it reaches (to the atom that receives a pair making a new bond to the atom it leaves, as
+        settle reads the arrow)."""
+        out = []
+        for ar in self.panels[self.pidx[pid]]['arrows']:
+            ends = [[(r['sid'], m) for r in (e.get('members') or [e]) for m in (r['atom'], r.get('atom2')) if m is not None]
+                    for e in (ar['from'], ar['to'])]
+            if ar['to'].get('members') and len(set(ends[1]) - set(ends[0])) == 1:
+                ends[1] = sorted(set(ends[1]) - set(ends[0]))
+            if len({s for s, _ in ends[0] + ends[1]}) < 2 or any(s not in self.xy or m not in self.xy[s] for s, m in ends[0] + ends[1]):
+                continue
+            pa, pb = ([sum(self.xy[s][m][k] for s, m in e) / len(e) for k in (0, 1)] for e in ends)
+            out.append((tuple(pa), tuple(pb)))
         return out
 
     def residue_boxes(self, sid, ex):

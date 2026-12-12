@@ -3939,7 +3939,8 @@ def layout_signals(f, res, angles_rows=()):
     an arrow within ARROW_CLEAR_BOND of other ink (arrows_clear), an arrow whose best route breaks a rule the checks
     judge (the backend's "no route keeps every rule", or "no route found"), and a chain angle more than SIGNAL_ANGLE off
     120 degrees at an atom with no metal neighbour, outside a repeat unit and not excused in the input.  A local arrow
-    kept on its proper side across its own atom's bond (an overlap_arrow_bond warning "at its own atom") is not one.
+    kept on its proper side across its own atom's bond (an overlap_arrow_bond warning "at its own atom") is not one,
+    unless the arrow fails an overlap check as well.
     Returns [(kind, arrow id or atom ref, size)]: the gap in pt for arrows_clear, 1 for a route, the degrees off."""
     from iupac_features import METALS
     out = []
@@ -3948,9 +3949,11 @@ def layout_signals(f, res, angles_rows=()):
         if m:
             out.append(('arrows_clear', m[1], float(m[2])))
     own = ' '.join(w for w in res.get('overlap_arrow_bond', {}).get('warnings', []) if ' at its own atom ' in w)
+    failed = {a for n in ('overlap_arrow_text', 'overlap_arrow_bond', 'overlap_arrow_arrow')
+              for x in res.get(n, {}).get('findings', []) for a in getattr(x, 'arrows', None) or ()}
     for p in getattr(f, 'problems', []):
         m = re.fullmatch(r'arrow (\S+): (?:no route keeps every rule \(.*\)|no route found)', p)
-        if m and not re.search(r'(?<![\w.:-])%s(?![\w.-])' % re.escape(m[1]), own):
+        if m and (m[1] in failed or not re.search(r'(?<![\w.:-])%s(?![\w.-])' % re.escape(m[1]), own)):
             out.append(('route', m[1], 1.0))
     poly = {end.rsplit(':', 1)[0] for end in _polymer_crossing_refs(f)}
     for ref, _, dev in angles_rows:
