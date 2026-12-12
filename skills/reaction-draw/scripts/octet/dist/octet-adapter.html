@@ -10128,14 +10128,17 @@ function placeFoldedHydrogens(mol, ctx, job) {
     const dotSeat = radicalSeat(mol, job, i);
     if (mol.atoms[i].hidden || (job.fixedLabelAligns ?? []).includes(i) || !mol.bonds.some((b) => b.atoms.includes(i)) && dotSeat === null) continue;
     const hbondDirs = hbondHDirs(mol, i);
-    const stackOk = stackable(mol, i) || hbondDirs.length > 0;
+    const numbered = (job.attached ?? []).some((t) => t.atom === i && job.captionRoles?.[t.caption] === "label_number");
+    const stackOk = numbered || stackable(mol, i) || hbondDirs.length > 0;
     const stacked = ["above", "below"].includes(mol.atoms[i].align) && !stackOk;
     if (!stacked && alignFree(mol, ctx, i)) continue;
     const seat = pairSeat(mol, job, i, ctx), px = atomPxOf(mol);
+    const caps = numbered ? captionBoxes(mol, ctx, job).map((c) => ({ box: c.box, atom: -1 })) : [];
     const bondDirs = mol.bonds.filter((b) => b.atoms.includes(i) && b.type !== HBOND2 && !b.atoms.some((j) => mol.atoms[j].hidden)).map((b) => pageDeg(px[i], px[b.atoms[0] === i ? b.atoms[1] : b.atoms[0]]));
     const cost = () => {
       const side = SIDE_DEG[hydrogenSide(mol, ctx, i) ?? ""];
-      return labelClash(mol, ctx, i) + (seat !== null && side === seat ? 2e5 : 0) + (dotSeat !== null && side === dotSeat ? 2e5 : 0) + foreignShort(mol, ctx, job, i) * 20 + hydrogenRoomShort(mol, ctx, i) * 2e4 + (side !== void 0 && bondDirs.some((b) => angDiff(side, b) < 45) || hydrogenOnBond(mol, ctx, i) ? 1e6 : 0) + (side !== void 0 && hbondDirs.some((b) => angDiff(side, b) < 46) ? 3e5 : 0) + (hydrogenInDoubleBondV(mol, i, side) ? 1e6 : 0);
+      if (numbered && side === SIDE_DEG.right) return Infinity;
+      return labelClash(mol, ctx, i, caps) + (seat !== null && side === seat ? 2e5 : 0) + (dotSeat !== null && side === dotSeat ? 2e5 : 0) + foreignShort(mol, ctx, job, i) * 20 + hydrogenRoomShort(mol, ctx, i) * 2e4 + (side !== void 0 && bondDirs.some((b) => angDiff(side, b) < 45) || hydrogenOnBond(mol, ctx, i) ? 1e6 : 0) + (side !== void 0 && hbondDirs.some((b) => angDiff(side, b) < 46) ? 3e5 : 0) + (hydrogenInDoubleBondV(mol, i, side) ? 1e6 : 0);
     };
     let best = stacked ? Infinity : cost(), chosen = mol.atoms[i].align;
     if (best < 1) continue;
@@ -11762,7 +11765,15 @@ window.drawFigure = async (job) => {
   });
   const textsOut = texts.filter((x) => x.caption !== null && !numberCaps.has(capIndex.get(x.caption) ?? -1)).map((x) => {
     const k = capIndex.get(x.caption) ?? -1;
-    return { text: x.text, role: roleOf(k), caption: k, box_pt: PB(x.ink), size_pt: r2(M.captions[k]?.size ?? M.style.captionSize, 100) };
+    const number = roleOf(k) === "label_number" && job.attached?.find((t2) => t2.caption === k);
+    return {
+      text: x.text,
+      role: roleOf(k),
+      caption: k,
+      box_pt: PB(x.ink),
+      size_pt: r2(M.captions[k]?.size ?? M.style.captionSize, 100),
+      ...number ? { numbered_atom: refOf(number.atom) } : {}
+    };
   });
   const piecesOut = labelTexts.map((x, k) => ({ ref: pieceAtom.has(k) ? refOf(pieceAtom.get(k)) : null, text: x.text, box_pt: PB(x.ink), size_pt: r2(d.labels[k]?.size / pt2, 100) }));
   const font = fontCheck(ctx), fontProblems = [];

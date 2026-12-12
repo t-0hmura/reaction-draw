@@ -824,6 +824,9 @@ def _room_ink(fig, sids=None):
             r = (c.get('outer_d') or 7.4) / 2
             items.append((c['ref'], 'circle', (c['center'][0] - r, c['center'][1] - r, c['center'][0] + r, c['center'][1] + r)))
     items += [(n['ref'], 'number', tuple(n['box'])) for n in fig.report.get('numbers') or [] if n.get('box') and mine(n['ref'])]
+    # A full-size number attached to the element moves with its atom, too.
+    items += [(t['numbered_atom'], 'label_number', tuple(t['box'])) for t in fig.report.get('texts') or []
+              if t.get('box') and t.get('numbered_atom') and mine(t['numbered_atom'])]
     for pair in fig.report.get('lone_pairs') or []:
         dots = [d for d in pair.get('dots') or [] if d]
         if dots and pair.get('ref') in fig.atoms and mine(pair['ref']):
@@ -896,6 +899,8 @@ def _room_gaps(fig, items, segs, shift=None, failing=None):
     for (ra, ka, a), (rb, kb, b) in itertools.combinations(boxes, 2):
         if ra != rb and ra.rsplit(':', 1)[0] == rb.rsplit(':', 1)[0] \
                 and not (ka == kb == 'label' and frozenset((ra, rb)) in bonded):
+            if {ka, kb} == {'label_number', 'number'}:
+                continue                              # the free number is seated separately around the fixed caption
             if ka == kb == 'label':                   # as check_rules.det_overlap_text_text measures it
                 note(ra, rb, check_rules.box_gap(a, b), ROOM_MARK_PT if nbr[ra] & nbr[rb] else ROOM_PT)
             elif {ka, kb} == {'circle', 'label'}:     # as check_rules.det_overlap_charge measures it

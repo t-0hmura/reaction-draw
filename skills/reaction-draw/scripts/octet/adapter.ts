@@ -1266,18 +1266,23 @@ function placeFoldedHydrogens(mol: any, ctx: Ctx, job: any) {
     // the hydrogen bonds the atom takes from a drawn H: H written toward one read as H...H, so an atom with one may also
     // write its H above or below its symbol (an atom that gives its own written H keeps them toward the bond: N-H...O)
     const hbondDirs = hbondHDirs(mol, i);
-    const stackOk = stackable(mol, i) || hbondDirs.length > 0;
+    const numbered = (job.attached ?? []).some((t: any) => t.atom === i && job.captionRoles?.[t.caption] === 'label_number');
+    const stackOk = numbered || stackable(mol, i) || hbondDirs.length > 0;
     const stacked = ['above', 'below'].includes(mol.atoms[i].align) && !stackOk;
     if (!stacked && alignFree(mol, ctx, i)) continue;
     // written H on the reacting pair's seat count as H on bond ink; so do H written within 45 degrees of one of the
     // atom's drawn bonds, or toward one as one_label_bonds reads it (NH-C, H2N on the right of its bond): the heavy
     // atom stands at its bonds
     const seat = pairSeat(mol, job, i, ctx), px = atomPxOf(mol);
+    // The number beside an element occupies space even when the atom also
+    // has a hydrogen. Keep the H clear of its own number and nearby captions.
+    const caps = numbered ? captionBoxes(mol, ctx, job).map(c => ({box: c.box, atom: -1})) : [];
     const bondDirs = mol.bonds.filter((b: any) => b.atoms.includes(i) && b.type !== HBOND && !b.atoms.some((j: number) => mol.atoms[j].hidden))
       .map((b: any) => pageDeg(px[i], px[b.atoms[0] === i ? b.atoms[1] : b.atoms[0]]));
     const cost = () => {
       const side = SIDE_DEG[hydrogenSide(mol, ctx, i) ?? ''];
-      return labelClash(mol, ctx, i) + (seat !== null && side === seat ? 200000 : 0) + (dotSeat !== null && side === dotSeat ? 200000 : 0)
+      if (numbered && side === SIDE_DEG.right) return Infinity;
+      return labelClash(mol, ctx, i, caps) + (seat !== null && side === seat ? 200000 : 0) + (dotSeat !== null && side === dotSeat ? 200000 : 0)
         + foreignShort(mol, ctx, job, i) * 20
         // H written too near a bond of the molecule fail the checks as letters on a bond do
         + hydrogenRoomShort(mol, ctx, i) * 20000
@@ -2849,7 +2854,12 @@ function viewOf(m: any, refs: string[], numberReqs: NumberReq[], placedIds: stri
   });
   // captions: titles, texts, residue labels, conditions, numbers (glyph ink boxes)
   // (the numbers are listed under "numbers" only)
-  const textsOut = texts.filter((x) => x.caption !== null && !numberCaps.has(capIndex.get(x.caption!) ?? -1)).map((x) => { const k = capIndex.get(x.caption!) ?? -1; return {text: x.text, role: roleOf(k), caption: k, box_pt: PB(x.ink), size_pt: r2((M.captions![k]?.size ?? M.style!.captionSize), 100)}; });
+  const textsOut = texts.filter((x) => x.caption !== null && !numberCaps.has(capIndex.get(x.caption!) ?? -1)).map((x) => {
+    const k = capIndex.get(x.caption!) ?? -1;
+    const number = roleOf(k) === 'label_number' && job.attached?.find((t: any) => t.caption === k);
+    return {text: x.text, role: roleOf(k), caption: k, box_pt: PB(x.ink), size_pt: r2((M.captions![k]?.size ?? M.style!.captionSize), 100),
+      ...(number ? {numbered_atom: refOf(number.atom)} : {})};
+  });
   const piecesOut = labelTexts.map((x, k) => ({ref: pieceAtom.has(k) ? refOf(pieceAtom.get(k)!) : null, text: x.text, box_pt: PB(x.ink), size_pt: r2(d.labels[k]?.size / pt, 100)}));
   const font = fontCheck(ctx), fontProblems: string[] = [];
   if (font.checked && Math.abs(font.ratio - 1) > FONT_WIDTH_TOL)

@@ -443,7 +443,8 @@ class Figure(object):
         for t in rep.get('texts') or []:
             if t.get('role') == 'number':                        # numbers are read from "numbers"
                 continue
-            out['texts'].append({'text': t.get('text'), 'box': _box(t.get('box_pt')), 'role': t.get('role'), 'ref': t.get('ref')})
+            out['texts'].append({'text': t.get('text'), 'box': _box(t.get('box_pt')), 'role': t.get('role'), 'ref': t.get('ref'),
+                                 'numbered_atom': t.get('numbered_atom')})
         for p in rep.get('label_pieces') or []:                  # glyph ink of each piece of an atom label
             box = _box(p.get('box_pt'))
             if p.get('ref') and box:
@@ -1243,8 +1244,10 @@ def det_labels_drawn(f):
         drawn = ''.join(p['text'] for p in pieces).replace("'", '\u2032')
         want = {w.replace("'", '\u2032') for w in label_readings(a['label'])}
         numbered = re.match(r"^([A-Z][a-z]?)[0-9]+['\u2032\u2033]*$", a['label'])
-        if numbered and a.get('kind', 'atom') == 'atom' and numbered.group(1) == a.get('el'):
-            want.add(numbered.group(1))
+        if numbered and a.get('kind', 'atom') == 'atom' and numbered.group(1) == a.get('el') and a['el'] != 'H':
+            h = int(a.get('display_h', a.get('h')) or 0)
+            hs = ('H' + (str(h) if h > 1 else '')) if h else ''
+            want = {hs + a['el'], a['el'] + hs}
         if drawn not in want:
             out.append('%s: label %r is drawn as %r' % (ref, a['label'], drawn))
     return out

@@ -515,14 +515,6 @@ def build_job(resolved, options=None):
             residue = label     # read to the left, Octet would garble it (reversed_badly): written as a residue's name
         numbered = NUMBERED.match(label) if label and a.get('kind', 'atom') == 'atom' and not residue else None
         if numbered and numbered.group(1) == el and el != 'H':
-            want_h = (int(a.get('display_h', a.get('h')) or 0) if a.get('preserve_h') or a.get('ts')
-                      else max(0, octet_hydrogens(el, charge, used[ref]) - int(a.get('radical') or 0)))
-            if a.get('display_h') is not None:
-                want_h = a['display_h']
-            numbered = numbered if not want_h else None
-        else:
-            numbered = None
-        if numbered:
             # An atom numbered with its element (O3, N1'): Octet would draw the digits of the label as a subscript (O3
             # as ozone) and stop the bonds at the box round the whole label.  The atom keeps its own symbol, where the
             # bonds stop, and the number follows it at full size as a caption that moves with the atom.
