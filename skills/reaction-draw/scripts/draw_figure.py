@@ -270,7 +270,9 @@ def _candidates(jobs, out, fig, draw, draw_args, accept, stats, stage, keep_reso
 
 
 def retry_placements(resolved, out, fig, result, draw, draw_args, stats):
-    """Try extra backend candidates only after an exact rule fails; keep checks and passing figures unchanged."""
+    """Try extra backend candidates only after an exact rule fails; keep checks and passing figures unchanged.  The
+    arrows are routed again only when two arrows touch (overlap_arrow_arrow: the reversed arrows and hook seats are
+    tried only here); the page already widens its own search for an arrow whose routes all break a rule."""
     import copy
     notes, accepted = [], {}
     for targets, flag in ((('charge_own_atom', 'overlap_charge', 'charge_open'), 'repairCharges'),
@@ -279,7 +281,7 @@ def retry_placements(resolved, out, fig, result, draw, draw_args, stats):
         if not _retryable(result):
             break
         failed = [name for name in targets if name in result['failed']]
-        if not failed:
+        if not failed or flag == 'repairArrows' and 'overlap_arrow_arrow' not in failed:
             continue
         options = dict(accepted, **{flag: True})
         named = [x for name in failed for x in result['checks'][name]['findings']]
@@ -415,8 +417,27 @@ HOOK_SEATS = {'on': False}     # a kept drawing of this run needed hookSeats (tw
 LABEL_ALIGNS = {}              # the side of an atom's written H that a kept drawing chose for its number: later retries keep it
 STRETCH_AT = {}                # a numbered atom whose bonds a kept drawing grew for its number: later retries keep them grown
 NUMBERS_TRIED = {'fig': None}  # the drawing the first layout returned after drawing its number seats: not drawn again
+SHORT_HOOKS = {}               # the local arrows the first layout drew as short hooks (adapter options): every later drawing
+                               # keeps them
 ROOM_GROWN = []                # bonds the first layout grew to give crowded marks room [(atom, atom, moving atom, ratio)]:
                                # every later drawing keeps them grown
+
+
+def _kept_job(resolved, options):
+    """(resolved, options) with what the kept drawings chose: the short hooks, the H sides and grown bonds of numbers,
+    and the bonds grown for room (each only where the options do not set it themselves)."""
+    if SHORT_HOOKS:
+        options = dict(options or {}, **SHORT_HOOKS)
+    if LABEL_ALIGNS:
+        resolved = copy.deepcopy(resolved)
+        for a in (a for p in resolved['panels'] for a in p['atoms']):
+            if a['ref'] in LABEL_ALIGNS and 'native_align' not in a:
+                a['native_align'] = LABEL_ALIGNS[a['ref']]
+    if STRETCH_AT and not (options or {}).get('stretchAt'):
+        options = dict(options or {}, stretchAt={'refs': sorted(STRETCH_AT), 'ratio': max(STRETCH_AT.values())})
+    if ROOM_GROWN and not (options or {}).get('stretchBonds'):
+        options = dict(options or {}, stretchBonds=[{'a': u, 'b': v, 'move': m, 'ratio': r} for u, v, m, r in ROOM_GROWN])
+    return resolved, options
 
 
 def _repair_options(fig, result):
@@ -519,8 +540,8 @@ def _pair_panel(pair):
 def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
     """The layout the figure is drawn with, chosen from candidates drawn side by side only to be checked
     (octet_draw.score), when the first drawing (in out, without PNGs) fails a check its layout can change
-    (SETTLE_CHECKS) or a number check, an arrow's best route breaks a rule (a route signal), or marks of one molecule
-    stand closer than ROOM_PT.
+    (SETTLE_CHECKS) or a number check, an arrow's best route breaks a rule (a route signal), a local arrow comes close to
+    another arrow or to letters (_local_arrows), or marks of one molecule stand closer than ROOM_PT.
 
     Round 1: settle's next layouts of the panels the failed findings and the route signals name (ranks 1-3, then 4-7
     for a panel still failing a check) and more white between two molecules closer than half a bond (GAP_MARGINS).
@@ -530,9 +551,10 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
     from the layout search and a molecule moved rigidly; the best by figure_key (a tilt off the 30-degree grid after the others) when better than the kept
     one.  A candidate adds no finding to a protected check, brings no two molecules closer and brings in no route signal
     of another arrow; one of round 2 also brings no more arrows close to other ink (_more_signals).  Then a number the
-    kept drawing fails gets its seats (_number_round), and last, while marks of one molecule stand closer than ROOM_PT,
-    bonds grown to part them (_room_round; ROOM_DRAWS for a figure that passes, else within the budget).  A number or
-    crowded marks alone start these two only.  The kept layout is drawn into out once with its PNGs; settle.CHOICE, settle.PAIR_EXTRA and
+    kept drawing fails gets its seats (_number_round); while marks of one molecule stand closer than ROOM_PT, bonds
+    grown to part them (_room_round; ROOM_DRAWS for a figure that passes, else within the budget); and last, local
+    arrows close to another arrow or to letters drawn as short hooks (_hook_round, kept in SHORT_HOOKS).  A number,
+    such arrows or crowded marks alone start these three only.  The kept layout is drawn into out once with its PNGs; settle.CHOICE, settle.PAIR_EXTRA and
     ROOM_GROWN keep it for the later stages.
     wrap(options): the options the drawing adds.  Returns (figure, checks, notes)."""
     import layout
@@ -544,7 +566,8 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
     routes = [s[1] for s in result.get('signals') or [] if s[0] == 'route']
     layout_failed = set(result['failed']) & set(SETTLE_CHECKS)
     numbers = set(result['failed']) & {'number_place', 'number_clear'}
-    if not (layout_failed or routes or numbers or _crowded(fig)):
+    hooks = _local_arrows(fig, result)
+    if not (layout_failed or routes or numbers or hooks or _crowded(fig)):
         octet_draw.make_pngs(out, check_rules.load_state(out)['resolved'], **draw_args)
         return fig, result, notes
     fig.saved = check_rules.load_state(out)['reload']
@@ -646,7 +669,7 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
                     and not _closer(base, best[4]):
                 kept = best[0]
                 cur_fig, cur, cur_job, cur_notes = best[3], best[4], (best[1], options), [best[2]]
-    for _ in range(SECOND_ROUNDS if layout_failed or routes else 0):     # (a number or crowded marks alone: none)
+    for _ in range(SECOND_ROUNDS if layout_failed or routes else 0):     # (a number, hooks or crowded marks alone: none)
         if not (_retryable(cur) and set(cur['failed']) & (set(SETTLE_CHECKS) | layout_repair.KINDS)) \
                 or DRAW_BUDGET['left'] <= 0:
             break
@@ -681,6 +704,11 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
             DRAW_BUDGET['left'] = budget
     cur_notes = cur_notes + roomed
     ROOM_GROWN[:] = grown
+    if (ids := _local_arrows(cur_fig, cur)) and DRAW_BUDGET['left'] > 0:
+        cur_fig, cur, cur_job, short = _hook_round(out, fig, cur_fig, cur, cur_job, draw_args, stats, wrap, ids)
+        if short:
+            SHORT_HOOKS.update(short)
+            cur_notes = cur_notes + [_hook_note(short)]
     put(kept)
     if cur_job is None:
         octet_draw.make_pngs(out, check_rules.load_state(out)['resolved'], **draw_args)
@@ -1532,6 +1560,33 @@ def retry_short_hooks(out, fig, result, draw, draw_args, stats):
     return fig, result, {}
 
 
+def _hook_round(out, fig, cur_fig, cur, cur_job, draw_args, stats, wrap, ids):
+    """The local arrows ids of the kept drawing (_local_arrows) drawn as short hooks (adapter option compactArrows), at
+    the standard bond length and with their bonds grown to each of STRETCH_RATIOS, scored side by side on the kept
+    drawing's layout with what the kept drawings chose (_kept_job).  The first of these (the shortest bonds first) whose
+    hooks fit (_hooks_fit) and clear those arrows is kept, else the standard-length one with short hooks; either only
+    when no check gains a finding, no two molecules come closer, and the findings or the arrows_clear warnings fall.
+    Returns (figure, checks, job, the hook options kept or {})."""
+    resolved = cur_job[0] if cur_job else cur_fig.resolved
+    options = [{'compactArrows': ids}] + [{'compactArrows': ids, 'stretchArrows': {'ids': ids, 'ratio': r}} for r in STRETCH_RATIOS]
+    jobs = [_kept_job(resolved, o) for o in options]
+    found = _score([(r, wrap(o)) for r, o in jobs], out, fig, draw_args, stats)
+    before, warned = _counts(cur), len(cur['checks'].get('arrows_clear', {}).get('warnings', []))
+    def accept(checked):
+        after = _counts(checked)
+        fewer = len(checked['checks'].get('arrows_clear', {}).get('warnings', []))
+        return (all(after.get(n, 0) <= before.get(n, 0) for n in after) and not _closer(cur, checked)
+                and (sum(after.values()) < sum(before.values()) or fewer < warned))
+    usable = [error is None and checked is not None and accept(checked) for _, checked, error in found]
+    pick = next((k for k, (candidate, checked, _) in enumerate(found)
+                 if usable[k] and _clear_of_arrows(checked, ids) and _hooks_fit(candidate, ids)), None)
+    if pick is None and found and usable[0] and _hooks_fit(found[0][0], ids):    # no bond length clears them
+        pick = 0
+    if pick is None:
+        return cur_fig, cur, cur_job, {}
+    return found[pick][0], found[pick][1], jobs[pick], options[pick]
+
+
 def _hook_note(short):
     ratio = short.get('stretchArrows', {}).get('ratio')
     return 'short hooks: %s%s' % (', '.join(short['compactArrows']), ' (bonds %.2f standard lengths)' % ratio if ratio else '')
@@ -1575,6 +1630,7 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
     LABEL_ALIGNS.clear()
     STRETCH_AT.clear()
     ROOM_GROWN.clear()
+    SHORT_HOOKS.clear()
     NUMBERS_TRIED['fig'] = None
     retry_counts = {stage: {'draws': 0} for stage in ('first_layout', 'retry_placements')}
     DRAW_BUDGET['left'] = MAX_RETRY_DRAWS
@@ -1619,35 +1675,15 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
                                              retry_counts['first_layout'])
             notes.extend(laid)
             resolved = fig.resolved
-            kept_plain = draw            # the later drawings keep what the kept drawings chose (H sides, grown bonds)
+            kept_plain = draw            # the later drawings keep what the kept drawings chose (hooks, H sides, grown bonds)
             def draw(resolved, dest, options=None, _plain=kept_plain, **kw):
-                if LABEL_ALIGNS:
-                    resolved = copy.deepcopy(resolved)
-                    for a in (a for p in resolved['panels'] for a in p['atoms']):
-                        if a['ref'] in LABEL_ALIGNS and 'native_align' not in a:
-                            a['native_align'] = LABEL_ALIGNS[a['ref']]
-                if STRETCH_AT and not (options or {}).get('stretchAt'):
-                    options = dict(options or {}, stretchAt={'refs': sorted(STRETCH_AT), 'ratio': max(STRETCH_AT.values())})
-                if ROOM_GROWN and not (options or {}).get('stretchBonds'):
-                    options = dict(options or {}, stretchBonds=[{'a': u, 'b': v, 'move': m, 'ratio': r}
-                                                                for u, v, m, r in ROOM_GROWN])
-                return _plain(resolved, dest, options=options, **kw)
+                return _plain(*_kept_job(resolved, options), dest, **kw)
         # the verdict of the first layout, before the fixes of arrows, numbers, texts and bond lengths
         first_drawing = {'failed': list(result['failed']),
                          'findings': {n: result['checks'][n]['findings'] for n in result['failed']},
                          'signals': list(result.get('signals', []))}
-        short, hooks_fig = {}, None
-        if native_backend:
-            retry_counts['retry_short_hooks'] = {'draws': 0}
-            fig, result, short = retry_short_hooks(out, fig, result, draw, {
-                'png_width': png_width, 'dpi': dpi, 'octet_dir': octet_dir, 'node_modules': node_modules,
-                'browser_cmd': browser_cmd}, retry_counts['retry_short_hooks'])
-            hooks_fig = fig
-            if short:
-                notes.append(_hook_note(short))
-                plain = draw         # the later retries keep these arrows short
-                def draw(resolved, dest, options=None, **kw):
-                    return plain(resolved, dest, options=dict(options or {}, **short), **kw)
+        short, hooks_fig = dict(SHORT_HOOKS), fig
+        retry_counts['retry_short_hooks'] = {'draws': 0}
         if native_backend and _text_hits(result):
             retry_counts['retry_texts'] = {'draws': 0}
             fig, result, texted = retry_texts(out, fig, result, draw, {
