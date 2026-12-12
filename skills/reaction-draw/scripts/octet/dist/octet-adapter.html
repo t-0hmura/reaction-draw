@@ -9915,6 +9915,10 @@ function labelClash(mol, ctx, i, caps = []) {
     const notOwn = new Field(pad(d.label[i], 8), { polys: d.polygons.filter((_, k) => cls[k] === "bond" && !(owners[k] >= 0 && mol.bonds[owners[k]].atoms.includes(i))) });
     for (const part of pcs[i]) if (notOwn.overBox(part.ink, 1) <= 0) value += 1e6;
   }
+  const a = mol.atoms[i], own = ownSymbol(mol, pcs, atomPxOf(mol), i);
+  if (own && !a.circled && (Math.abs(a.charge ?? 0) >= 2 || a.charge && a.radical)) {
+    for (const part of pcs[i]) if (part.sign && part.box[1] >= (own[1] + own[3]) / 2) value += 1e6;
+  }
   return value;
 }
 function stackable(mol, i) {

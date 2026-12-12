@@ -1009,6 +1009,11 @@ function labelClash(mol: any, ctx: Ctx, i: number, caps: {box: Box; atom: number
     const notOwn = new Field(pad(d.label[i], 8), {polys: d.polygons.filter((_: any, k: number) => cls[k] === 'bond' && !(owners[k] >= 0 && mol.bonds[owners[k]].atoms.includes(i)))});
     for (const part of pcs[i]) if (notOwn.overBox(part.ink, 1) <= 0) value += 1e6;
   }
+  // a charge written as text (Zn2+, a charged radical) whose sign lies wholly below the middle of the symbol reads as a
+  // subscript and fails ion_text (check_rules.py): the alignment decides which side Octet seats the sign on
+  const a = mol.atoms[i], own = ownSymbol(mol, pcs, atomPxOf(mol), i);
+  if (own && !a.circled && (Math.abs(a.charge ?? 0) >= 2 || (a.charge && a.radical)))
+    for (const part of pcs[i]) if (part.sign && part.box[1] >= (own[1] + own[3]) / 2) value += 1e6;
   return value;
 }
 // A folded H may fill the short gap between two standard-length labeled atoms.

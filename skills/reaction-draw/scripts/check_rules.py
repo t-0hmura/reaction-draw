@@ -3561,6 +3561,31 @@ def det_species_gap(f):
                 if pair:
                     out.append(Finding('%s and %s are %.1f pt apart (under half a bond, %.1f pt)' % (pair[0], pair[1], gap, limit),
                                        atoms=pair, value=_shown(gap, 1), kind='species gap'))
+    # a residue name written on the line of another molecule's letters reads as one label with them (Cl- Ser132): the
+    # two keep half a bond apart along the line
+    found = {frozenset((f.atoms[a]['species'], f.atoms[b]['species'])) for x in out for a, b in [x.atoms]}
+    letters = [(ref, box) for ref, a in f.atoms.items() if not a.get('hidden_h') for box in f.label_parts(ref)]
+    residues = f.residue_atoms()
+    for t in f.report['texts']:
+        owner = (t.get('ref') or f.residue_atom(t, residues)) if t['box'] and t.get('role') in ('residue', 'abbrev') else None
+        if owner not in f.atoms:
+            continue
+        sa, box = f.atoms[owner]['species'], t['box']
+        near = {}
+        for ref, other in letters:
+            sb = f.atoms[ref]['species']
+            if sb == sa or sb.split('.', 1)[0] != sa.split('.', 1)[0] or frozenset((owner, ref)) in exempt:
+                continue
+            if min(box[3], other[3]) - max(box[1], other[1]) < 0.6 * min(box[3] - box[1], other[3] - other[1]):
+                continue                                 # not on the same line (a letter raised or dropped half a line)
+            gap = max(other[0] - box[2], box[0] - other[2])
+            if gap < limit and gap < near.get(sb, (limit,))[0]:
+                near[sb] = (gap, ref)
+        for sb, (gap, ref) in near.items():
+            if frozenset((sa, sb)) not in found:
+                found.add(frozenset((sa, sb)))
+                out.append(Finding('%s and %s are %.1f pt apart on one line (under half a bond, %.1f pt)' % (owner, ref, gap, limit),
+                                   atoms=(owner, ref), value=_shown(gap, 1), kind='species gap'))
     return out
 
 
