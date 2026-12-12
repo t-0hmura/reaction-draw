@@ -1677,7 +1677,8 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
             resolved = fig.resolved
             kept_plain = draw            # the later drawings keep what the kept drawings chose (hooks, H sides, grown bonds)
             def draw(resolved, dest, options=None, _plain=kept_plain, **kw):
-                return _plain(*_kept_job(resolved, options), dest, **kw)
+                resolved, options = _kept_job(resolved, options)
+                return _plain(resolved, dest, options=options, **kw)
         # the verdict of the first layout, before the fixes of arrows, numbers, texts and bond lengths
         first_drawing = {'failed': list(result['failed']),
                          'findings': {n: result['checks'][n]['findings'] for n in result['failed']},
