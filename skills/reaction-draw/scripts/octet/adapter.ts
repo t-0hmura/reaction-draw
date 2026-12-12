@@ -124,12 +124,11 @@ const angDiff = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
 const r2 = (v: number, k = 100) => Math.round(v * k) / k;
 const isChargeText = (t: string) => /^\d*[+–−-]$/.test(t);
 
-// Octet has dotted hydrogen bonds but no dotted covalent display. Preserve its bond graph,
-// clipping, line spacing and colors, replacing only partial-line dash ink by round dots.
-function renderDotted(mol: any, f: any, measure: any, scale: number) {
+// Keep Octet's clipping, line spacing and colors for partial and delocalized bonds.
+function renderPartialBonds(mol: any, f: any, measure: any, scale: number) {
   const d = nativeRender(mol, f, measure, scale), remove = new Set<number>();
-  if ((mol.annotations ?? []).some((a: any) => a.keyword === 'figure-drawing' && JSON.parse(a.content).partial_bonds === 'dashed')) return d;
-  const dots: {poly: Pt[]; color: string | undefined; alpha: number}[] = [];
+  const dashed = (mol.annotations ?? []).some((a: any) => a.keyword === 'figure-drawing' && JSON.parse(a.content).partial_bonds === 'dashed');
+  const marks: {poly: Pt[]; color: string | undefined; alpha: number}[] = [];
   mol.bonds.forEach((b: any, bi: number) => {
     if (b.display !== 'dashed' || ![1, 2].includes(b.type)) return;
     const p: Pt = [mol.atoms[b.atoms[0]].location[0] * scale, -mol.atoms[b.atoms[0]].location[1] * scale];
@@ -146,20 +145,28 @@ function renderDotted(mol: any, f: any, measure: any, scale: number) {
           || Math.abs(Math.max(...across) - Math.min(...across) - f.line) > 0.1 || Math.abs(off - offset) > 0.1) return;
       rows.push({k, lo, hi, off});
     });
-    if (!rows.length) return;
-    const lo = Math.min(...rows.map((r) => r.lo)) + f.line / 2, hi = Math.max(...rows.map((r) => r.hi)) - f.line / 2;
+    if (!rows.length || (dashed && rows.length !== 2)) return;
+    // Clipping at a label or a ring corner can leave only two dashes. Fit three
+    // inside the same span, with a gap at least as long as each dash.
+    const start = Math.min(...rows.map((r) => r.lo)), end = Math.max(...rows.map((r) => r.hi));
+    const width = dashed ? Math.min(rows[0].hi - rows[0].lo, (end - start) / 5) : f.line;
+    const lo = start + width / 2, hi = end - width / 2;
     if (hi < lo) return;
     rows.forEach((r) => remove.add(r.k));
-    const count = Math.max(3, Math.round((hi - lo) / (f.hash / 2)) + 1);
+    const count = dashed ? 3 : Math.max(3, Math.round((hi - lo) / (f.hash / 2)) + 1);
     for (let k = 0; k < count; k++) {
       const a = lo + (hi - lo) * k / (count - 1), c: Pt = [p[0] + a * ux - offset * uy, p[1] + a * uy + offset * ux];
-      const poly: Pt[] = Array.from({length: 20}, (_, j) => [c[0] + f.line / 2 * Math.cos(-2 * Math.PI * j / 20), c[1] + f.line / 2 * Math.sin(-2 * Math.PI * j / 20)] as Pt);
-      dots.push({poly, color: d.colours[rows[0].k], alpha: d.alphas[rows[0].k]});
+      const poly: Pt[] = dashed
+        ? [[-1, -1], [-1, 1], [1, 1], [1, -1]].map(([u, v]) =>
+            [c[0] + (u * width * ux - v * f.line * uy) / 2, c[1] + (u * width * uy + v * f.line * ux) / 2] as Pt)
+        : Array.from({length: 20}, (_, j) => [c[0] + f.line / 2 * Math.cos(-2 * Math.PI * j / 20), c[1] + f.line / 2 * Math.sin(-2 * Math.PI * j / 20)] as Pt);
+      marks.push({poly, color: d.colours[rows[0].k], alpha: d.alphas[rows[0].k]});
     }
   });
-  return {...d, polygons: [...d.polygons.filter((_, k) => !remove.has(k)), ...dots.map((x) => x.poly)],
-    colours: [...d.colours.filter((_, k) => !remove.has(k)), ...dots.map((x) => x.color)],
-    alphas: [...d.alphas.filter((_, k) => !remove.has(k)), ...dots.map((x) => x.alpha)]};
+  if (!remove.size) return d;
+  return {...d, polygons: [...d.polygons.filter((_, k) => !remove.has(k)), ...marks.map((x) => x.poly)],
+    colours: [...d.colours.filter((_, k) => !remove.has(k)), ...marks.map((x) => x.color)],
+    alphas: [...d.alphas.filter((_, k) => !remove.has(k)), ...marks.map((x) => x.alpha)]};
 }
 
 // ---------------------------------------------------------------- distance field over drawn ink ---------
@@ -945,7 +952,7 @@ function render(mol: any, style: any, measure: any, scale: number): any {
     const h = mol.bonds.filter((b: any) => b.atoms.includes(i) && b.atoms.some((j: number) => j !== i && mol.atoms[j].hidden && mol.atoms[j].label === 'H')).length;
     return h ? {...a, implicitHCount: a.implicitHCount + h} : a;
   })};
-  return renderDotted(display, style, measure, scale);
+  return renderPartialBonds(display, style, measure, scale);
 }
 function logicalStraight(mol: any, rows: any[]) {
   const groups: any[] = (mol.annotations ?? []).filter((a: any) => a.keyword === 'figure-arrow-groups').flatMap((a: any) => JSON.parse(a.content));

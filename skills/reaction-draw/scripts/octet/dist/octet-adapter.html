@@ -9028,10 +9028,10 @@ var pageDeg = (from, to) => (Math.atan2(-(to[1] - from[1]), to[0] - from[0]) * 1
 var angDiff = (a, b) => Math.abs((a - b + 540) % 360 - 180);
 var r2 = (v, k = 100) => Math.round(v * k) / k;
 var isChargeText = (t) => /^\d*[+–−-]$/.test(t);
-function renderDotted(mol, f, measure, scale) {
+function renderPartialBonds(mol, f, measure, scale) {
   const d = render(mol, f, measure, scale), remove = /* @__PURE__ */ new Set();
-  if ((mol.annotations ?? []).some((a) => a.keyword === "figure-drawing" && JSON.parse(a.content).partial_bonds === "dashed")) return d;
-  const dots = [];
+  const dashed = (mol.annotations ?? []).some((a) => a.keyword === "figure-drawing" && JSON.parse(a.content).partial_bonds === "dashed");
+  const marks = [];
   mol.bonds.forEach((b, bi) => {
     if (b.display !== "dashed" || ![1, 2].includes(b.type)) return;
     const p = [mol.atoms[b.atoms[0]].location[0] * scale, -mol.atoms[b.atoms[0]].location[1] * scale];
@@ -9047,22 +9047,25 @@ function renderDotted(mol, f, measure, scale) {
       if (lo2 < -0.1 || hi2 > length + 0.1 || hi2 - lo2 > f.hash * 0.65 || hi2 - lo2 < f.line * 1.1 || Math.abs(Math.max(...across) - Math.min(...across) - f.line) > 0.1 || Math.abs(off - offset) > 0.1) return;
       rows.push({ k, lo: lo2, hi: hi2, off });
     });
-    if (!rows.length) return;
-    const lo = Math.min(...rows.map((r) => r.lo)) + f.line / 2, hi = Math.max(...rows.map((r) => r.hi)) - f.line / 2;
+    if (!rows.length || dashed && rows.length !== 2) return;
+    const start = Math.min(...rows.map((r) => r.lo)), end = Math.max(...rows.map((r) => r.hi));
+    const width = dashed ? Math.min(rows[0].hi - rows[0].lo, (end - start) / 5) : f.line;
+    const lo = start + width / 2, hi = end - width / 2;
     if (hi < lo) return;
     rows.forEach((r) => remove.add(r.k));
-    const count = Math.max(3, Math.round((hi - lo) / (f.hash / 2)) + 1);
+    const count = dashed ? 3 : Math.max(3, Math.round((hi - lo) / (f.hash / 2)) + 1);
     for (let k = 0; k < count; k++) {
       const a = lo + (hi - lo) * k / (count - 1), c = [p[0] + a * ux - offset * uy, p[1] + a * uy + offset * ux];
-      const poly = Array.from({ length: 20 }, (_, j) => [c[0] + f.line / 2 * Math.cos(-2 * Math.PI * j / 20), c[1] + f.line / 2 * Math.sin(-2 * Math.PI * j / 20)]);
-      dots.push({ poly, color: d.colours[rows[0].k], alpha: d.alphas[rows[0].k] });
+      const poly = dashed ? [[-1, -1], [-1, 1], [1, 1], [1, -1]].map(([u, v]) => [c[0] + (u * width * ux - v * f.line * uy) / 2, c[1] + (u * width * uy + v * f.line * ux) / 2]) : Array.from({ length: 20 }, (_, j) => [c[0] + f.line / 2 * Math.cos(-2 * Math.PI * j / 20), c[1] + f.line / 2 * Math.sin(-2 * Math.PI * j / 20)]);
+      marks.push({ poly, color: d.colours[rows[0].k], alpha: d.alphas[rows[0].k] });
     }
   });
+  if (!remove.size) return d;
   return {
     ...d,
-    polygons: [...d.polygons.filter((_, k) => !remove.has(k)), ...dots.map((x) => x.poly)],
-    colours: [...d.colours.filter((_, k) => !remove.has(k)), ...dots.map((x) => x.color)],
-    alphas: [...d.alphas.filter((_, k) => !remove.has(k)), ...dots.map((x) => x.alpha)]
+    polygons: [...d.polygons.filter((_, k) => !remove.has(k)), ...marks.map((x) => x.poly)],
+    colours: [...d.colours.filter((_, k) => !remove.has(k)), ...marks.map((x) => x.color)],
+    alphas: [...d.alphas.filter((_, k) => !remove.has(k)), ...marks.map((x) => x.alpha)]
   };
 }
 function dt1d(f, n, d, v, z) {
@@ -9862,7 +9865,7 @@ function render2(mol, style, measure, scale) {
     const h = mol.bonds.filter((b) => b.atoms.includes(i) && b.atoms.some((j) => j !== i && mol.atoms[j].hidden && mol.atoms[j].label === "H")).length;
     return h ? { ...a, implicitHCount: a.implicitHCount + h } : a;
   }) };
-  return renderDotted(display, style, measure, scale);
+  return renderPartialBonds(display, style, measure, scale);
 }
 function logicalStraight(mol, rows) {
   const groups = (mol.annotations ?? []).filter((a) => a.keyword === "figure-arrow-groups").flatMap((a) => JSON.parse(a.content));
