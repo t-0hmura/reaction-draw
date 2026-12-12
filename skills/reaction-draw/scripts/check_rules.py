@@ -37,6 +37,7 @@ from octet_draw import delocalized_ring, ring_side  # noqa: E402  (the backend's
 from octet_draw import label_readings  # noqa: E402  (the orders a label may be read in)
 
 ANGLE_TOL = 10.0               # degrees from 120 (chains) and from the four-bond layout
+ATOM_CLEAR = 0.4               # minimum distance between unbonded atoms, in bond lengths
 LENGTH_TOL_PT = 0.3            # a standard bond may differ this much from style.bond_length_pt
 STRETCH_MAX = RULES['STRETCH_MAX'] # a bond a short local curved arrow sits on may grow to this many standard lengths
 LINE_SHOW, LINE_DOT = 0.6, 0.25  # two-label bonds (bond lengths): line shown after lengthening; below LINE_DOT a line reads as a dot (adapter.ts)
@@ -3679,7 +3680,7 @@ def det_bond_crossing(f):
                 out.append(Finding('hbond %s-%s crosses hbond %s-%s' % (h[0], h[1], g[0], g[1]), kind='hbond crosses'))
     bonded = {frozenset((b['a'], b['b'])) for b in f.bonds}
     refs = [r for r in f.atoms if free(r)]
-    limit = 0.4 * f.bond_pt
+    limit = ATOM_CLEAR * f.bond_pt
     points = _boxes([(*f.xy(r), *f.xy(r)) for r in refs])
     for i, (ra, cands) in enumerate(zip(refs, _near_pairs(points, points, limit))):
         for rb in (refs[k] for k in cands if k > i):

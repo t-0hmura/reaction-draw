@@ -1676,6 +1676,18 @@ def _radical_ends(lay, sid):
                 yield i, j
 
 
+def _close_atoms(lay, sid):
+    """Nonbonded vertices the crossing check would flag, including bare carbons."""
+    mol, xy = lay.mol[sid], lay.xy[sid]
+    if mol.sp.get('ts'):
+        return
+    visible = [(i, xy[mol.map[i]]) for i, a in enumerate(mol.atoms)
+               if not a.get('hidden_h') and not a.get('center')]
+    for (i, a), (j, b) in itertools.combinations(visible, 2):
+        if math.dist(a, b) < rules.ATOM_CLEAR and j not in mol.adj[i]:
+            yield i, j
+
+
 def _letter_shortfall(lay, sid, gap):
     """How far one species' letters fall short of gap, counted as the letters check counts them: two labels neither
     bonded to each other nor bonded to one atom, and a label and a bond that ends neither at its atom nor at an atom
@@ -1684,6 +1696,7 @@ def _letter_shortfall(lay, sid, gap):
     _, _, labels, bonds = _species_part(lay, sid)
     nbr = {sid + ':' + str(mol.map[i]): {sid + ':' + str(mol.map[j]) for j in mol.adj[i]} for i in range(mol.n)}
     total = sum(gap ** 2 for _ in _radical_ends(lay, sid))
+    total += sum(gap ** 2 for _ in _close_atoms(lay, sid))
     # every pair measured in one array call, the shortfalls summed in the order of the pairs
     pairs = [(a, b) for (ra, a), (rb, b) in itertools.combinations(labels, 2) if not (rb in nbr[ra] or nbr[ra] & nbr[rb])]
     if pairs:
@@ -1721,6 +1734,7 @@ def _crowded_roots(lay, sid, gap):
                 near.add(ref)
     ids = {mol.idx[int(r.rsplit(':', 1)[1])] for r in near}
     ids.update(i for pair in _radical_ends(lay, sid) for i in pair)
+    ids.update(i for pair in _close_atoms(lay, sid) for i in pair)
     for _ in range(2):
         ids |= {j for i in list(ids) for j in mol.adj[i]}
     return sorted(ids)
