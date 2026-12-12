@@ -1138,6 +1138,8 @@ def iupac_positions(mol, positions, kept=(), crowded=None, blocked=None):
             if edge in mol.ring_bonds:
                 continue
             a, b = tuple(edge)
+            if mol.order[edge] == 2 and len(mol.adj[a]) > 1 and len(mol.adj[b]) > 1:
+                continue        # a reflection about a double bond with groups at both ends turns its E into Z
             for root, child in ((a, b), (b, a)):
                 side = mol.subtree(child, root)
                 if len(side) < 2 or len(side) > mol.n / 2:
@@ -1176,10 +1178,12 @@ def wedge_pairs(mol, xy):
 
 
 def iupac_stereobonds(mol, xy, styles):
-    """Prefer adjacent wedge/hash pairs on four explicit neighbors; validate their CIP assignment."""
+    """Prefer adjacent wedge/hash pairs on four explicit neighbors; validate their CIP assignment.  A pair is also
+    refused when it takes from a double bond the E/Z it reads without it (a hash on the only other bond of the N of
+    C=N-C*: the drawing then gives that double bond no E or Z)."""
     import stereochemistry
     sid = mol.sp['id']
-    (wanted, _), _, stubs = stereochemistry.expected(sid, mol.sp['smiles_written'], relaxed=bool(mol.sp.get('ts')))
+    (wanted, wanted_b), _, stubs = stereochemistry.expected(sid, mol.sp['smiles_written'], relaxed=bool(mol.sp.get('ts')))
     refs = {i: '%s:%d' % (sid, mol.map[i]) for i in range(mol.n)}
     atoms = {refs[i]: {'el': 'C' if a['dummy'] else a['symbol'], 'charge': a['charge'], 'h': a['h'],
                       'x': xy[mol.map[i]][0], 'y': xy[mol.map[i]][1]} for i, a in enumerate(mol.atoms)}
@@ -1190,9 +1194,14 @@ def iupac_stereobonds(mol, xy, styles):
             i, j = sorted(e)
             st, (a, b) = candidate.get(frozenset((mol.map[i], mol.map[j])), ('plain', (mol.map[i], mol.map[j])))
             edges.append({'a': '%s:%d' % (sid, a), 'b': '%s:%d' % (sid, b), 'order': order, 'style': st})
-        return stereochemistry.perceived(atoms, edges, stubs, relaxed=bool(mol.sp.get('ts')))[0]
+        return stereochemistry.perceived(atoms, edges, stubs, relaxed=bool(mol.sp.get('ts')))
 
     result = dict(styles)
+    try:
+        plain_b = labels(result)[1]
+    except (ValueError, RuntimeError):
+        plain_b = {}
+    keep_b = {pair: value for pair, value in wanted_b.items() if plain_b.get(pair) == value}
     for i, atom in enumerate(mol.atoms):
         if refs[i] not in wanted:
             continue
@@ -1226,10 +1235,11 @@ def iupac_stereobonds(mol, xy, styles):
                 for k, j in enumerate(choice):
                     candidate[frozenset((atom['map'], mol.map[j]))] = (first if k == 0 else 'hash' if first == 'wedge' else 'wedge', (atom['map'], mol.map[j]))
                 try:
-                    have = labels(candidate)
+                    have, have_b = labels(candidate)
                 except (ValueError, RuntimeError):
                     continue
-                if have.get(refs[i]) == wanted[refs[i]] and all(have.get(r) == value for r, value in wanted.items()):
+                if have.get(refs[i]) == wanted[refs[i]] and all(have.get(r) == value for r, value in wanted.items()) \
+                        and all(have_b.get(pair) == value for pair, value in keep_b.items()):
                     accepted = candidate
                     break
             if accepted is not None:

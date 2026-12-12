@@ -10016,6 +10016,14 @@ function hbondHDirs(mol, i) {
   const px = atomPxOf(mol);
   return mol.bonds.filter((b) => b.atoms.includes(i) && b.type === HBOND2).map((b) => b.atoms[0] === i ? b.atoms[1] : b.atoms[0]).filter((j) => mol.atoms[j].label === "H" && !mol.atoms[j].hidden).map((j) => pageDeg(px[i], px[j]));
 }
+function hydrogenInDoubleBondV(mol, i, side) {
+  if (side === void 0) return false;
+  const px = atomPxOf(mol);
+  const bonds = mol.bonds.filter((b) => b.atoms.includes(i) && b.type !== HBOND2 && !b.atoms.some((j) => mol.atoms[j].hidden));
+  if (bonds.length !== 2 || !bonds.some((b) => b.type === 2)) return false;
+  const [d1, d2] = bonds.map((b) => pageDeg(px[i], px[b.atoms[0] === i ? b.atoms[1] : b.atoms[0]]));
+  return angDiff(side, d1) + angDiff(side, d2) <= angDiff(d1, d2) + 1;
+}
 function placeFoldedHydrogens(mol, ctx, job) {
   for (let i = 0; i < mol.atoms.length; i++) {
     const dotSeat = radicalSeat(mol, job, i);
@@ -10028,7 +10036,7 @@ function placeFoldedHydrogens(mol, ctx, job) {
     const bondDirs = mol.bonds.filter((b) => b.atoms.includes(i) && b.type !== HBOND2 && !b.atoms.some((j) => mol.atoms[j].hidden)).map((b) => pageDeg(px[i], px[b.atoms[0] === i ? b.atoms[1] : b.atoms[0]]));
     const cost = () => {
       const side = SIDE_DEG[hydrogenSide(mol, ctx, i) ?? ""];
-      return labelClash(mol, ctx, i) + (seat !== null && side === seat ? 2e5 : 0) + (dotSeat !== null && side === dotSeat ? 2e5 : 0) + foreignShort(mol, ctx, job, i) * 20 + hydrogenRoomShort(mol, ctx, i) * 2e4 + (side !== void 0 && bondDirs.some((b) => angDiff(side, b) < 45) || hydrogenOnBond(mol, ctx, i) ? 1e6 : 0) + (side !== void 0 && hbondDirs.some((b) => angDiff(side, b) < 46) ? 3e5 : 0);
+      return labelClash(mol, ctx, i) + (seat !== null && side === seat ? 2e5 : 0) + (dotSeat !== null && side === dotSeat ? 2e5 : 0) + foreignShort(mol, ctx, job, i) * 20 + hydrogenRoomShort(mol, ctx, i) * 2e4 + (side !== void 0 && bondDirs.some((b) => angDiff(side, b) < 45) || hydrogenOnBond(mol, ctx, i) ? 1e6 : 0) + (side !== void 0 && hbondDirs.some((b) => angDiff(side, b) < 46) ? 3e5 : 0) + (hydrogenInDoubleBondV(mol, i, side) ? 1e6 : 0);
     };
     let best = stacked ? Infinity : cost(), chosen = mol.atoms[i].align;
     if (best < 1) continue;
@@ -10061,7 +10069,7 @@ function keepHydrogenSides(mol, ctx, job) {
       const was = partners(first), now2 = partners(i);
       if (was.length && now2.length && !now2.some((m) => was.includes(m))) continue;
       const px = atomPxOf(mol), toward = SIDE_DEG[want] ?? 0;
-      if (mol.bonds.some((b) => b.atoms.includes(i) && b.type !== HBOND2 && !b.atoms.some((j) => mol.atoms[j].hidden) && angDiff(pageDeg(px[i], px[b.atoms[0] === i ? b.atoms[1] : b.atoms[0]]), toward) < 60) || hbondHDirs(mol, i).some((d) => angDiff(d, toward) < 46) || pairSeat(mol, job, i, ctx) === toward || radicalSeat(mol, job, i) === toward) continue;
+      if (mol.bonds.some((b) => b.atoms.includes(i) && b.type !== HBOND2 && !b.atoms.some((j) => mol.atoms[j].hidden) && angDiff(pageDeg(px[i], px[b.atoms[0] === i ? b.atoms[1] : b.atoms[0]]), toward) < 60) || hbondHDirs(mol, i).some((d) => angDiff(d, toward) < 46) || pairSeat(mol, job, i, ctx) === toward || radicalSeat(mol, job, i) === toward || hydrogenInDoubleBondV(mol, i, toward)) continue;
       const saved = mol.atoms[i].align, short2 = foreignShort(mol, ctx, job, i, L);
       const fit = (stackable(mol, i) ? ["left", "right", "above", "below"] : ["left", "right"]).find((align) => {
         mol.atoms[i].align = align;

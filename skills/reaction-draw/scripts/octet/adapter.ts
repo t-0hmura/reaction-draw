@@ -1144,6 +1144,17 @@ function hbondHDirs(mol: any, i: number): number[] {
     .filter((j: number) => mol.atoms[j].label === 'H' && !mol.atoms[j].hidden)
     .map((j: number) => pageDeg(px[i], px[j]));
 }
+// Whether the H that atom i writes toward page direction `side` stands between its double bond and its one other bond
+// (the iminium N of C=N(H)-C with its H in the V of the two bonds): the H then reads on the side of the other group, and
+// the double bond with no E or Z (check_rules.py stereochemistry).
+function hydrogenInDoubleBondV(mol: any, i: number, side: number | undefined): boolean {
+  if (side === undefined) return false;
+  const px = atomPxOf(mol);
+  const bonds = mol.bonds.filter((b: any) => b.atoms.includes(i) && b.type !== HBOND && !b.atoms.some((j: number) => mol.atoms[j].hidden));
+  if (bonds.length !== 2 || !bonds.some((b: any) => b.type === 2)) return false;
+  const [d1, d2] = bonds.map((b: any) => pageDeg(px[i], px[b.atoms[0] === i ? b.atoms[1] : b.atoms[0]]));
+  return angDiff(side, d1) + angDiff(side, d2) <= angDiff(d1, d2) + 1;
+}
 function placeFoldedHydrogens(mol: any, ctx: Ctx, job: any) {
   for (let i = 0; i < mol.atoms.length; i++) {
     const dotSeat = radicalSeat(mol, job, i);
@@ -1168,7 +1179,8 @@ function placeFoldedHydrogens(mol: any, ctx: Ctx, job: any) {
         + hydrogenRoomShort(mol, ctx, i) * 20000
         // H written on a drawn bond fails the checks and no later step moves it: it outweighs any contact of letters
         + ((side !== undefined && bondDirs.some((b: number) => angDiff(side, b) < 45)) || hydrogenOnBond(mol, ctx, i) ? 1e6 : 0)
-        + (side !== undefined && hbondDirs.some((b: number) => angDiff(side, b) < 46) ? 300000 : 0);
+        + (side !== undefined && hbondDirs.some((b: number) => angDiff(side, b) < 46) ? 300000 : 0)
+        + (hydrogenInDoubleBondV(mol, i, side) ? 1e6 : 0);
     };
     let best = stacked ? Infinity : cost(), chosen = mol.atoms[i].align;
     if (best < 1) continue;
@@ -1205,7 +1217,8 @@ function keepHydrogenSides(mol: any, ctx: Ctx, job: any) {
         && angDiff(pageDeg(px[i], px[b.atoms[0] === i ? b.atoms[1] : b.atoms[0]]), toward) < 60)
         || hbondHDirs(mol, i).some((d: number) => angDiff(d, toward) < 46)
         || pairSeat(mol, job, i, ctx) === toward
-        || radicalSeat(mol, job, i) === toward) continue;
+        || radicalSeat(mol, job, i) === toward
+        || hydrogenInDoubleBondV(mol, i, toward)) continue;
       // nor, within a bond, nearer the letters of another molecule than the side it leaves: the layout kept half a bond
       // of white beside the side the label had, and bonds still grow after this step (lengthenLabelBonds, a squeezed ring)
       const saved = mol.atoms[i].align, short = foreignShort(mol, ctx, job, i, L);

@@ -434,7 +434,34 @@ def _unit_rings(mol, xy):
     return out
 
 
+def _ez_sides(mol, xy, bonds):
+    """For each double bond (a, b): whether the first other neighbor of a and that of b stand on the same side of it
+    (None when either end has no other neighbor or one stands on its line)."""
+    out = []
+    for a, b in bonds:
+        na, nb = [j for j in mol.adj[a] if j != b], [j for j in mol.adj[b] if j != a]
+        if not na or not nb:
+            out.append(None)
+            continue
+        (ax, ay), (bx, by) = xy[mol.map[a]], xy[mol.map[b]]
+        side = lambda j: (bx - ax) * (xy[mol.map[j]][1] - ay) - (by - ay) * (xy[mol.map[j]][0] - ax)
+        s1, s2 = side(na[0]), side(nb[0])
+        out.append(None if abs(s1) < 1e-6 or abs(s2) < 1e-6 else (s1 > 0) == (s2 > 0))
+    return out
+
+
 def _alternatives(lay, sid, roots):
+    """The branch moves of _branch_moves that keep the E/Z of the double bonds the SMILES specifies (a swap or the
+    standard slots at an end of C=N would turn its E into Z)."""
+    mol = lay.mol[sid]
+    ez = [tuple(e) for e in layout._stereo_wanted(mol) if e not in mol.ring_bonds]
+    was = _ez_sides(mol, lay.xy[sid], ez)
+    for out, reason in _branch_moves(lay, sid, roots):
+        if _ez_sides(mol, out, ez) == was:
+            yield out, reason
+
+
+def _branch_moves(lay, sid, roots):
     mol, xy = lay.mol[sid], lay.xy[sid]
     for i in roots:
         root, nb = mol.map[i], mol.adj[i]
