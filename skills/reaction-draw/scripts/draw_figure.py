@@ -4,8 +4,8 @@
 
   python draw_figure.py INPUT.json --out DIR [--dpi 600 | --png-width N] [--browser-cmd "ssh HOST PYTHON"]
                         [--quiet] [--octet PATH --node-modules PATH]
-  python draw_figure.py A.json B.json C.json --out DIR --versions   (a layout revision, or when the user asks:
-                        versions drawn at once, each in DIR/<name>; BEST names one)
+  python draw_figure.py A.json B.json C.json --out DIR --versions   (only when the user asks for a layout revision or
+                        several versions: versions drawn at once, each in DIR/<name>; BEST names one)
   python draw_figure.py --check-env [--browser-cmd "ssh HOST PYTHON"]
 
 Exit status (of the BEST version when several are drawn): 0 when every check passes, 1 when a check fails,
@@ -54,14 +54,14 @@ PAIR_WORKERS = min(4, int(os.environ.get('REACTION_DRAW_WORKERS') or os.cpu_coun
 ACS_COLUMNS_PT = ((234, 'single column (3.25 in)'), (504, 'double column (7 in)'))
 START = time.time()
 LAST_PROGRESS = None
-SPEC_NEXT = 'NEXT: fix each input error in the input file and rerun the same command; do not stop.'
-INPUT_NEXT = 'NEXT: these FIX lines are in the input itself; fix them in the input file and rerun the same command.'
-LAYOUT_NEXT = ('NEXT: the script has already fixed what it can of the layout. Check the chemistry (AUDIT) first and fix '
-               'any chemistry error in the input. Then revise the layout: write three differently revised copies of the input '
-               'that address the FIX lines and draw them at once with `python scripts/draw_figure.py a.json b.json c.json '
-               '--versions --out DIR`.')
-VERSIONS_NEXT = ('NEXT: after the first layout revision, revise once more from the BEST version in the same way; after the '
-                 'second, hand over the BEST figure and report its FIX lines.')
+SPEC_NEXT = ('NEXT: nothing was drawn, so this run does not count as a drawing; fix each input error in the input file and '
+             'rerun the same command; do not stop.')
+INPUT_NEXT = ('NEXT: nothing was drawn, so this run does not count as a drawing; these FIX lines are in the input itself; fix '
+              'them in the input file and rerun the same command.')
+LAYOUT_NEXT = ('NEXT: the script has already fixed what it can of the layout; do not revise the layout yourself. Check the '
+               'chemistry (AUDIT) first. Fix a chemistry error or a FIX line with an Action in the input file and rerun once; '
+               'otherwise hand over the figure and report its FIX lines in plain words.')
+VERSIONS_NEXT = 'NEXT: hand over the BEST figure and report its FIX lines in plain words.'
 VERSION_ENV = 'REACTION_DRAW_VERSION'               # set for each drawing of a --versions run (one NEXT line for them all)
 # what a run writes into DIR; the files of an earlier run are removed first, so that a failed run leaves no stale figure
 # or verdict behind (.state.json then says why it failed)
@@ -1735,7 +1735,7 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
     times['total'] = time.time() - t0
     backend_times = fig.report.get('timings_s') or {}
     ok = result['ok']
-    lines = check_rules.summary_lines(result)
+    lines = check_rules.summary_lines(result, layout_actions=bool(os.environ.get(VERSION_ENV)))
     lines.extend(stereo_lines)
     lines.append('stages (s): ' + ', '.join('%s %.1f' % (k, v) for k, v in times.items()))
     if backend_times:
@@ -1802,8 +1802,8 @@ def check_environment(browser_cmd=None, octet_dir=None, node_modules=None, log=p
 
 def run_versions(specs, out, options, log=print):
     """Draw several versions of one input at once, each in out/<name>/, print each result and name the best one:
-    a passing version with the fewest WARNING lines, else the one with the fewest FIX lines (--versions: a layout
-    revision after CHECKS FAILED, or when the user asks)."""
+    a passing version with the fewest WARNING lines, else the one with the fewest FIX lines (--versions: only when the
+    user asks for a layout revision or several versions)."""
     import subprocess
     names = [p.stem for p in specs]
     if len(set(names)) < len(names):
@@ -1862,7 +1862,7 @@ def main(argv=None):
     ap.add_argument('--node-modules', help='node_modules holding esbuild, with --octet')
     ap.add_argument('--browser-cmd', help='command that runs the browser part elsewhere, e.g. "ssh HOST /path/to/python"')
     ap.add_argument('--quiet', action='store_true', help='print the result, stereo notes and audit')
-    ap.add_argument('--versions', action='store_true', help='draw several versions of the input at once (a layout revision, or when the user asks)')
+    ap.add_argument('--versions', action='store_true', help='draw several versions of the input at once (only when the user asks for a layout revision or several versions)')
     args = ap.parse_args(argv)
 
     def interrupted(signum, frame):
@@ -1883,8 +1883,8 @@ def main(argv=None):
                 and (not args.quiet or not line.lstrip().startswith('FIX '))):
             print(line, flush=True)
     if len(args.spec) > 1 and not args.versions:
-        print('STOP: draw one input file first; the script fixes the layout itself. Several versions are drawn with '
-              '--versions (a layout revision after CHECKS FAILED, or when the user asks).', flush=True)
+        print('STOP: draw one input file; the script fixes the layout itself. Several versions are drawn with --versions '
+              'only when the user asks for a layout revision or several versions.', flush=True)
         return 2
     if len(args.spec) > 1:
         options = [x for flag, value in (('--dpi', args.dpi), ('--png-width', args.png_width), ('--octet', args.octet),

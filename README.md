@@ -39,7 +39,7 @@ Ask the agent, for example:
 
 > Draw the reaction mechanism proposed in this paper as a curved-arrow figure with the reaction-draw skill.
 
-The agent draws the figure with the bundled scripts, then checks and corrects it. The output is usually `[figure].cdxml`, `[figure].svg` and `[figure].png`.
+The agent draws the figure with the bundled scripts, then checks it. The output is usually `[figure].cdxml`, `[figure].svg` and `[figure].png`.
 
 To adjust a figure further, describe what to change in words or on the image, as in the example below, and ask for the fix. The agent edits the input file and redraws the figure.
 

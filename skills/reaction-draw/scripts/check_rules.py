@@ -3597,10 +3597,31 @@ def _arrow_in_own_species(f, finding):
     return all(r in f.atoms for r in refs) and len({f.atoms[r]['species'] for r in refs}) == 1
 
 
+NO_FIX = 'the input cannot fix this (a drawing or saving defect)'
+NO_FIX_LAYOUT = NO_FIX + ': abbreviate a non-reacting group or split the step into two panels'
+LAYOUT_ACTIONS = frozenset((   # checks whose FIX Action revises the layout: printed only when the user asked for a revision
+    'overlap_text_text', 'overlap_text_bond', 'overlap_arrow_text', 'overlap_arrow_bond', 'overlap_arrow_arrow',
+    'overlap_charge', 'arrows_shape', 'chain_angles', 'four_bond', 'bond_crossing', 'bond_lengths', 'label_bonds',
+    'one_label_bonds', 'number_place', 'number_clear', 'species_gap', 'charge_open', 'lone_pair_geometry', 'hbond_dots',
+    'partial_dashes', 'delocalized_bonds', 'ts_brackets', 'polymer_sru'))
+INPUT_ACTIONS = {              # the input part of an Action that also moves the layout
+    'arrows_ends': "check this arrow's from/to maps",
+    'charge_own_atom': 'keep the charge on this atom; draw a blocking implicit H explicitly as [H:n] with a fresh map'}
+
+
+def input_action(name, action):
+    """The part of a FIX Action that edits the chemistry or the input, without any layout revision ('' when none)."""
+    if name in LAYOUT_ACTIONS:
+        return ''
+    if name in INPUT_ACTIONS:
+        return INPUT_ACTIONS[name]
+    action = action.replace(NO_FIX_LAYOUT, NO_FIX)
+    return '' if action == NO_FIX else action
+
+
 def repair_hints(f, name, findings):
     """Translate detector findings back to spec locations, with one concrete edit per finding ({move}: _spec_edit)."""
-    no_fix = ('the input cannot fix this (a drawing or saving defect): '
-              'abbreviate a non-reacting group or split the step into two panels')
+    no_fix = NO_FIX_LAYOUT
     actions = {
         'partial_dashes': 'restore the partial bond style; keep at least three round dots and separate adjacent labels',
         'radical_marks': 'set the atom radicals count and keep each dot after its complete label',
@@ -3933,7 +3954,9 @@ def load_figure(outdir):
     return Figure(res, rep, rl, svg, name=str(d), cdxml_text=cdxml)
 
 
-def summary_lines(result):
+def summary_lines(result, layout_actions=False):
+    """The printed lines of a result.  Each FIX line carries only the input part of its Action (input_action) unless
+    layout_actions (a layout revision the user asked for: --versions)."""
     lines = []
     c = result['checks']
     names = result.get('applicable', list(c))
@@ -3958,7 +3981,7 @@ def summary_lines(result):
         shown = set()                                 # each distinct action once, at the first finding it applies to
         visible = [r for i, r in enumerate(repairs) if i < 8 or 'no route found' in r[0]]
         for hint, _, action in visible:
-            action = action.rstrip('.')
+            action = action.rstrip('.') if layout_actions else input_action(n, action.rstrip('.'))
             lines.append('  FIX ' + hint + '.' + (' Action: %s.' % action if action and (action not in shown or 'no route found' in hint) else ''))
             shown.add(action)
         if len(repairs) > len(visible):

@@ -30,7 +30,7 @@ Common options and exit codes: [scripts/README.md](../skills/reaction-draw/scrip
 ```bash
 python draw_figure.py INPUT.json --out DIR [--dpi 600 | --png-width N] [--browser-cmd "ssh HOST /path/to/python"]
                       [--quiet] [--octet CHECKOUT --node-modules DIR]
-python draw_figure.py A.json B.json C.json --out DIR --versions   # a layout revision, or on request: versions drawn at once, each in DIR/<file name>
+python draw_figure.py A.json B.json C.json --out DIR --versions   # only on request (a layout revision or several versions): versions drawn at once, each in DIR/<file name>
 ```
 
 | Stage | Writes into `DIR` |

@@ -111,7 +111,7 @@ For bold or uneven arrows (`weight`, `ratio`) and custom endpoints (`from_pt`, `
 
 ### Hand placement
 
-Omit these species keys on the first run so the layout engine places every species automatically. Use them when a `FIX` line asks, or after a pass to fix what still reads badly.
+Omit these species keys so the layout engine places every species automatically. Use them only when the user asks for a layout change (SKILL.md step 3).
 
 | Key | Meaning |
 |---|---|
@@ -129,11 +129,11 @@ python draw_figure.py INPUT.json --out DIR
 python draw_figure.py A.json B.json C.json --out DIR --versions
 ```
 
-For a layout revision after `CHECKS FAILED` (SKILL.md step 3), or when the user asks for several versions, `--versions` draws each input file at the same time in `DIR/<file name>` (`DIR/A`, `DIR/B`, `DIR/C`). The last line, `BEST: …`, names a passing version with the fewest `WARNING` lines, or else the one with the fewest `FIX` lines; the exit status is that version's.
+Only when the user asks to fix the failed checks (SKILL.md step 3) or for several versions, `--versions` draws each input file at the same time in `DIR/<file name>` (`DIR/A`, `DIR/B`, `DIR/C`); its `FIX` lines also carry the layout edits that a single drawing leaves out. The last line, `BEST: …`, names a passing version with the fewest `WARNING` lines, or else the one with the fewest `FIX` lines; the exit status is that version's.
 
 - Exit `0`: All checks pass.
 - Exit `1`: One or more checks fail.
-- Exit `2`: Invalid input file or a pipeline stage cannot run. Every input problem prints `input error: …`, followed by `NEXT: fix each input error in the input file and rerun the same command; do not stop.`
+- Exit `2`: Invalid input file or a pipeline stage cannot run. Every input problem prints `input error: …`, followed by `NEXT: nothing was drawn, so this run does not count as a drawing; fix each input error in the input file and rerun the same command; do not stop.`
 
 | Option | Meaning |
 |---|---|
