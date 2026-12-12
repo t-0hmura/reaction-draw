@@ -441,6 +441,8 @@ def _pair_moves(fig, result):
 HOOK_SEATS = {'on': False}     # a kept drawing of this run needed hookSeats (two arrows touched): later retries keep it
 LABEL_ALIGNS = {}              # the side of an atom's written H that a kept drawing chose for its number: later retries keep it
 STRETCH_AT = {}                # a numbered atom whose bonds a kept drawing grew for its number: later retries keep them grown
+ROOM_GROWN = []                # bonds the first layout grew to give crowded marks room [(atom, atom, moving atom, ratio)]:
+                               # every later drawing keeps them grown
 
 
 def _repair_options(fig, result):
@@ -552,8 +554,10 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
     layout can change still fails (SETTLE_CHECKS, or one of the layout search): SECOND_SIZE candidates taken in turn
     from the layout search and a molecule moved rigidly; the best by figure_key (a tilt off the 30-degree grid after the others) when better than the kept
     one.  A candidate adds no finding to a protected check, brings no two molecules closer and brings in no route signal
-    of another arrow; one of round 2 also brings no more arrows close to other ink (_more_signals).  The kept layout is drawn
-    into out once with its PNGs; settle.CHOICE and settle.PAIR_EXTRA keep it for the later stages.
+    of another arrow; one of round 2 also brings no more arrows close to other ink (_more_signals).  Last, while marks of
+    one molecule stand closer than ROOM_PT, bonds grown to part them (_room_round; ROOM_DRAWS for a figure that passes,
+    else within the budget).  The kept layout is drawn into out once with its PNGs; settle.CHOICE, settle.PAIR_EXTRA and
+    ROOM_GROWN keep it for the later stages.
     wrap(options): the options the drawing adds.  Returns (figure, checks, notes)."""
     import layout
     import layout_repair
@@ -563,7 +567,7 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
     stats['signals_before'] = [list(s[:2]) for s in result.get('signals') or []]
     routes = [s[1] for s in result.get('signals') or [] if s[0] == 'route']
     layout_failed = set(result['failed']) & set(SETTLE_CHECKS)
-    if not (layout_failed or routes):
+    if not (layout_failed or routes or _crowded(fig)):
         octet_draw.make_pngs(out, check_rules.load_state(out)['resolved'], **draw_args)
         return fig, result, notes
     fig.saved = check_rules.load_state(out)['reload']
@@ -686,10 +690,20 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
             break
         cur_fig, cur, cur_job = best[1], best[2], best[3]
         cur_notes = cur_notes + [best[4]]
+    budget = None
+    if cur['ok']:                      # a figure that passes scores its room candidates apart from the budget
+        budget, DRAW_BUDGET['left'] = DRAW_BUDGET['left'], ROOM_DRAWS
+    try:
+        cur_fig, cur, cur_job, roomed, grown = _room_round(out, fig, cur_fig, cur, cur_job, draw_args, stats, wrap)
+    finally:
+        if budget is not None:
+            DRAW_BUDGET['left'] = budget
+    cur_notes = cur_notes + roomed
+    ROOM_GROWN[:] = grown
     put(kept)
     if cur_job is None:
         octet_draw.make_pngs(out, check_rules.load_state(out)['resolved'], **draw_args)
-        return fig, result, notes
+        return fig, result, notes + cur_notes
     draw(cur_job[0], out, options=cur_job[1], **draw_args)
     drawn = check_rules.load_figure(out)
     known = set(fig.resolved.get('notes', []))
@@ -734,8 +748,8 @@ ROOM_RATIOS = (1.1, 1.2, 1.3, check_rules.RULES["STRETCH_CAP"])   # a bond grown
                                     # growth among the best predictions; rules.STRETCH_CAP is the last)
 
 
-ROOM_DRAWS = 10         # drawings of the room fix per run, apart from MAX_RETRY_DRAWS
-ROOM_DRAWS_FAILED = 16  # the same when the checks fail
+ROOM_DRAWS = 10         # room candidates scored for a figure that passes the checks, apart from MAX_RETRY_DRAWS (one
+                        # that fails scores them within MAX_RETRY_DRAWS)
 ROOM_BATCH = 4          # room candidates drawn at once, the best predicted first
 ROOM_PAIRS = 6          # crowded pairs (tightest first) whose connecting bonds may grow
 ROOM_SHARE = 2          # options of one batch that grow the same bond, at most
@@ -1103,36 +1117,6 @@ def _room_job(fig, saved, grown):
                       'fixedNumbers': {n['ref']: n for n in saved.get('numbers', []) if n['ref'].split('.', 1)[0] not in pids}}
 
 
-def _room_pick(jobs, out, fig, result, draw, draw_args, stats):
-    """Draws the room candidates side by side and adopts the one with the least shortfall among those with no detector
-    gaining a finding, no stereo finding, no two molecules or arrows coming closer, no pair of ink coming closer below
-    ROOM_PT, and the summed shortfall lowered as far as _room_need asks: (figure, checks, index) or None."""
-    before = _room_gaps(fig, *_room_ink(fig))
-    was, counts = sum(ROOM_PT - g for g in before.values()), _counts(result)
-    need = _room_need(fig, was)
-    def choose(drawn):
-        best = None
-        for k, (cand, checked, error) in enumerate(drawn):
-            if error or cand is None:
-                continue
-            after = _counts(checked)
-            if any(after.get(n, 0) > counts.get(n, 0) for n in set(after) | set(counts)) \
-                    or _new_stereo(result, checked) or _closer(result, checked) or _tighter(result, checked):
-                continue
-            gaps = _room_gaps(cand, *_room_ink(cand))
-            if any(g < before.get(key, ROOM_PT) - 0.1 for key, g in gaps.items()):
-                continue
-            short = sum(ROOM_PT - g for g in gaps.values())
-            if short <= was - need and (best is None or (short, k) < best):
-                best = (short, k)
-        return None if best is None else best[1]
-    for k, (cand, checked, ok, _) in enumerate(_candidates(jobs, out, fig, draw, draw_args, None, stats, 'retry_room',
-                                                            choose=choose)):
-        if ok:
-            return cand, checked, k
-    return None
-
-
 TEXT_SEATS = 4          # places of a moved free text drawn at once
 TEXT_CLEAR_PT = 2.0     # a moved free text keeps this much from letters and ink
 
@@ -1216,56 +1200,47 @@ def retry_texts(out, fig, result, draw, draw_args, stats):
         repr(n) for n in sorted(names))]
 
 
-def _room_only(result):
-    """True when every failed finding is a gap that bond growth can widen: two atoms' letters, or an atom's letters and
-    a bond, closer than check_rules.LETTER_CLEAR_PT, or a charge circle clear of other ink but closer than that."""
-    for name in result['failed']:
-        for x in result['checks'][name]['findings']:
-            if name in ('overlap_text_text', 'overlap_text_bond') and x.kind == 'letters near':
-                continue
-            if name == 'overlap_charge' and x.kind in ('circle', 'circle-bond') and x.value >= check_rules.CHARGE_CLEAR_PT:
-                continue
-            return False
-    return bool(result['failed'])
+def _room_choose(fig, result, found):
+    """The scored room candidate (found: [(figure, checks, error)]) with the least shortfall among those with no
+    detector gaining a finding, no stereo finding, no two molecules or arrows coming closer, no route signal the kept
+    drawing has not, no pair of ink coming closer below ROOM_PT, and the summed shortfall lowered as far as _room_need
+    asks: its index, or None."""
+    before = _room_gaps(fig, *_room_ink(fig))
+    was, counts = sum(ROOM_PT - g for g in before.values()), _counts(result)
+    need = _room_need(fig, was)
+    best = None
+    for k, (cand, checked, error) in enumerate(found):
+        if error or cand is None:
+            continue
+        after = _counts(checked)
+        if any(after.get(n, 0) > counts.get(n, 0) for n in set(after) | set(counts)) or _new_stereo(result, checked) \
+                or _closer(result, checked) or _tighter(result, checked) or _more_signals(result, checked, near_too=False):
+            continue
+        gaps = _room_gaps(cand, *_room_ink(cand))
+        if any(g < before.get(key, ROOM_PT) - 0.1 for key, g in gaps.items()):
+            continue
+        short = sum(ROOM_PT - g for g in gaps.values())
+        if short <= was - need and (best is None or (short, k) < best):
+            best = (short, k)
+    return None if best is None else best[1]
 
 
-def retry_room(out, fig, result, draw, draw_args, stats, grown=()):
-    """Marks of two atoms of one molecule (labels, charge circles, numbers, lone pairs, radical dots; bonded atoms included)
-    that stand less than ROOM_PT apart, whether the checks pass or fail:
-    the bond growths predicted to part them best (_room_options) drawn ROOM_BATCH at a time (no bond grown by more than
-    ROOM_SHARE of one batch), ROOM_DRAWS drawings in all; a batch is drawn only when its best prediction lowers the
-    shortfall as far as _room_need asks, and a batch that gives no more room is followed by the next growths.  When no growth is left,
-    an atom of a crowded pair whose label writes H has that H drawn on each other side (left, right, and for an atom of
-    two or more bonds above and below)."""
-    notes, grown, tried = [], list(grown), set()
-    DRAW_BUDGET['left'] = ROOM_DRAWS if result['ok'] else ROOM_DRAWS_FAILED
+def _room_round(out, fig, cur_fig, cur, cur_job, draw_args, stats, wrap):
+    """Marks of two atoms of one molecule (labels, charge circles, numbers, lone pairs, radical dots; bonded atoms
+    included) that stand less than ROOM_PT apart in the kept drawing cur_fig, whether the checks pass or fail: the bond
+    growths predicted to part them best (_room_options) scored ROOM_BATCH at a time (no bond grown by more than
+    ROOM_SHARE of one batch), each round on the drawing kept so far; a batch is scored only when its best prediction
+    lowers the shortfall as far as _room_need asks, and a batch that gives no more room is followed by the next
+    growths.  _room_choose keeps one.  Returns (figure, checks, job, notes, grown bonds)."""
+    notes, grown, tried = [], [], set()
     def sign(choice):
         return tuple(sorted((tuple(sorted(c[:2])), c[3]) for c in choice))
-    def align_jobs(crowd):
-        saved = check_rules.load_state(out)['reload']
-        kept = {a['ref']: a for a in saved.get('atoms', [])}
-        nbonds = collections.Counter(r for b in fig.bonds for r in (b['a'], b['b']))
-        jobs, sides = [], []
-        for _, a, b in crowd[:ROOM_PAIRS]:
-            for ref in (a, b):
-                k = kept.get(ref)
-                if not k or not k.get('h') or not k.get('align'):
-                    continue
-                for align in ('left', 'right', 'above', 'below') if nbonds[ref] >= 2 else ('left', 'right'):
-                    if align == k['align'] or ('align', ref, align) in tried or (ref, align) in sides:
-                        continue
-                    job = _room_job(fig, saved, grown)
-                    next(x for q in job[0]['panels'] for x in q['atoms'] if x['ref'] == ref)['native_align'] = align
-                    jobs.append(job)
-                    sides.append((ref, align))
-        n = min(ROOM_BATCH, DRAW_BUDGET['left'])
-        return jobs[:n], sides[:n]
     while DRAW_BUDGET['left'] > 0:
-        crowd = _crowded(fig)
+        crowd = _crowded(cur_fig)
         if not crowd:
             break
-        was, options = _room_options(fig, crowd, {frozenset(g[:2]) for g in grown})
-        need = _room_need(fig, was)
+        was, options = _room_options(cur_fig, crowd, {frozenset(g[:2]) for g in grown})
+        need = _room_need(cur_fig, was)
         batch, uses = [], collections.Counter()
         for o in options:
             if o[0] > was - need or sign(grown + o[2]) in tried:
@@ -1277,57 +1252,27 @@ def retry_room(out, fig, result, draw, draw_args, stats, grown=()):
             batch.append(o)
             if len(batch) >= min(ROOM_BATCH, DRAW_BUDGET['left']):
                 break
-        if batch and len(batch) >= min(ROOM_BATCH, DRAW_BUDGET['left']) and crowd[0][0] < ROOM_PT - ROOM_CHECKED * 0.01:
-            # the tightest pair fails the checks: one place of the batch draws its H on another side, when it writes H
-            jobs, sides = align_jobs(crowd[:1])
-            if jobs:
-                batch = batch[:-1]
-                tried.update(('align',) + s for s in sides[:1])
-                picked = _room_pick([_room_job(fig, check_rules.load_state(out)['reload'], grown + choice)
-                                     for _, _, choice in batch] + jobs[:1], out, fig, result, draw, draw_args, stats)
-                tried.update(sign(grown + o[2]) for o in batch)
-                if picked is None:
-                    continue
-                fig, result, k = picked
-                if k == len(batch):
-                    LABEL_ALIGNS[sides[0][0]] = sides[0][1]
-                    notes.append('room between crowded labels: H of %s drawn %s; shortfall %.1f -> %.1f pt' % (
-                        sides[0][0], sides[0][1], was, _room_shortfall(fig)))
-                else:
-                    grown += batch[k][2]
-                    notes.append('room between crowded labels: grew %s; shortfall %.1f -> %.1f pt' % (
-                        ', '.join('%s-%s to %.1f' % (u, v, r) for u, v, _, r in batch[k][2]), was, _room_shortfall(fig)))
-                continue
         if not batch:
-            jobs, sides = align_jobs(crowd)
-            if jobs:
-                tried.update(('align',) + s for s in sides)
-                picked = _room_pick(jobs, out, fig, result, draw, draw_args, stats)
-                if picked is not None:
-                    fig, result, k = picked
-                    LABEL_ALIGNS[sides[k][0]] = sides[k][1]
-                    notes.append('room between crowded labels: H of %s drawn %s; shortfall %.1f -> %.1f pt' % (
-                        sides[k][0], sides[k][1], was, _room_shortfall(fig)))
-                continue
             if not grown:
                 notes.append('room between crowded labels (%s and %s, %.1f pt): no bond growth gives room' % (
                     crowd[0][1], crowd[0][2], crowd[0][0]))
             break
         tried.update(sign(grown + o[2]) for o in batch)
-        saved = check_rules.load_state(out)['reload']
-        picked = _room_pick([_room_job(fig, saved, grown + choice) for _, _, choice in batch],
-                            out, fig, result, draw, draw_args, stats)
-        if picked is None:
+        jobs = [_room_job(cur_fig, cur_fig.saved, grown + choice) for _, _, choice in batch]
+        found = _score([(r, wrap(o)) for r, o in jobs], out, fig, draw_args, stats)
+        stats['room_draws'] = stats.get('room_draws', 0) + len(found)
+        k = _room_choose(cur_fig, cur, found)
+        if k is None:
             if DRAW_BUDGET['left'] > 0:
                 continue
             notes.append('room between crowded labels (%s and %s, %.1f pt): no drawing gave more room' % (
                 crowd[0][1], crowd[0][2], crowd[0][0]))
             break
-        fig, result, k = picked
         grown += batch[k][2]
+        cur_fig, cur, cur_job = found[k][0], found[k][1], jobs[k]
         notes.append('room between crowded labels: grew %s; shortfall %.1f -> %.1f pt' % (
-            ', '.join('%s-%s to %.1f' % (u, v, r) for u, v, _, r in batch[k][2]), was, _room_shortfall(fig)))
-    return fig, result, notes, grown
+            ', '.join('%s-%s to %.1f' % (u, v, r) for u, v, _, r in batch[k][2]), was, _room_shortfall(cur_fig)))
+    return cur_fig, cur, cur_job, notes, grown
 
 
 GROW_RATIOS = (1.25, check_rules.RULES["STRETCH_CAP"])   # a crowded bond grows to these many standard lengths
@@ -1569,6 +1514,7 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
     HOOK_SEATS['on'] = False
     LABEL_ALIGNS.clear()
     STRETCH_AT.clear()
+    ROOM_GROWN.clear()
     retry_counts = {stage: {'draws': 0} for stage in ('first_layout', 'retry_placements')}
     DRAW_BUDGET['left'] = MAX_RETRY_DRAWS
     preflight = check_rules.run_checks(check_rules.Figure(resolved, {}, {}, None), input_only=True)
@@ -1612,6 +1558,13 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
                                              retry_counts['first_layout'])
             notes.extend(laid)
             resolved = fig.resolved
+            if ROOM_GROWN:                   # the later drawings keep the bonds the first layout grew
+                roomless = draw
+                def draw(resolved, dest, options=None, _plain=roomless, **kw):
+                    if not (options or {}).get('stretchBonds'):
+                        options = dict(options or {}, stretchBonds=[{'a': u, 'b': v, 'move': m, 'ratio': r}
+                                                                    for u, v, m, r in ROOM_GROWN])
+                    return _plain(resolved, dest, options=options, **kw)
         # the verdict of the first layout, before the fixes of arrows, numbers, texts and bond lengths
         first_drawing = {'failed': list(result['failed']),
                          'findings': {n: result['checks'][n]['findings'] for n in result['failed']},
@@ -1635,15 +1588,6 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
                 'browser_cmd': browser_cmd}, retry_counts['retry_texts'])
             notes.extend(texted)
             resolved = fig.resolved
-        room_first, room_fig = [], None
-        if native_backend and _room_only(result):
-            # only letters or charge circles a little too close: the bond growths come before the layout search
-            retry_counts['retry_room'] = {'draws': 0}
-            fig, result, roomed, room_first = retry_room(out, fig, result, draw, {
-                'png_width': png_width, 'dpi': dpi, 'octet_dir': octet_dir, 'node_modules': node_modules,
-                'browser_cmd': browser_cmd}, retry_counts['retry_room'])
-            notes.extend(roomed)
-            resolved, room_fig = fig.resolved, fig
         if native_backend and _retryable(result):
             _progress('fixing automatically: %s' % ', '.join(result['failed']), always=True)
             retry_started = time.time()
@@ -1683,19 +1627,12 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
                 plain2 = draw        # room and grow keep these arrows short
                 def draw(resolved, dest, options=None, _plain=plain2, **kw):
                     return _plain(resolved, dest, options=dict(options or {}, **short), **kw)
-        if native_backend:                   # crowded labels of one molecule, though the checks may pass
-            retry_counts.setdefault('retry_room', {'draws': 0})
-            fig, result, roomed, room_grown = retry_room(out, fig, result, draw, {
-                'png_width': png_width, 'dpi': dpi, 'octet_dir': octet_dir, 'node_modules': node_modules,
-                'browser_cmd': browser_cmd}, retry_counts['retry_room'],
-                grown=room_first if fig is room_fig else ())
-            notes.extend(roomed)
-            resolved = fig.resolved
+        if native_backend:
             retry_counts['retry_grow'] = {'draws': 0}
             if not result['ok']:
                 fig, result, grown = retry_grow(out, fig, result, draw, {
                     'png_width': png_width, 'dpi': dpi, 'octet_dir': octet_dir, 'node_modules': node_modules,
-                    'browser_cmd': browser_cmd}, retry_counts['retry_grow'], grown=room_grown)
+                    'browser_cmd': browser_cmd}, retry_counts['retry_grow'], grown=list(ROOM_GROWN))
                 notes.extend(grown)
                 resolved = fig.resolved
     except check_rules.InputError as e:

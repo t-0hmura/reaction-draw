@@ -9,7 +9,7 @@
   "pinned": "934719abf213e0a8c9725256338bcbc0f305cab6"
  },
  "esbuild": "0.28.2",
- "adapter_sha256": "4572e96a6b644de66e09266ab48de12047855084283f3e24e9cb1e4725725bdc",
+ "adapter_sha256": "58952e204bb5a64cb18cf506bf13b2b91957917d342f9c2e6a8a456653171329",
  "stand_ins": [
   "indigo-ketcher",
   "@tauri-apps/api/core"

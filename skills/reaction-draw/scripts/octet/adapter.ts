@@ -728,7 +728,7 @@ function placeCharges(mol: any, ctx: Ctx, job: any, only?: number): {rows: any[]
 // seat, so the number can be left without one.  For an atom whose number has no seat that keeps every rule (the dry
 // number search), the open seats of the rings that crowd it (its own and its bonded neighbours', when they may move) are
 // tried best first with the number searched again each time; the first seats that keep every rule (all numbers too)
-// are kept.  When none do, the rings stay, the room stage lengthens a bond (draw_figure.py retry_room, up to
+// are kept.  When none do, the rings stay, the first layout lengthens a bond (draw_figure.py _room_round, up to
 // R.STRETCH_CAP) and releases the rings at its ends, and they are seated again together with the number.
 function seatWithNumbers(mol: any, ctx: Ctx, job: any) {
   const t0 = now(), rows: any[] = [];
