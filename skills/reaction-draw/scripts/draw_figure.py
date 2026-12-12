@@ -1268,24 +1268,28 @@ def _number_variants(fig, saved, resolved, options, atoms_named):
     jobs, sides = [], []
     bonds = collections.Counter(r for p in fig.resolved['panels'] for b in p['bonds'] for r in (b['a'], b['b']))
     numbered = {n['ref'] for n in saved.get('numbers', [])}
+
+    def free_panel(ref):
+        # Moving a written H can displace a neighbouring number or an arrow,
+        # just as growing a bond can. Only the affected panel needs new seats.
+        pid = ref.split('.', 1)[0]
+        mine = {c['id'] for p in fig.resolved['panels'] if p['id'] == pid for c in p['curved']}
+        return dict(options, fixedCurved={k: v for k, v in options['fixedCurved'].items() if k not in mine},
+                    fixedNumbers={k: v for k, v in options['fixedNumbers'].items() if not k.startswith(pid + '.')})
+
     for kept in saved.get('atoms', []):
         ref = kept['ref']
-        if ref in numbered and kept.get('h') and kept.get('align') and ref in atoms_named:
+        if ref in numbered and kept.get('h') and ref in atoms_named:
             for align in ('left', 'right', 'above', 'below') if bonds.get(ref, 0) >= 2 else ('left', 'right'):
                 if align != kept['align']:
                     variant = copy.deepcopy(resolved)
                     next(a for p in variant['panels'] for a in p['atoms'] if a['ref'] == ref)['native_align'] = align
-                    jobs.append((variant, options))
+                    jobs.append((variant, free_panel(ref)))
                     sides.append((ref, align))
     for ref in sorted(numbered):
         if bonds.get(ref) and ref in atoms_named:
-            pid = ref.split('.', 1)[0]
-            mine = {c['id'] for p in fig.resolved['panels'] if p['id'] == pid for c in p['curved']}
             for ratio in (1.1, 1.2):
-                jobs.append((resolved, dict(
-                    options, stretchAt={'refs': sorted(set(STRETCH_AT) | {ref}), 'ratio': ratio},
-                    fixedCurved={k: v for k, v in options['fixedCurved'].items() if k not in mine},
-                    fixedNumbers={k: v for k, v in options['fixedNumbers'].items() if not k.startswith(pid + '.')})))
+                jobs.append((resolved, dict(free_panel(ref), stretchAt={'refs': sorted(set(STRETCH_AT) | {ref}), 'ratio': ratio})))
                 sides.append(('stretch', ref, ratio))
     return jobs, sides
 
