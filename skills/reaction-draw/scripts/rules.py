@@ -23,6 +23,10 @@ RULES = {
     'HEAD_BESIDE_DEG': 45,           # a head at an atom points within this of the middle of its symbol
     'HEAD_AIM_DEG': 90,              # a head that stops HEAD_AIM_REACH_PT or more short of its atom's symbol points
     'HEAD_AIM_REACH_PT': 3.5,        # within HEAD_AIM_DEG of the symbol's middle (a nearer head may arrive from the side)
+    'ALONG_DEG': 20.0,               # a curved arrow that runs within this angle of a line that is not its own,
+    'ALONG_NEAR': 0.3,               # closer than this many bond lengths to it,
+    'ALONG_LEN': 0.3,                # over this many bond lengths of its course,
+    'ALONG_BODY': 0.1,               # this many of them on its body before the head, reads as part of that line
     'HOOK_DEV_MAX': 70,              # a bond's electrons onto its own atom reach it within this of the bond's direction
     'BOND_END_OFF': 0.25,            # an arrow's tail or head at a bond lies within this (fraction of the drawn line)
                                      # of its middle

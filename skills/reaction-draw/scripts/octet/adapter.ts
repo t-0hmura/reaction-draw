@@ -63,6 +63,45 @@ const segDist = (p: Pt, a: Pt, b: Pt) => {
   const t = l2 === 0 ? 0 : Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2));
   return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
 };
+// the axis of a long filled stroke (its far corners' direction through its middle), as check_rules.py reads a bond's
+// line from its ink (svg_geometry Shape.ends); null for a stroke not 2.5 times as long as it is wide
+const axisOf = (pts: Pt[]): [Pt, Pt] | null => {
+  let far = 0, a = pts[0], b = pts[0], area = 0;
+  for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) { const d = dist(pts[i], pts[j]); if (d > far) { far = d; a = pts[i]; b = pts[j]; } }
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) area += (pts[j][0] + pts[i][0]) * (pts[j][1] - pts[i][1]);
+  area = Math.abs(area) / 2;
+  if (pts.length < 3 || far <= 0 || !(area > 0 && far >= 2.5 * (area / far))) return null;
+  const u: Pt = [(b[0] - a[0]) / far, (b[1] - a[1]) / far];
+  const c: Pt = [pts.reduce((t, v) => t + v[0], 0) / pts.length, pts.reduce((t, v) => t + v[1], 0) / pts.length];
+  const ts = pts.map((v) => (v[0] - c[0]) * u[0] + (v[1] - c[1]) * u[1]), t0 = Math.min(...ts), t1 = Math.max(...ts);
+  return [[c[0] + u[0] * t0, c[1] + u[1] * t0], [c[0] + u[0] * t1, c[1] + u[1] * t1]];
+};
+// the convex hull of points (check_rules.py _hash_hulls)
+const convexHull = (pts: Pt[]): Pt[] => {
+  const s = [...new Map(pts.map((p) => [p[0] + ',' + p[1], p] as [string, Pt])).values()].sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+  const half = (seq: Pt[]) => {
+    const h: Pt[] = [];
+    for (const p of seq) {
+      while (h.length >= 2 && (h[h.length - 1][0] - h[h.length - 2][0]) * (p[1] - h[h.length - 2][1]) - (h[h.length - 1][1] - h[h.length - 2][1]) * (p[0] - h[h.length - 2][0]) <= 0) h.pop();
+      h.push(p);
+    }
+    return h;
+  };
+  return [...half(s).slice(0, -1), ...half([...s].reverse()).slice(0, -1)];
+};
+const inPoly = (p: Pt, poly: Pt[]) => {
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > p[1]) !== (yj > p[1]) && p[0] < (xj - xi) * (p[1] - yi) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+};
+const turn = (p: Pt, q: Pt, r: Pt) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+// two polygons overlap or touch
+const polysMeet = (p: Pt[], q: Pt[]) => p.some((v) => inPoly(v, q)) || q.some((v) => inPoly(v, p))
+  || p.some((a, i) => q.some((c, j) => { const b = p[(i + 1) % p.length], d = q[(j + 1) % q.length];
+    return turn(a, b, c) * turn(a, b, d) <= 0 && turn(c, d, a) * turn(c, d, b) <= 0; }));
 // distance along the ray p + s*u (s >= 0) to where it enters box b, or to segment a-b; null when it misses (check_rules.py _ray_box, _ray_seg)
 const rayBox = (p: Pt, u: Pt, b: Box): number | null => {
   let lo = 0, hi = Infinity;
@@ -1288,6 +1327,71 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
     if (b) for (const t of [(b[0] - p[0]) / u[0], (b[2] - p[0]) / u[0], (b[1] - p[1]) / u[1], (b[3] - p[1]) / u[1]]) if (t > 0 && Number.isFinite(t)) { const q: Pt = [p[0] + t * u[0], p[1] + t * u[1]]; if (q[0] >= b[0] - 0.01 && q[0] <= b[2] + 0.01 && q[1] >= b[1] - 0.01 && q[1] <= b[3] + 0.01) r = Math.max(r, t); }
     return [p[0] + (r + gap) * u[0], p[1] + (r + gap) * u[1]];
   };
+  // three rules the checks judge that the route costs below do not see, measured as check_rules.py measures them, only for
+  // a route that could still be kept (cheaper without them than the best so far): a body that runs close beside a bond's
+  // line, nearly parallel to it (_runs_along), a route over the outline of a hashed bond's strokes (_hash_hulls), and a
+  // head in a forming-bond gap nearer to a third atom of its panel than to both atoms of the gap (det_arrows_ends).  The
+  // first two are contacts (overlap_arrow_bond): a route that touches ink already breaks that rule
+  const owners0 = polygonOwners(mol, d0, cls);
+  const bondAxes: {atoms: number[]; p: Pt; q: Pt; box: Box}[] = [];
+  const strokesOf = new Map<number, Pt[][]>();
+  d0.polygons.forEach((poly: Pt[], k: number) => {
+    const bi = owners0[k];
+    if (cls[k] !== 'bond' || bi < 0 || mol.bonds[bi].type === HBOND) return;
+    if (mol.bonds[bi].stereo === 6) strokesOf.set(bi, [...(strokesOf.get(bi) ?? []), poly]);
+    const ax = axisOf(poly);
+    if (ax) bondAxes.push({atoms: mol.bonds[bi].atoms, p: ax[0], q: ax[1], box: [Math.min(ax[0][0], ax[1][0]), Math.min(ax[0][1], ax[1][1]), Math.max(ax[0][0], ax[1][0]), Math.max(ax[0][1], ax[1][1])]});
+  });
+  const hashHulls = [...strokesOf].filter(([, list]) => list.length >= 2).map(([bi, list]) => {
+    const hull = convexHull(list.flat());
+    return {atoms: mol.bonds[bi].atoms as number[], hull, box: union(hull.map((v) => [v[0], v[1], v[0], v[1]] as Box))!};
+  });
+  const symbolInk = (i: number): Box | null => {
+    const own = pcs[i].filter((q) => !q.sign && q.text === mol.atoms[i].label);
+    return own.length ? own.reduce((a, b) => (boxDist(px[i], a.ink) <= boxDist(px[i], b.ink) ? a : b)).ink : union(pcs[i].filter((q) => !q.sign).map((q) => q.ink));
+  };
+  const sameAtoms = (a: number[], b: number[]) => a.length === b.length && a.every((x) => b.includes(x));
+  const moreBroken = (req: any, polys: Pt[][], headPoly: Pt[] | undefined, end: Pt, touched: boolean): string[] => {
+    const out: string[] = [], mine = new Set<number>([...req.src.atoms, ...req.snk.atoms]);
+    const course: Pt[] = [...polys.filter((q) => q !== headPoly).map((q) => [q.reduce((t, v) => t + v[0], 0) / q.length, q.reduce((t, v) => t + v[1], 0) / q.length] as Pt), end];
+    const near = R.ALONG_NEAR * L, need = R.ALONG_LEN * L, onBody = R.ALONG_BODY * L, cosMin = Math.cos(R.ALONG_DEG * Math.PI / 180);
+    const cb = union(course.map((v) => [v[0], v[1], v[0], v[1]] as Box))!;
+    if (!touched) for (const ln of bondAxes) {
+      if (ln.atoms.every((a) => mine.has(a)) || ln.box[0] > cb[2] + near || ln.box[2] < cb[0] - near || ln.box[1] > cb[3] + near || ln.box[3] < cb[1] - near) continue;
+      const lx = ln.q[0] - ln.p[0], ly = ln.q[1] - ln.p[1], lq = Math.hypot(lx, ly);
+      if (lq < 1e-6) continue;
+      let run = 0, body = 0;
+      for (let j = 0; j + 1 < course.length; j++) {
+        const u = course[j], v = course[j + 1], lu = dist(u, v);
+        if (lu < 1e-6 || Math.abs((v[0] - u[0]) * lx + (v[1] - u[1]) * ly) / (lu * lq) < cosMin) continue;
+        for (let i = 0; i < 4; i++) {
+          const m: Pt = [u[0] + (i + 0.5) / 4 * (v[0] - u[0]), u[1] + (i + 0.5) / 4 * (v[1] - u[1])];
+          const t = ((m[0] - ln.p[0]) * lx + (m[1] - ln.p[1]) * ly) / (lq * lq);
+          if (t >= 0 && t <= 1 && segDist(m, ln.p, ln.q) < near) { run += lu / 4; if (j < course.length - 2) body += lu / 4; }
+        }
+      }
+      if (run >= need && body >= onBody) { out.push('runs along a bond'); break; }
+    }
+    if (!touched && hashHulls.length) {
+      const shared = req.src.atoms.filter((x: number) => req.snk.atoms.includes(x));
+      const pivot = shared.length === 1 && Math.max(req.src.atoms.length, req.snk.atoms.length) === 2 ? shared[0] : -1;
+      const ab = union(polys.flat().map((v) => [v[0], v[1], v[0], v[1]] as Box))!;
+      for (const h of hashHulls) {
+        if (sameAtoms(h.atoms, req.src.atoms) || sameAtoms(h.atoms, req.snk.atoms) || h.atoms.includes(pivot)
+            || h.box[0] > ab[2] || h.box[2] < ab[0] || h.box[1] > ab[3] || h.box[3] < ab[1]) continue;
+        if (polys.some((q) => polysMeet(q, h.hull))) { out.push('runs over a hashed bond'); break; }
+      }
+    }
+    if (req.snk.kind === 'gap' && !(req.electrons === 2 && req.snk.atoms.filter((x: number) => !req.src.atoms.includes(x)).length === 1)) {
+      const reach = (i: number) => { const b = symbolInk(i); return b ? boxDist(end, b) : dist(end, px[i]); };
+      const ownReach = Math.min(...req.snk.atoms.map(reach)), panel = String(job.refs?.[req.snk.atoms[0]] ?? '').split('.')[0] + '.';
+      for (let j = 0; j < px.length; j++)
+        if (!req.snk.atoms.includes(j) && !mol.atoms[j].hidden && String(job.refs?.[j] ?? '').startsWith(panel) && reach(j) < ownReach) {
+          out.push('head nearer a third atom than its gap'); break;
+        }
+    }
+    return out;
+  };
   // an arrow must point at (or start from) the atom's symbol, not its charge
   const chargeOf = (i: number): Box[] => [...pcs[i].filter((p) => p.sign).map((p) => p.box), ...rings.filter((e: any) => e.atom === i).map(ringBox)];
   const symbolOf = (i: number): Box[] => pcs[i].filter((p) => !p.sign).map((p) => p.box);
@@ -1918,7 +2022,12 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
           if (angleBetween(norm(sub2(px[j], px[e.atom!])), norm(sub2(e.p, px[e.atom!]))) > R.HOOK_DEV_MAX) broken.push('hook past its atom');
         }
         if (len > R.ARC_RATIO_MAX * chord) broken.push('a loop');                                                    // arrows_shape
-        const cost = broken.length * 2e5 + crossCost + inward + outward + hard + touchMate + facing + shallow + around + amb + aimDir + atBond + loop + s.pen + e.pen + soft * 20 + len * 0.04 + Math.max(0, wishLen - len) * 1.5 + Math.max(0, wishChord - chord) * 2.5 + Math.abs(bend) * 18 + (s.ex + e.ex) * 1.2 + (Math.abs(s.t - s.tm) + Math.abs(e.t - e.tm)) * T_OFF;
+        let cost = broken.length * 2e5 + crossCost + inward + outward + hard + touchMate + facing + shallow + around + amb + aimDir + atBond + loop + s.pen + e.pen + soft * 20 + len * 0.04 + Math.max(0, wishLen - len) * 1.5 + Math.max(0, wishChord - chord) * 2.5 + Math.abs(bend) * 18 + (s.ex + e.ex) * 1.2 + (Math.abs(s.t - s.tm) + Math.abs(e.t - e.tm)) * T_OFF;
+        if (!bestFree || cost < bestFree.cost || !prev || cost + seat < prev.cost + prev.seat) {
+          const more = moreBroken(req, polys as Pt[][], headPoly as Pt[] | undefined, e.p, broken.includes('touches ink'));
+          broken.push(...more);
+          cost += more.length * 2e5;
+        }
         const cand = {a, polys, cost, seat, worst, len, chord, s: s.tag, e: e.tag, hard, key, wrongSide: inward + outward, broken};
         if (!bestFree || cost < bestFree.cost) bestFree = cand;
         if (!prev || cost + seat < prev.cost + prev.seat) withEnds.set(key, cand);

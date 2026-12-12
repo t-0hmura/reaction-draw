@@ -835,10 +835,10 @@ def _seg_cross(u, v, p, q):
     return t, math.degrees(math.acos(min(1.0, c))), (u[0] + s_ * d1[0], u[1] + s_ * d1[1])
 
 
-ALONG_DEG = 20.0        # a curved arrow that runs within this angle of a line that is not its own,
-ALONG_NEAR = 0.3        # closer than this many bond lengths to it,
-ALONG_LEN = 0.3         # over this many bond lengths of its course,
-ALONG_BODY = 0.1        # this many of them on its body before the head, reads as part of that line (a contact)
+ALONG_DEG = RULES['ALONG_DEG']      # a curved arrow that runs nearly parallel to and close to a line that is not its
+ALONG_NEAR = RULES['ALONG_NEAR']    # own, over part of its body, reads as part of that line (a contact)
+ALONG_LEN = RULES['ALONG_LEN']
+ALONG_BODY = RULES['ALONG_BODY']
 
 
 def _runs_along(f, aid, shapes):
