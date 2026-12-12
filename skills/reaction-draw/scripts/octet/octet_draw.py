@@ -511,8 +511,10 @@ def build_job(resolved, options=None):
             e['attach'] = True       # Octet's wavy attachment point: the chain is cut here (CDXML: a wavy external connection)
         residue = label if label and (a.get('kind') == 'residue' or el in ('*', 'R')) else None
         if (label and a.get('kind') == 'abbrev' and el == 'C' and not a.get('chemical') and not charge
-                and reversed_badly(label) and text_side((x, y), shown[ref]) == 'right'):
-            residue = label     # read to the left, Octet would garble it (reversed_badly): written as a residue's name
+                and (' ' in label or (reversed_badly(label) and text_side((x, y), shown[ref]) == 'right'))):
+            # A phrase is one caption in either direction. As a formula it would
+            # acquire subscripts and spaces with no measurable glyph positions.
+            residue = label
         numbered = NUMBERED.match(label) if label and a.get('kind', 'atom') == 'atom' and not residue else None
         if numbered and numbered.group(1) == el and el != 'H':
             # An atom numbered with its element (O3, N1'): Octet would draw the digits of the label as a subscript (O3

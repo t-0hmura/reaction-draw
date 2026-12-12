@@ -1671,10 +1671,11 @@ class Layout(object):
         low = SUBSCRIPT_DROP if kind != 'residue' and sub else 0.0
         nbrs = [xy[mol.map[j]] for j in mol.adj[mol.idx[m]]]
         dx = sum(p[0] - x for p in nbrs)
-        if kind == 'abbrev' and nbrs and dx > 0 and abs(dx) >= 0.3 * math.hypot(dx, sum(p[1] - y for p in nbrs)):
+        if kind == 'abbrev':
             ab = self.sp[sid]['abbrev'][m]
-            if (ab['element'] or 'C') == 'C' and not ab['charge'] and _octet().reversed_badly(text):
-                kind = 'residue'                   # read to the left, Octet would garble it: written as a residue's name
+            left = dx > 0 and dx >= 0.3 * math.hypot(dx, sum(p[1] - y for p in nbrs))
+            if (ab['element'] or 'C') == 'C' and not ab['charge'] and (' ' in text or left and _octet().reversed_badly(text)):
+                kind = 'residue'                   # a phrase or a label Octet would garble when read to the left
         if kind == 'residue':                      # beside the root vertex, away from its bond (octet_draw.text_side)
             if name:
                 w = text_width(plain, size, self.style['bond_length_pt'])
