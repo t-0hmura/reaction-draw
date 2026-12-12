@@ -740,6 +740,12 @@ def _own_ink(owner, s):
     return False
 
 
+def radical_on_extension(base, tip, radical, bond):
+    """A bare bond end pointing straight at a nearby radical can read as a closed ring.
+    Measure in the caller's units (bond lengths in layout, points in the drawing)."""
+    return math.dist(tip, radical) < bond and adiff(angle_of(base, tip), angle_of(tip, radical)) <= ANGLE_TOL
+
+
 def det_overlap_text_bond(f):
     sc = f.scene()
     ink = sc['bonds'] + sc['marks']
@@ -779,6 +785,16 @@ def det_overlap_text_bond(f):
                 near[(owner, a, b)] = (c, Finding('label %r (%s) stands %.2f pt from bond %s-%s, closer than %.1f pt' % (
                     text, owner, c, a, b, LETTER_CLEAR_PT), atoms=(owner, a, b), value=_shown(c, 2), kind='letters near'))
     out += [m for _, m in sorted(near.values())]
+    for ref, atom in f.atoms.items():
+        if not atom.get('radical') or atom.get('ts'):
+            continue
+        for tip, ends in nbr.items():
+            if len(ends) != 1 or f.labeled(tip) or f.atoms[tip]['el'] != 'C' or f.atoms[tip]['species'] != atom['species']:
+                continue
+            base, = ends
+            if ref != base and radical_on_extension(f.xy(base), f.xy(tip), f.xy(ref), f.bond_pt):
+                out.append(Finding('bond %s-%s points at radical %s and looks like a ring closure' % (base, tip, ref),
+                                   atoms=(ref, base, tip), kind='radical near bond end'))
     return out
 
 

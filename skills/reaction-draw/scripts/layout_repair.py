@@ -1660,6 +1660,22 @@ def seat_satellites(lay):
 
 
 
+def _radical_ends(lay, sid):
+    """Pairs of a radical and a bare bond end pointing at it in the same molecule."""
+    mol = lay.mol[sid]
+    if mol.sp.get('ts'):
+        return
+    xy = lay.xy[sid]
+    for i, atom in enumerate(mol.atoms):
+        if not atom.get('radical'):
+            continue
+        for j, ends in enumerate(mol.adj):
+            if len(ends) != 1 or mol.labeled(j) or i == ends[0]:
+                continue
+            if rules.radical_on_extension(xy[mol.map[ends[0]]], xy[mol.map[j]], xy[mol.map[i]], 1.0):
+                yield i, j
+
+
 def _letter_shortfall(lay, sid, gap):
     """How far one species' letters fall short of gap, counted as the letters check counts them: two labels neither
     bonded to each other nor bonded to one atom, and a label and a bond that ends neither at its atom nor at an atom
@@ -1667,7 +1683,7 @@ def _letter_shortfall(lay, sid, gap):
     mol = lay.mol[sid]
     _, _, labels, bonds = _species_part(lay, sid)
     nbr = {sid + ':' + str(mol.map[i]): {sid + ':' + str(mol.map[j]) for j in mol.adj[i]} for i in range(mol.n)}
-    total = 0.0
+    total = sum(gap ** 2 for _ in _radical_ends(lay, sid))
     # every pair measured in one array call, the shortfalls summed in the order of the pairs
     pairs = [(a, b) for (ra, a), (rb, b) in itertools.combinations(labels, 2) if not (rb in nbr[ra] or nbr[ra] & nbr[rb])]
     if pairs:
@@ -1704,6 +1720,7 @@ def _crowded_roots(lay, sid, gap):
             if float(np.min(g)) < gap:
                 near.add(ref)
     ids = {mol.idx[int(r.rsplit(':', 1)[1])] for r in near}
+    ids.update(i for pair in _radical_ends(lay, sid) for i in pair)
     for _ in range(2):
         ids |= {j for i in list(ids) for j in mol.adj[i]}
     return sorted(ids)
