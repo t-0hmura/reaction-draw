@@ -1985,7 +1985,8 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
         if (mateField) for (const poly of polys) for (const v of poly) mateGap = Math.min(mateGap, mateField.at(v as Pt));
         const nP = path.length, uIn = norm([path[nP - 1][0] - path[Math.max(0, nP - 3)][0], path[nP - 1][1] - path[Math.max(0, nP - 3)][1]]);
         const facing = mateDir ? Math.max(0, uIn[0] * mateDir[0] + uIn[1] * mateDir[1] + 0.5) * 400 : 0;
-        const touchMate = mateGap < 2 ? (2 - mateGap) * 1e4 : 0;
+        // Round up on the pixel field: two pixels can leave less white than arrows_clear requires.
+        const touchMate = Math.max(0, Math.ceil(R.ARROW_CLEAR_BOND * L) - mateGap) * 1e4;
         // the end points must keep a visible gap (>= 5 px) to the nearest ink, and so must the rest
         const hard = (worst < 5.5 ? (5.5 - worst) * 1e4 : 0) + (headWorst < 5.5 ? (5.5 - headWorst) * 1e4 : 0);
         worst = Math.min(worst, headWorst);
