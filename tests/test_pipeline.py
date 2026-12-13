@@ -52,6 +52,24 @@ class Inputs(unittest.TestCase):
         mix['xy'] = {'3': [0, 2]}
         self.assertEqual(load([panel])['panels'][0]['species'], ['m'])
 
+    def test_standalone_residue_caption(self):
+        m = dict(id='m', smiles='[CH3:1][OH:2]')
+        r = dict(id='r', smiles='[*:3]', residue={'3': 'Arg90'}, near=dict(atom='m:2', dir=90, dist=3))
+        p = dict(id='P', species=[m, r])
+        spec = load([p])
+        self.assertEqual(specutil.stereo_sources(spec), {'P.m': m['smiles']})
+        self.assertEqual(spec['input_sources']['P.r'], r['smiles'])
+        tt, = spec['panels'][0]['texts']
+        self.assertEqual((tt['text'], tt['near']['sid'], tt['near']['atom'], tt['dir'], tt['dist']),
+                         ('Arg90', 'P.m', 2, 90, 3))
+        panel, = specutil.resolve(spec)['panels']
+        self.assertEqual([a['ref'] for a in panel['atoms']], ['P.m:1', 'P.m:2'])
+        self.assertEqual([t['text'] for t in panel['texts']], ['Arg90'])
+        for ref in [dict(hbonds=[['m:2', 'r:3']]), dict(arrows=[{'from': 'm:2', 'to': 'r:3'}])]:
+            self.assertIn('P.r', load([dict(p, **ref)])['species_by_id'])
+        r['smiles'] += '[CH3:4]'
+        self.assertIn('P.r', load([p])['species_by_id'])
+
     def test_contacts_on_a_folded_chain(self):
         import layout_repair as repair
         m = dict(id='m', smiles='[*:1][N:2]([H:3])[CH2:4][C:5](=[O:6])[N:7]([H:8])[CH2:9][CH2:11][CH2:12][CH2:13][CH2:14][O-:10]', cut=[1])

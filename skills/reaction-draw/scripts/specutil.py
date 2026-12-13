@@ -444,11 +444,39 @@ def load_spec(path):
     problems, sources = inspect_spec(data)
     if problems:
         raise SpecError(problems)
-    spec = _separate_partners(load_spec_v2(data, path), path)
+    spec = _residue_captions(load_spec_v2(data, path), path)
+    spec = _separate_partners(spec, path)
     # expected_stereo names the input species, before layout splits them.
     spec['input_sources'] = sources
     spec['drawing'] = drawing_options(data.get('drawing'))
     return spec
+
+
+def _residue_captions(spec, path):
+    """A residue name placed by another atom has no carbon vertex of its own."""
+    referenced = {sp['panel'] + '.' + sp['near']['species'] for sp in spec['species'] if sp['near']}
+    referenced.update(sid for sid, mp in spec['number_of'])
+    labels = {sp['id']: sp for sp in spec['species'] if sp['residue'] and len(sp['graph']['atoms']) == 1
+              and sp['near'] and sp['id'] not in referenced}
+    if not labels:
+        return spec
+    import copy
+    data = copy.deepcopy(spec['raw'])
+    for p, panel in zip(data['panels'], spec['panels']):
+        for s in list(p['species']):
+            sp = labels.get(panel['id'] + '.' + s['id'])
+            if not sp or set(s) - {'id', 'smiles', 'residue', 'near', 'note'}:
+                continue
+            near = sp['near']
+            target = '%s:%d' % (near['species'], near['atom'])
+            p['species'].remove(s)
+            caption = dict(text=next(iter(sp['residue'].values())), near=target, dir=near['dir'], dist=near['dist'])
+            p['texts'] = (p.get('texts') or []) + [caption]
+    # A name used as a bond endpoint or another reference must keep its identity.
+    try:
+        return load_spec_v2(data, path)
+    except SpecError:
+        return spec
 
 
 def _separate_partners(spec, path):
