@@ -54,6 +54,23 @@ class Inputs(unittest.TestCase):
             # The text extends away from the bond on either side of a frame.
             self.assertLess((box[0] + box[2]) * x, 0.)
 
+    def test_label_order_during_hydrogen_placement(self):
+        for name in ('P1′', "P1'", 'R″', 'peptide', 'SCoA', 'OAc', 'CO2'):
+            for x in (-1, 0, 1):
+                mol = dict(id='m', smiles='[CH3:1][*:2]', abbrev={'2': name},
+                           xy={'1': [x, 0 if x else 1], '2': [0, 0]})
+                resolved = specutil.resolve(load([dict(id='P', species=[mol])]))
+                job, _ = octet_draw.build_job(resolved)
+                i = job['refs'].index('P.m:2')
+                atom = json.loads(job['doc'])['structure']['atoms'][i]
+                if name != 'SCoA' and octet_draw.reversed_badly(name) and x > 0:
+                    self.assertTrue(any(c['atom'] == i for c in job['attached']), name)
+                else:
+                    self.assertEqual(atom['text'], name)
+                    if name == 'SCoA' and x > 0:
+                        self.assertEqual((atom['label'], atom['align']), ('S', 'centre'))
+                    self.assertEqual(i in job['fixedLabelAligns'], octet_draw.reversed_badly(name), name)
+
     def test_free_annotation_above_structure(self):
         spec = load([dict(id='P', species=[dict(id='m', smiles='[CH3:1][OH:2]')],
                           texts=[dict(text='Reaction intermediate', xy=[0, -0.1])])])

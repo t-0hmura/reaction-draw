@@ -1733,9 +1733,11 @@ class Layout(object):
         dx = sum(p[0] - x for p in nbrs)
         if kind == 'abbrev':
             ab = self.sp[sid]['abbrev'][m]
-            left = dx > 0 and dx >= 0.3 * math.hypot(dx, sum(p[1] - y for p in nbrs))
-            if (ab['element'] or 'C') == 'C' and not ab['charge'] and (' ' in text or left and _octet().reversed_badly(text)):
+            side = _octet().text_side((x, y), nbrs)
+            if _octet().caption_abbrev(text, ab['element'] or 'C', ab['charge'], ab.get('chemical'), side):
                 kind = 'residue'                   # a phrase or a label Octet would garble when read to the left
+            elif _octet().written_side(text, side) == 'centre':
+                return (x - w / 2, y - h / 2 - 0.05, x + w / 2, y + h / 2 + 0.05 + low)
         if kind == 'residue':                      # beside the root vertex, away from its bond (octet_draw.text_side)
             if name:
                 w = text_width(plain, size, self.style['bond_length_pt'])
@@ -1767,7 +1769,7 @@ class Layout(object):
             # occupies when reserving space for frames and reaction arrows.
             parsed = _octet().parse_h_label(text, a['symbol'])
             if parsed is None or parsed[1] != (a.get('display_h', a['h']) or 0):
-                side = _octet().text_side((x, y), drawn)
+                side = _octet().written_side(text, _octet().text_side((x, y), drawn))
                 left = x - (w - first / 2 if side == 'right' else w / 2 if side == 'centre' else first / 2)
                 return (left, y - h / 2 - 0.05, left + w + sign, y + h / 2 + 0.05 + low)
         if kind == 'atom' and a['symbol'] != 'H' and len(drawn) >= 2 and re.match(r'^H\d*%s$' % re.escape(a['symbol']), plain) \
@@ -1801,7 +1803,7 @@ class Layout(object):
                 if vy > 0:                         # bonds go down: the H on top
                     return (x - hw / 2, y - h / 2 - 1.25 * h, x + hw / 2, y + h / 2 + 0.05 + low + sign)
                 return (x - hw / 2, y - h / 2 - 0.05 - sign, x + hw / 2, y + h / 2 + 1.25 * h + low)
-        if plain[:1] == 'H' and a['symbol'] != 'H' and kind == 'atom' or (kind == 'abbrev' and dx > 0.25):
+        if plain[:1] == 'H' and a['symbol'] != 'H' and kind == 'atom' or (kind == 'abbrev' and side == 'right'):
             return (x + first / 2 - w - sign, y - h / 2 - 0.05, x + first / 2, y + h / 2 + 0.05 + low)
         return (x - first / 2, y - h / 2 - 0.05, x - first / 2 + w + sign, y + h / 2 + 0.05 + low)
 

@@ -280,6 +280,17 @@ def text_side(me, nbrs):
     return 'left' if nx < 0 else 'right'
 
 
+def caption_abbrev(text, element, charge, chemical, side):
+    """Only a neutral, untyped root can carry a caption instead of an atom label."""
+    return (element == 'C' and not charge and not chemical
+            and (' ' in text or side == 'right' and reversed_badly(text)))
+
+
+def written_side(text, side):
+    """Keep a typed attachment atom in the structure without reversing its name."""
+    return 'centre' if side == 'right' and reversed_badly(text) else side
+
+
 def kekule(bond_rows, atom_of):
     """Drawn orders for the bonds given as 1.5 (Octet draws its delocalized bond type as a plain single line, which
     would show a pyridine as a saturated ring): a Kekule structure, where every atom of those bonds that still has a
@@ -492,7 +503,7 @@ def build_job(resolved, options=None):
 
     moved = folded_h_off_pair_seats(panels, atoms, index, pos, shown, pairs)
 
-    doc_atoms = []
+    doc_atoms, fixed_labels = [], []
     for k, a in enumerate(atoms):
         ref, el, label = refs[k], a.get('el') or 'C', a.get('label')
         charge = int(a.get('charge') or 0)
@@ -513,8 +524,8 @@ def build_job(resolved, options=None):
         if a.get('kind') == 'cut':
             e['attach'] = True       # Octet's wavy attachment point: the chain is cut here (CDXML: a wavy external connection)
         residue = label if label and (a.get('kind') == 'residue' or el in ('*', 'R')) else None
-        if (label and a.get('kind') == 'abbrev' and el == 'C' and not a.get('chemical') and not charge
-                and (' ' in label or (reversed_badly(label) and text_side((x, y), shown[ref]) == 'right'))):
+        if (label and a.get('kind') == 'abbrev'
+                and caption_abbrev(label, el, charge, a.get('chemical'), text_side((x, y), shown[ref]))):
             # A phrase is one caption in either direction. As a formula it would
             # acquire subscripts and spaces with no measurable glyph positions.
             residue = label
@@ -592,8 +603,14 @@ def build_job(resolved, options=None):
         if a.get('charge_angle') is not None:
             e['angles'] = {'charge': round(float(a['charge_angle']) % 360.0, 3)}
             fixed_angles.append(k)
-        if 'native_align' in a:
+        # The page also tries alternate alignments of written labels when
+        # placing H. Preserve the word order chosen above on every pass.
+        if e.get('text') and reversed_badly(e['text']):
+            e['align'] = written_side(e['text'], e['align'])
+            fixed_labels.append(k)
+        elif 'native_align' in a:
             e['align'] = a['native_align']
+            fixed_labels.append(k)
         if pairs.get(ref):
             e['pairs'] = min(4, pairs[ref])
         if a.get('oxidation') is not None:
@@ -849,7 +866,7 @@ def build_job(resolved, options=None):
             'options': dict(options or {}), 'tsFrames': ts_frames, 'rules': RULES,
             'metalCenters': [index[g['center']] for p in resolved['panels'] for g in p.get('metal_geometry', [])],
             'ionText': [index[a['ref']] for a in atoms if a.get('ion_text')],
-            'fixedLabelAligns': [index[a['ref']] for p in resolved['panels'] for a in p['atoms'] if 'native_align' in a],
+            'fixedLabelAligns': fixed_labels,
             'radicalAngles': {k: a['radical_angle'] for k, a in enumerate(atoms) if a.get('radical_angle') is not None},
             # for figure.cdxml (chemdraw_compat.py): coordination bonds as [ligand, metal], and the transition-state atoms
             'chemdraw': {'coord': [[index[b['a']], index[b['b']]][::1 if (atoms[index[b['b']]].get('el') or 'C') not in NONMETALS else -1]
