@@ -263,6 +263,20 @@ class Inputs(unittest.TestCase):
         points[other] = (7, 10)
         self.assertEqual(dr.check_rules.det_arrows_ends(fig), [])
 
+    def test_space_for_numbers_preserves_labels(self):
+        m = dict(id='m', smiles='[CH3:1][CH2:2][CH2:3][OH:4]')
+        spec = specutil.prepare(load([dict(id='P', species=[m])]))
+        spec['number_of'] = {('P.m', 1): '1'}
+        original = copy.deepcopy(spec)
+        planning = specutil._number_space(spec, ['P'])
+        self.assertEqual(planning['species_by_id']['P.m']['show'], [1, 2])
+        self.assertEqual(spec, original)
+        result = specutil._assemble(spec, layout.compute(planning))
+        ref = specutil.resolve(original)
+        def labels(r):
+            return [(a['ref'], a['label'], a['number']) for a in r['panels'][0]['atoms']]
+        self.assertEqual(labels(result), labels(ref))
+
     def test_room_for_two_fishhooks(self):
         radical = dict(id='r', smiles='[CH3:1][C:2]([CH3:3])[C:4]#[N:5]', radicals={'2': 1}, show=[1, 3])
         alkene = dict(id='s', smiles='[CH2:6]=[CH:7][CH3:8]', show=[6])
@@ -325,6 +339,25 @@ class Search(unittest.TestCase):
         for ratio in dr.STRETCH_RATIOS:
             merged = dr._merge_hooks(hooks('A', 1.2), hooks('B', ratio))
             self.assertEqual(merged['stretchArrows']['ratios'], {'A': 1.2, 'B': ratio})
+
+    def test_numbers_blocked_by_neighbors(self):
+        refs = ['P.m:1', 'Q.m:1']
+        panels, saved, pieces, marks = [], [], {}, []
+        for ref in refs:
+            peer = ref[:-1] + '2'
+            panels.append(dict(atoms=[dict(ref=ref), dict(ref=peer)], bonds=[dict(a=ref, b=peer)]))
+            saved.append(dict(ref=peer, align='above', h=1))
+            pieces[peer] = [dict(text='C', box=(0, 8, 1, 10)), dict(text='H', box=(0, 3, 1, 5))]
+            marks.append(dict(ref=ref, box=(0, 0, 1, 1)))
+        fig = SimpleNamespace(report=dict(numbers=marks, pieces=pieces), saved=dict(atoms=saved),
+                              resolved=dict(panels=panels))
+        failures = dict(failed=['number_place'], tables=dict(numbers=[dict(ref=r, margin_pt=-1) for r in refs]))
+        jobs = dr._number_owner_jobs(fig, failures)
+        self.assertLessEqual(len(jobs), dr.SECOND_SIZE)
+        for p in range(2):
+            self.assertTrue(any(v['panels'][p]['atoms'][1].get('native_align') == 'below'
+                                and o['stretchAt']['refs'] == refs for v, o in jobs))
+            self.assertNotIn('native_align', panels[p]['atoms'][1])
 
     def test_spacing_with_anchored_text(self):
         a, b = 'P.left:1', 'P.right:2'

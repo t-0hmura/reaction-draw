@@ -1440,7 +1440,28 @@ def resolve(spec):
     return _assemble(spec, layout.compute(spec))
 
 
-def resolve_candidates(spec, panels, count):
+def _number_space(spec, panels):
+    """Estimate space around numbered carbons as if they and their neighbors had labels."""
+    planning = copy.deepcopy(spec)
+    changed = False
+    for sp in planning['species']:
+        if sp['panel'] not in panels or sp['xy']:
+            continue
+        atoms = sp['graph']['atoms']
+        centers = {i for i, a in enumerate(atoms) if (sp['id'], a['map']) in spec['number_of']}
+        nearby = set(centers)
+        for b in sp['graph']['bonds']:
+            if b['a'] in centers or b['b'] in centers:
+                nearby.update((b['a'], b['b']))
+        for i in sorted(nearby):
+            atom = atoms[i]
+            if atom['symbol'] == 'C' and atom['map'] not in sp['show']:
+                sp['show'].append(atom['map'])
+                changed = True
+    return planning if changed else None
+
+
+def resolve_candidates(spec, panels, count, reserve_numbers=False):
     """settle's other layouts of the panels (ranks 1 .. count, each panel at the same rank or its last one), resolved like
     resolve: the layout is computed once and only assembled again with each rank's places.  [(rank, resolved)]."""
     import layout
@@ -1448,7 +1469,12 @@ def resolve_candidates(spec, panels, count):
     choice = dict(spec.get('_choice', {}))
     for pid in panels:
         choice.setdefault(pid, 0)
-    lay = layout.Layout(dict(spec, _choice=choice))
+    # Only the geometry sees the larger footprints. Assemble every candidate
+    # from the input to preserve exactly which labels and numbers were requested.
+    planning = _number_space(spec, panels) if reserve_numbers else spec
+    if planning is None:
+        return []
+    lay = layout.Layout(dict(planning, _choice=choice))
     lay.run()
     found = {p: f for p, f in getattr(lay, 'settle_found', {}).items() if p in panels}
     base, notes, out = copy.deepcopy(lay.xy), list(lay.notes), []

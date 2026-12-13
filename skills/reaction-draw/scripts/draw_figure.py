@@ -763,10 +763,22 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
                 kept = best[0]
                 cur_fig, cur, cur_job, cur_notes = best[3], best[4], (best[1], options), [best[2]]
     search.remember(cur_job, cur, cur_notes)
+    if spec['number_of'] and set(cur['failed']) & {'overlap_arrow_bond', 'arrows_ends', 'overlap_arrow_text'}:
+        affected = sorted({pid for name in cur['failed'] for x in cur['checks'][name]['findings'] for pid in x.panels})
+        try:
+            roomy = specutil.resolve_candidates(spec, affected, FIRST_RANKS[0], reserve_numbers=True)
+        except (layout.LayoutError, ValueError) as exc:
+            notes.append('number spacing: %s' % exc)
+            roomy = []
+        if roomy:
+            jobs = [(r, _repair_options(cur_fig, cur)) for _, r in roomy]
+            cur_fig, cur, cur_job, added = search.improve(jobs, cur_fig, cur, cur_job, 'space around numbered atoms')
+            cur_notes += added
+            search.remember(cur_job, cur, cur_notes)
     # Moving a label to make room for a number can create a collision at
     # the original bond length. Score the joint move before changing the
     # molecular layout, while both original positions are still available.
-    joint = _number_spacing_jobs(cur_fig, cur)
+    joint = _number_spacing_jobs(cur_fig, cur) or _number_owner_jobs(cur_fig, cur)
     if joint and search.left:
         cur_fig, cur, cur_job, added = search.improve(joint, cur_fig, cur, cur_job, 'number placement with label spacing')
         cur_notes += added
@@ -1384,6 +1396,38 @@ def _number_variants(fig, saved, resolved, options, atoms_named):
                 jobs.append((resolved, dict(free_panel(ref), stretchAt={'refs': [ref], 'ratio': ratio})))
                 sides.append(('stretch', ref, ratio))
     return jobs, sides
+
+
+def _number_owner_jobs(fig, result):
+    """Make room for misplaced numbers together, including H on adjacent labels."""
+    if 'number_place' not in result['failed']:
+        return []
+    refs = sorted(n['ref'] for n in result['tables']['numbers'] if n['margin_pt'] < 0)
+    if not refs:
+        return []
+    boxes = {n['ref']: n['box'] for n in fig.report['numbers'] if n['ref'] in refs and n['box']}
+    blocked = set()
+    for p in fig.resolved['panels']:
+        for b in p['bonds']:
+            for ref, other in ((b['a'], b['b']), (b['b'], b['a'])):
+                if ref not in boxes:
+                    continue
+                pieces = fig.report['pieces'].get(other) or []
+                if pieces and min(pieces, key=lambda x: check_rules.box_gap(boxes[ref], x['box']))['text'] == 'H':
+                    blocked.add(other)
+    if not blocked and len(refs) == 1:
+        return []
+    variants = [fig.resolved]
+    opposite = {'left': 'right', 'right': 'left', 'above': 'below', 'below': 'above'}
+    # Try the opposite side once per neighbor before considering perpendicular moves.
+    align = {a['ref']: a.get('align') for a in fig.saved['atoms']}
+    directions = sorted(_label_directions(fig.saved, blocked),
+                        key=lambda item: item[1] != opposite.get(align[item[0]]))
+    for ref, side in directions[:SECOND_SIZE // 2 - 1]:
+        variant = copy.deepcopy(fig.resolved)
+        next(a for p in variant['panels'] for a in p['atoms'] if a['ref'] == ref)['native_align'] = side
+        variants.append(variant)
+    return [(v, {'stretchAt': {'refs': refs, 'ratio': ratio}}) for ratio in (1.1, 1.2) for v in variants]
 
 
 def _number_spacing_jobs(fig, result):
