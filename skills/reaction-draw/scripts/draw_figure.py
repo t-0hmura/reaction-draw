@@ -582,7 +582,8 @@ def _pair_panel(pair):
 
 def _separate_products(fig, result, job):
     """After labels and charges have settled, move a whole unconnected molecule by the measured shortfall.
-    Keep panels with arrows, hydrogen bonds or other position-dependent marks in the layout search."""
+    Move each atom-anchored caption with its molecule. Keep panels with arrows, hydrogen bonds or
+    unanchored text in the layout search."""
     import layout
     resolved, options = job or (fig.resolved, {})
     moves = {}
@@ -594,7 +595,8 @@ def _separate_products(fig, result, job):
         if sid == fig.atoms[a]['species']:
             continue
         panel = next(p for p in resolved['panels'] if p['id'] == sid.split('.', 1)[0])
-        if any(panel.get(k) for k in ('curved', 'hbonds', 'boxes', 'texts', 'eta', 'pseudobonds')):
+        if any(panel.get(k) for k in ('curved', 'hbonds', 'boxes', 'eta', 'pseudobonds')) \
+                or any(not t.get('near') for t in panel.get('texts', ())):
             continue
         dx, dy = (v - u for u, v in zip(fig.xy(a), fig.xy(b)))
         length = math.hypot(dx, dy)
@@ -605,11 +607,13 @@ def _separate_products(fig, result, job):
     for margin in GAP_MARGINS:
         candidate = copy.deepcopy(resolved)
         for panel in candidate['panels']:
-            for atom in panel['atoms']:
-                if atom['species'] in moves:
-                    ux, uy, short = moves[atom['species']]
-                    atom['x'] += ux * (short + margin)
-                    atom['y'] += uy * (short + margin)
+            items = [(a, a['species']) for a in panel['atoms']]
+            items.extend((t, t['near'].rsplit(':', 1)[0]) for t in panel.get('texts', ()) if t.get('near'))
+            for item, sid in items:
+                if sid in moves:
+                    ux, uy, short = moves[sid]
+                    item['x'] += ux * (short + margin)
+                    item['y'] += uy * (short + margin)
         yield candidate, options
 
 

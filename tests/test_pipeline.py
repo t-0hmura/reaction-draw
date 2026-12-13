@@ -128,6 +128,23 @@ class Search(unittest.TestCase):
             merged = dr._merge_hooks(hooks('A', 1.2), hooks('B', ratio))
             self.assertEqual(merged['stretchArrows']['ratios'], {'A': 1.2, 'B': ratio})
 
+    def test_spacing_with_anchored_text(self):
+        a, b = 'P.left:1', 'P.right:2'
+        atoms = {a: dict(x=0., y=0., species='P.left'), b: dict(x=1., y=0., species='P.right')}
+        panels = [dict(id='P', atoms=list(atoms.values()), texts=[dict(near=b, x=2., y=0.)])]
+        fig = SimpleNamespace(resolved=dict(panels=panels), atoms=atoms, bond_pt=14.4,
+                              xy=lambda ref: (atoms[ref]['x'], atoms[ref]['y']))
+        finding = SimpleNamespace(kind='species gap', atoms=(a, b), value=7.)
+        checks = {'checks': {'species_gap': {'findings': [finding]}}}
+        moved, _ = next(dr._separate_products(fig, checks, None))
+        p = moved['panels'][0]
+        self.assertGreater(p['atoms'][1]['x'], 1.)
+        self.assertAlmostEqual(p['texts'][0]['x'] - p['atoms'][1]['x'], 1.)
+        self.assertEqual(p['atoms'][0], atoms[a])
+        self.assertEqual(panels[0]['texts'][0]['x'], 2.)
+        panels[0]['texts'][0].pop('near')
+        self.assertEqual(list(dr._separate_products(fig, checks, None)), [])
+
     def test_charges_after_branch_motion(self):
         # A hydrogen bond to a remote charged atom changes direction when
         # a branch moves. Its angle is reusable only in untouched panels.
