@@ -26,7 +26,7 @@ Example structure (full example: [`templates/beza.json`](../templates/beza.json)
 | `name` | Figure name (default: input filename) |
 | `source` | Free-text source citation (e.g., paper and figure number) |
 | `panels` | Ordered list of panels (see [Panels](#panels)) |
-| `rows` | Optional row layout by panel ID, e.g., `[["R", "I"], ["P"]]` (default: single row) |
+| `rows` | Optional row layout by panel ID, e.g., `[["R", "I"], ["P"]]`. By default, the script wraps panels at a target width of 7 inches. Wide panels can occupy a row on their own. |
 | `reaction_arrows` | Straight arrows between panels (see [Reaction arrows](#reaction-arrows)) |
 | `numbers` | Atom numbers to display (see [Atom numbers](#atom-numbers)) |
 | `expected_stereo` | Optional R/S or E/Z labels from the source (see [below](#expected-stereo-and-the-stereo-report)) |
@@ -98,7 +98,9 @@ In the output, `STEREO` lines list the CIP label of each stereocenter and double
 
 ### Reaction arrows
 
-`{"from": "R", "to": "I", "kind": "single", "above": "methyl transfer", "below": "...", "length": 4}` connects two panels with a black arrow. Unless `last_panel_below` puts a one-panel last row under the panel above it, the arrow from a row's last panel to the next row's first stands at the right end of its row, and the next row starts without one. The straight arrows of a row, including that one, share one height: the mean of the middle heights of the row's panels, or, when a species (the same `id`) appears in more than one panel of the row, the mean middle height of that species' boxes in those panels. A panel's middle height is the middle of the box of the species its curved arrows start or end on (all its species when it has no curved arrow); the panels of a row are aligned on it too. An arrow between the same column of two rows is vertical and runs beside the upper panel's title when there is room.
+`{"from": "R", "to": "I", "kind": "single", "above": "methyl transfer", "below": "...", "length": 4}` connects two panels with a black arrow. The script draws vertical arrows between panels in the same column of adjacent rows, beside the upper panel's title when space permits. At other row breaks, it places the arrow at the right end of the upper row unless you specify its endpoints.
+
+Automatic horizontal arrows share a height within each row. The script averages the vertical centers of the panels, using the species involved in curved arrows or all species if there are no curved arrows. If species recur in the row with the same `id`, the script instead averages the centers of the boxes enclosing those species, one box per panel in which they appear.
 
 | Key | Meaning |
 |---|---|

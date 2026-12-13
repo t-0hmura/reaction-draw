@@ -71,6 +71,18 @@ class Inputs(unittest.TestCase):
                         self.assertEqual((atom['label'], atom['align']), ('S', 'centre'))
                     self.assertEqual(i in job['fixedLabelAligns'], octet_draw.reversed_badly(name), name)
 
+    def test_wrapping_without_explicit_rows(self):
+        def rows(*widths):
+            ids = list('ABCDEFG'[:len(widths)])
+            boxes = {p: (0., 0., w, 1.) for p, w in zip(ids, widths)}
+            lay = SimpleNamespace(spec={'reaction_arrows': []}, style={'bond_length_pt': 14.4})
+            return layout.Layout.wrap_rows(lay, ids, boxes, {}, lambda a, b: 0.)
+        self.assertEqual(rows(8, 8, 8), [['A', 'B', 'C']])
+        self.assertEqual(rows(15, 15, 15), [['A', 'B'], ['C']])
+        self.assertEqual(rows(29, 24, 22), [['A'], ['B'], ['C']])
+        self.assertEqual(rows(10, 10, 10, 10), [['A', 'B'], ['C', 'D']])
+        self.assertEqual(rows(40, 10, 10), [['A'], ['B', 'C']])
+
     def test_free_annotation_above_structure(self):
         spec = load([dict(id='P', species=[dict(id='m', smiles='[CH3:1][OH:2]')],
                           texts=[dict(text='Reaction intermediate', xy=[0, -0.1])])])

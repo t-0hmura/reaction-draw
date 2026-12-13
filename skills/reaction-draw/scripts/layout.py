@@ -24,7 +24,7 @@ ROW_GAP = 1.2               # space between rows
 TITLE_GAP = 0.8             # from the lowest drawing of a row to the middle of its titles (about 7.5 pt of white above them)
 TITLE_SEP = 0.7             # least space between the titles of two neighboring panels of a row (about 10 pt)
 ROW_WIDTH_PT = 504.0        # the ACS double column (7 in, draw_figure.ACS_COLUMNS_PT): without "rows" in the input,
-                            # panels wrap into rows that fit it, two or more panels to a row
+                            # panels wrap to fit, preferring two or more panels per row
 SPECIES_GAP = 0.5           # white space kept between two species of a panel (bond lengths; check_rules.det_species_gap)
 PAIR_PAD = 0.27             # how far the dots of a reacting pair reach outside the label box (bond lengths; 3 pt and a margin for the label estimate)
 CUT_WAVE = 0.3              # the wavy mark at a cut atom reaches this far each side of it, across its bond (bond lengths;
@@ -4110,9 +4110,8 @@ class Layout(object):
             self.xy[low] = {m: (x, y + dy) for m, (x, y) in self.xy[low].items()}
 
     def wrap_rows(self, order, pboxes, need, title_gap):
-        """Rows for panels the input did not arrange: one row when it fits ROW_WIDTH_PT, else the fewest rows of two or
-        more panels each (reading order kept) whose widest row fits, balanced by width (the narrowest widest row; on a
-        tie, the earlier rows longer).  When no split fits, the split with the narrowest widest row.  Widths follow
+        """Keep reading order and avoid single-panel rows when the width allows.
+        Among feasible splits, prefer fewer rows, then the narrowest widest row and longer rows first. Widths follow
         arrange(): panel boxes, reaction arrows as long as the longest one of the row, the arrow from a row's last panel
         to the next row's first at the row's right end, any other arrow coming into a row from outside it at its left."""
         arrows = self.spec['reaction_arrows']
@@ -4133,22 +4132,27 @@ class Layout(object):
                 x += (pboxes[prev][2] - pboxes[prev][0]) + ((2 * ARROW_GAP + L) if joined else max(PANEL_GAP, title_gap(prev, pid)))
             x += pboxes[row[-1]][2] - pboxes[row[-1]][0]
             return x + (ARROW_GAP + L if after is not None and any(wrap_out(r) for r in arrows) else 0.0)
-        if n < 4 or width(order, None, None) <= limit:
+        if n < 2 or width(order, None, None) <= limit:
             return [list(order)]
-        best = None
-        for k in range(2, n // 2 + 1):
-            for cuts in itertools.combinations(range(2, n - 1), k - 1):
-                bounds = (0,) + cuts + (n,)
-                if any(b - a < 2 for a, b in zip(bounds, bounds[1:])):
+        # A panel wider than the column cannot be split. Only the panel
+        # itself may exceed the limit, never a row of several panels.
+        # A single panel followed by another row uses a vertical arrow
+        # (column_arrows in arrange), so there is no outgoing horizontal gap.
+        best = [(0, 0, 0., (), [])]
+        for stop in range(1, n + 1):
+            choices = []
+            for start in range(stop):
+                row = list(order[start:stop])
+                single = len(row) == 1
+                w = width(row, order[start - 1] if start else None,
+                          order[stop] if stop < n and not single else None)
+                if not single and w > limit:
                     continue
-                rows = [list(order[a:b]) for a, b in zip(bounds, bounds[1:])]
-                key = (round(max(width(r, rows[i - 1][-1] if i else None, rows[i + 1][0] if i + 1 < len(rows) else None)
-                                 for i, r in enumerate(rows)), 6), [-len(r) for r in rows])
-                if best is None or key < best[0]:
-                    best = (key, rows)
-            if best[0][0] <= limit:
-                break
-        return best[1]
+                singles, count, peak, lengths, rows = best[start]
+                choices.append((singles + single, count + 1, max(peak, round(w, 6)),
+                                lengths + (-len(row),), rows + [row]))
+            best.append(min(choices))
+        return best[-1][-1]
 
     def polymer_frame(self, b):
         """The SRU brackets of the polymer frame b, (x1, y1, x2, y2) in the panel frame: the bars clear the repeat
