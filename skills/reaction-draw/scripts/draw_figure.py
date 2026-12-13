@@ -723,6 +723,14 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
                 kept = best[0]
                 cur_fig, cur, cur_job, cur_notes = best[3], best[4], (best[1], options), [best[2]]
     search.remember(cur_job, cur, cur_notes)
+    # Moving a label to make room for a number can create a collision at
+    # the original bond length. Score the joint move before changing the
+    # molecular layout, while both original positions are still available.
+    joint = _number_spacing_jobs(cur_fig, cur)
+    if joint and search.left:
+        cur_fig, cur, cur_job, added = search.improve(joint, cur_fig, cur, cur_job, 'number placement with label spacing')
+        cur_notes += added
+        search.remember(cur_job, cur, cur_notes)
     for _ in range(SECOND_ROUNDS if layout_failed or routes else 0):     # (a number, hooks or crowded marks alone: none)
         if not (_retryable(cur) and set(cur['failed']) & (set(SETTLE_CHECKS) | layout_repair.KINDS)) \
                 or search.left <= 0:
@@ -1316,6 +1324,25 @@ def _number_variants(fig, saved, resolved, options, atoms_named):
     return jobs, sides
 
 
+def _number_spacing_jobs(fig, result):
+    """Combine the best predicted spacing and the label directions for the affected numbers."""
+    failed = set(result['failed'])
+    numbers = failed & {'number_place', 'number_clear'}
+    if not numbers or not failed & {'overlap_text_text', 'overlap_text_bond'}:
+        return []
+    crowd = _crowded(fig)
+    if not crowd:
+        return []
+    was, choices = _room_options(fig, crowd, set())
+    if not choices or choices[0][0] > was - _room_need(fig, was):
+        return []
+    resolved, options = _room_job(fig, fig.saved, choices[0][2])
+    options['ownHMinPx'] = 16
+    named = {ref for n in numbers for x in result['checks'][n]['findings'] for ref in x.atoms}
+    variants, sides = _number_variants(fig, fig.saved, resolved, options, named)
+    return ([(resolved, options)] + [job for job, side in zip(variants, sides) if side[0] != 'stretch'])[:SECOND_SIZE]
+
+
 def _number_round(search, cur_fig, cur, cur_job):
     """A number the kept drawing cur_fig fails (number_place, number_clear): its seat searched again, with the H of its
     atom on another side, and with its atom's bonds grown (_number_variants), scored side by side; the candidate with
@@ -1336,7 +1363,8 @@ def _number_round(search, cur_fig, cur, cur_job):
     options = {'repairNumbers': True, 'ownMarginPx': 8.5, 'ownHMinPx': 16, 'fixedCurved': _fixed_curved(saved, lambda i: True),
                'fixedNumbers': {n['ref']: n for n in saved.get('numbers', []) if n['ref'] not in atoms_named}}
     more, more_sides = _number_variants(cur_fig, saved, resolved, options, atoms_named)
-    jobs, sides = [(resolved, options)] + more, [None] + more_sides
+    jobs = [_retain_growth(j, cur_job) for j in [(resolved, options)] + more]
+    sides = [None] + more_sides
     found = search.score(jobs)
     before = _counts(cur)
     scored = [(check_rules.figure_key(ch), _warnings(ch), jobs[k][1].get('stretchAt', {}).get('ratio', 1),
@@ -1388,7 +1416,8 @@ def _room_round(search, cur_fig, cur, cur_job):
     ROOM_SHARE of one batch), each round on the drawing kept so far; a batch is scored only when its best prediction
     lowers the shortfall as far as _room_need asks, and a batch that gives no more room is followed by the next
     growths.  _room_choose keeps one.  Returns (figure, checks, job, notes, grown bonds)."""
-    notes, grown, tried = [], [], set()
+    notes, tried = [], set()
+    grown = [(b['a'], b['b'], b['move'], b['ratio']) for b in (cur_job[1] if cur_job else {}).get('stretchBonds', [])]
     def sign(choice):
         return tuple(sorted((tuple(sorted(c[:2])), c[3]) for c in choice))
     while search.left > 0:

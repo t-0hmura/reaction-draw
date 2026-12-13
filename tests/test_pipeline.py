@@ -46,6 +46,23 @@ class Inputs(unittest.TestCase):
             self.assertFalse(panel.extras)
             self.assertTrue(all(a['ion_text'] and not a['circled'] for a in specutil.resolve(spec)['panels'][0]['atoms']))
 
+    def test_number_next_to_wedge(self):
+        # The number in O3 is a full-size caption. Its edge must clear
+        # the broad end of the wedge, including when Arial is used.
+        path = Path(__file__).parent / 'layout' / 'cmts_1.json'
+        resolved = specutil.resolve(path)
+        def offset():
+            job, _ = octet_draw.build_job(resolved)
+            doc = json.loads(job['doc'])
+            label = next(t for t in job['attached'] if job['refs'][t['atom']] == 'R.sub:15')
+            y = doc['structure']['atoms'][label['atom']]['y']
+            return y - doc['captions'][label['caption']]['y']
+        wedge = offset()
+        for bond in resolved['panels'][0]['bonds']:
+            if 'R.sub:15' in (bond['a'], bond['b']) and bond['style'] == 'wedge':
+                bond['style'] = 'plain'
+        self.assertGreater(wedge, offset())
+
     def test_resolution_order(self):
         a = load([dict(id='P', species=[dict(id='a', smiles='[Na+:1]', xy={'1': [0, 0]}),
                                        dict(id='b', smiles='[Cl-:2]', xy={'2': [4, 0]})],

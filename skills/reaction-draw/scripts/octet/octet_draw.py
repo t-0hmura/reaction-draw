@@ -146,13 +146,11 @@ def number_after_seat(me, bonds, half, width, cap_h):
     """How far below its symbol's middle (bond lengths, y down; negative: above) the number written after an atom's
     symbol (the 3 of O3) goes: level with the symbol unless a bond leaving the atom passes through that place, then the
     smallest shift (in twentieths of a bond, down first) that keeps it clear, so that it takes as little room as it can
-    from the arrows round the atom; the clearest of them when none does.  bonds: (other end, drawn order); the lines
-    of a double or triple bond stand up to about a fifth of a bond off its axis, on either side."""
+    from the arrows round the atom; the clearest of them when none does.  bonds: (other end, half-width of ink)."""
     def gap(dy):
         box = (me[0] + half, me[1] + dy - cap_h / 2, me[0] + half + width, me[1] + dy + cap_h / 2)
         best = float('inf')
-        for q, order in bonds:
-            band = 0.03 if order == 1 else 0.21
+        for q, band in bonds:
             for t in range(41):
                 px, py = me[0] + (q[0] - me[0]) * t / 40.0, me[1] + (q[1] - me[1]) * t / 40.0
                 ddx = max(box[0] - px, 0.0, px - box[2])
@@ -463,7 +461,7 @@ def build_job(resolved, options=None):
     # order 1.5: a Kekule structure where there is one, else a double bond with its second line dashed
     kek, kek_ok = kekule(bond_rows, {ref: atoms[k] for ref, k in index.items()})
     drawn_order = []
-    lines_at = {ref: [] for ref in index}      # each drawn bond at an atom: (the other end, its drawn order)
+    lines_at = {ref: [] for ref in index}      # each drawn bond at an atom: (other end, half-width)
     for k, b in enumerate(bond_rows):
         order = b.get('order', 1)
         if order == 1.5:
@@ -473,9 +471,14 @@ def build_job(resolved, options=None):
         drawn_order.append(order)
         used[b['a']] += order          # as Octet counts it for hydrogens
         used[b['b']] += order
+        # The broad end of a wedge can run next to the whole number. Use
+        # its drawn width, even though it is chemically a single bond.
+        band = 0.03 if order == 1 else 0.21
+        if b.get('style') in ('wedge', 'hash', 'bold', 'hashed', 'hollow'):
+            band = max(band, doc_style.get('bold', 2.0) / (2 * bond_pt))
         for me, other in ((b['a'], b['b']), (b['b'], b['a'])):
             if not atoms[index[other]].get('hidden_h'):
-                lines_at[me].append((pos[other], order))
+                lines_at[me].append((pos[other], band))
     n15 = sum(1 for b in bond_rows if b.get('order') == 1.5 and not b.get('haptic'))
     if n15:
         notes.append('%d bonds of order 1.5 drawn %s (give Kekule orders in the resolved figure)' % (
