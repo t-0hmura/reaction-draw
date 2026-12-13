@@ -184,6 +184,18 @@ class Search(unittest.TestCase):
         self.assertEqual(result['panels'][1]['atoms'][0]['charge_angle'], 240)
         self.assertEqual(atoms[2]['charge_angle'], 240)
 
+    def test_charge_search_after_multiple_layout_changes(self):
+        # Tighter spacing in one panel must not discard the finer charge
+        # search used in a different panel before the next branch move.
+        start = ({}, {'repairCharges': True, 'fixedNumbers': {'P.m:1': 1}})
+        change = ({}, {'repairCharges': False, 'stretchBonds': [{'ratio': 1.2}]})
+        first = dr._retain_growth(change, start)
+        second = dr._retain_growth(({}, {}), first)
+        self.assertTrue(second[1]['repairCharges'])
+        self.assertNotIn('fixedNumbers', second[1])
+        self.assertFalse(change[1]['repairCharges'])
+        self.assertFalse(dr._retain_growth(change, None)[1]['repairCharges'])
+
     def test_arrow_end_label_directions(self):
         a = dict(ref='P.m:1', h=1, align='left')
         saved = {'atoms': [a, dict(a, ref='P.m:2')]}

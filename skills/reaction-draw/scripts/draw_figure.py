@@ -543,11 +543,16 @@ def _safe(before, after, near_too=True):
 
 
 def _retain_growth(job, previous):
-    """Retain the physical bond lengths when laying out other marks."""
+    """Keep bond lengths and the charge resolution that made the previous layout viable."""
     r, options = job
     kept = {k: v for k, v in (previous[1] if previous else {}).items()
             if k in ('stretchBonds', 'stretchAt', 'compactArrows', 'stretchArrows')}
-    return r, {**kept, **options}
+    merged = {**kept, **options}
+    # A branch move can reopen a charge seat. A passing charge check
+    # on the previous drawing does not make the coarser grid sufficient.
+    if previous and previous[1].get('repairCharges'):
+        merged['repairCharges'] = True
+    return r, merged
 
 
 def _layout_moves(spec, fig, result):
