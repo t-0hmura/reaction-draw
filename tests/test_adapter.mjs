@@ -7,7 +7,7 @@ const scripts = new URL('../skills/reaction-draw/scripts/', import.meta.url);
 const html = fs.readFileSync(new URL('octet/dist/octet-adapter.html', scripts), 'utf8');
 const source = html.match(/<script type="module">([\s\S]+)<\/script>/)[1];
 const exportsForTest = `
-export {L, partnerGap, polysMeet, drawnShapes, stretchArrowBonds, arrowShapes, arrowPath, frameStyle, DEFAULT_STYLE};
+export {L, frameInk, partnerGap, polysMeet, drawnShapes, stretchArrowBonds, arrowShapes, arrowPath, frameStyle, DEFAULT_STYLE};
 export const setRules = (r) => { R = r; };
 `;
 globalThis.window = globalThis;
@@ -18,6 +18,15 @@ A.setRules({STRETCH_CAP: CAP});
 const cases = [];
 const test = (name, fn) => cases.push([name, fn]);
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != ${b}`);
+
+test('frames: attached labels after bond growth, including a bare root', () => {
+  const pieces = [[], [{box: [1, 2, 4, 5]}], []];
+  const labels = [{atom: 0, box: [-12, 3, -2, 6]}, {atom: 2, box: [-40, 2, -30, 8]}];
+  const centers = [[0, 4], [2, 3], [-30, 6]];
+  assert.deepEqual(A.frameInk([0, 1], pieces, labels, centers), [-12, 2, 4, 6]);
+  assert.deepEqual(A.frameInk([0], pieces, labels, centers), [-12, 3, 0, 6]);
+  assert.deepEqual(A.frameInk([1], pieces, labels, []), [1, 2, 4, 5]);
+});
 
 // ---- polysMeet: edges on one line ----
 const square = (x, y, s = 10) => [[x, y], [x + s, y], [x + s, y + s], [x, y + s]];

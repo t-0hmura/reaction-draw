@@ -2338,9 +2338,17 @@ function placeTsMarks(mol: any, ctx: Ctx, frames: any[]) {
   }
 }
 
+// A label can be part of an atom or a separate caption that followed it
+// when a bond grew. Measure both at their final coordinates.
+function frameInk(inside: number[], pcs: {box: Box}[][], marks: {atom: number; box: Box}[], centers: Pt[]) {
+  return union([...inside.flatMap(i => pcs[i].map(p => p.box)), ...marks.filter(q => inside.includes(q.atom)).map(q => q.box),
+    ...(centers.length ? inside.map(i => [...centers[i], ...centers[i]] as Box) : [])]);
+}
+
 // A box keeps the letters, charges and marks of the atoms inside it (measured on Octet's glyphs) 2 pt inside its
 // edges: it only grows.  The resolved figure cannot know a label's width.
-function fitBoxes(mol: any, ctx: Ctx, tsFrames: any[] = []) {
+function fitBoxes(mol: any, ctx: Ctx, job: any) {
+  const tsFrames: any[] = job.tsFrames ?? [];
   const {f, measure, pt, ratio} = ctx, t0 = now(), rows: any[] = [];
   const kinds = new Set(['box', 'rounded', 'oval', 'brackets']);
   if (!(mol.shapes ?? []).some((s: any) => kinds.has(s.kind))) return {rows, ms: 0};
@@ -2350,13 +2358,15 @@ function fitBoxes(mol: any, ctx: Ctx, tsFrames: any[] = []) {
     const z = f.size * ratio(mol.atoms[e.atom]), r = e.key === 'charge' ? 0.34 * z + f.line / 2 : e.key.startsWith('pair') ? 0.28 * z + f.line / 2 : 0.1 * z;
     return {atom: e.atom as number, box: [e.at[0] - r, e.at[1] - r, e.at[0] + r, e.at[1] + r] as Box};
   });
+  // A free annotation near an atom can sit outside its frame.
+  const attached = (job.attached ?? []).filter((t: any) => job.captionRoles?.[t.caption] !== 'text');
+  if (attached.length) marks.push(...captionBoxes(mol, ctx, {...job, attached}).filter(c => c.atom >= 0));
   mol.shapes.forEach((s: any, k: number) => {
     if (!kinds.has(s.kind)) return;
     const b: Box = [Math.min(s.from[0], s.to[0]) * L, Math.min(-s.from[1], -s.to[1]) * L, Math.max(s.from[0], s.to[0]) * L, Math.max(-s.from[1], -s.to[1]) * L];
     const ts = tsFrames.find((rq) => rq.shape === k);
     const inside = ts ? ts.atoms : px.map((_, i) => i).filter((i) => px[i][0] > b[0] && px[i][0] < b[2] && px[i][1] > b[1] && px[i][1] < b[3]);
-    const ink = union([...inside.flatMap((i: number) => pcs[i].map((p) => p.box)), ...marks.filter((q: any) => inside.includes(q.atom)).map((q: any) => q.box),
-      ...(ts ? inside.map((i: number) => [px[i][0], px[i][1], px[i][0], px[i][1]] as Box) : [])]);
+    const ink = frameInk(inside, pcs, marks, ts ? px : []);
     if (!ink) return;
     const margin = ts ? Math.max(m, .4 * L) : m;
     const nb: Box = [Math.min(b[0], ink[0] - margin), Math.min(b[1], ink[1] - margin), Math.max(b[2], ink[2] + margin), Math.max(b[3], ink[3] + margin)];
@@ -2763,7 +2773,7 @@ function viewOf(m: any, refs: string[], numberReqs: NumberReq[], placedIds: stri
   const joint = seatWithNumbers(mol, ctx, job);
   T.joint = joint.ms;
   // boxes around their atoms' letters and marks
-  const boxed = fitBoxes(mol, ctx, job.tsFrames);
+  const boxed = fitBoxes(mol, ctx, job);
   placeTsMarks(mol, ctx, job.tsFrames);
   T.boxes = boxed.ms;
   // 3. curved arrows (first, leaving the numbers' seats free where they can), 4. numbers (after the arrows), 5. titles
