@@ -298,8 +298,23 @@ def _retryable(result):
                for name in result['failed'] for finding in result['checks'][name]['findings'])
 
 
+def _label_directions(saved, refs):
+    """Alternative directions for the H of a label at a blocked number or arrow end."""
+    for atom in saved.get('atoms', []):
+        if atom['ref'] in refs and atom.get('h'):
+            for side in ('left', 'right', 'above', 'below'):
+                if side != atom['align']:
+                    yield atom['ref'], side
+
+
 def _placement_jobs(fig, result):
     """Wider charge or arrow seating only for the affected marks. Keep the other seats."""
+    if 'arrows_ends' in result['failed']:
+        refs = {r for x in result['checks']['arrows_ends']['findings'] for r in x.atoms}
+        for ref, side in _label_directions(fig.saved, refs):
+            resolved = copy.deepcopy(fig.resolved)
+            next(a for p in resolved['panels'] for a in p['atoms'] if a['ref'] == ref)['native_align'] = side
+            yield resolved, _repair_options(fig, result)
     for targets, flag in ((('charge_own_atom', 'overlap_charge', 'charge_open'), 'repairCharges'),
                           (('overlap_arrow_arrow',), 'repairArrows')):
         failed = set(targets).intersection(result['failed'])
@@ -1312,15 +1327,13 @@ def _number_variants(fig, saved, resolved, options, atoms_named):
         return dict(options, fixedCurved={k: v for k, v in options['fixedCurved'].items() if k not in mine},
                     fixedNumbers={k: v for k, v in options['fixedNumbers'].items() if not k.startswith(pid + '.')})
 
-    for kept in saved.get('atoms', []):
-        ref = kept['ref']
-        if ref in numbered and kept.get('h') and ref in atoms_named:
-            for align in ('left', 'right', 'above', 'below') if bonds.get(ref, 0) >= 2 else ('left', 'right'):
-                if align != kept['align']:
-                    variant = copy.deepcopy(resolved)
-                    next(a for p in variant['panels'] for a in p['atoms'] if a['ref'] == ref)['native_align'] = align
-                    jobs.append((variant, free_panel(ref)))
-                    sides.append((ref, align))
+    for ref, align in _label_directions(saved, numbered & atoms_named):
+        if bonds.get(ref, 0) < 2 and align in ('above', 'below'):
+            continue
+        variant = copy.deepcopy(resolved)
+        next(a for p in variant['panels'] for a in p['atoms'] if a['ref'] == ref)['native_align'] = align
+        jobs.append((variant, free_panel(ref)))
+        sides.append((ref, align))
     for ref in sorted(numbered):
         if bonds.get(ref) and ref in atoms_named:
             for ratio in (1.1, 1.2):

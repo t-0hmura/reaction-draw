@@ -3824,7 +3824,8 @@ class Layout(object):
         return (min(ys) + max(ys)) / 2.0
 
     def place_texts(self, pid):
-        """The panel's texts in the panel frame: first a "+" for each plus pair, in the middle of the gap; "xy" as given;
+        """The panel's texts in the panel frame: first a "+" for each plus pair, in the middle of the gap; "xy" as given
+        except for a wide note above the panel that needs more room;
         "near" outward, on the side of its atom away from the middle of the panel's drawing (snapped to 30 degrees),
         TEXT_NEAR_GAP from the atom, when that is free of the panel's atoms, bonds and earlier texts, else at the free
         place nearest to it, a name preferring a place nearer its own molecule than any other (so that it does not read
@@ -3886,6 +3887,14 @@ class Layout(object):
                     return (c[0] - w / 2.0, c[1] - h / 2.0, c[0] + w / 2.0, c[1] + h / 2.0)
                 if 'xy' in t:
                     c = (t['xy'][0] + {'center': 0.0, 'left': w / 2.0, 'right': -w / 2.0}[align], t['xy'][1])
+                    # Reserve room for a free annotation above a structure
+                    # before fixing the row height. Keep its horizontal anchor.
+                    if centre and c[1] < centre[1] and w > TEXT_FOLD and not t.get('near'):
+                        span = box_at(c)
+                        obstacles = boxes + names + [o['box'] for o in out]
+                        tops = [b[1] for b in obstacles if b[2] + TEXT_APART > span[0] and b[0] - TEXT_APART < span[2]]
+                        if tops:
+                            c = (c[0], min(c[1], min(tops) - TEXT_APART - h / 2))
                 else:
                     r = t['near']
                     apt = self.xy[r['sid']][r['atom']]

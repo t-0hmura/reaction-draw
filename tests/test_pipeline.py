@@ -54,6 +54,15 @@ class Inputs(unittest.TestCase):
             # The text extends away from the bond on either side of a frame.
             self.assertLess((box[0] + box[2]) * x, 0.)
 
+    def test_free_annotation_above_structure(self):
+        spec = load([dict(id='P', species=[dict(id='m', smiles='[CH3:1][OH:2]')],
+                          texts=[dict(text='Reaction intermediate', xy=[0, -0.1])])])
+        lay = layout.Layout(specutil.prepare(spec))
+        lay.xy = {'P.m': {1: (0., 0.), 2: (1., 0.)}}
+        note = lay.place_texts('P')[0]
+        self.assertLess(note['box'][3], lay.bbox(['P.m'])[1])
+        self.assertAlmostEqual(note['x'], 0.)
+
     def test_number_next_to_wedge(self):
         # The number in O3 is a full-size caption. Its edge must clear
         # the broad end of the wedge, including when Arial is used.
@@ -157,6 +166,16 @@ class Search(unittest.TestCase):
         self.assertNotIn('charge_angle', result['panels'][0]['atoms'][2])
         self.assertEqual(result['panels'][1]['atoms'][0]['charge_angle'], 240)
         self.assertEqual(atoms[2]['charge_angle'], 240)
+
+    def test_arrow_end_label_directions(self):
+        a = dict(ref='P.m:1', h=1, align='left')
+        saved = {'atoms': [a, dict(a, ref='P.m:2')]}
+        fig = SimpleNamespace(resolved={'panels': [dict(atoms=[dict(a)])]}, saved=saved)
+        finding = SimpleNamespace(atoms=['P.m:1'])
+        result = dict(failed=['arrows_ends'], checks={'arrows_ends': dict(findings=[finding])})
+        jobs = list(dr._placement_jobs(fig, result))
+        self.assertEqual({r['panels'][0]['atoms'][0]['native_align'] for r, _ in jobs}, {'right', 'above', 'below'})
+        self.assertNotIn('native_align', fig.resolved['panels'][0]['atoms'][0])
 
     def test_cache_and_budget(self):
         stats = {}
