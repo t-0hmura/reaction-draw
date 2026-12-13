@@ -1200,23 +1200,22 @@ def _room_options(fig, crowd, done):
     return sum(ROOM_PT - g for g in base.values()), [(p, g, [s[0] for s in c]) for p, g, c in first + later]
 
 
-def _room_job(fig, saved, grown):
+def _room_job(fig, saved, grown, result):
     """A room candidate's (resolved, options): the bonds grown (all rounds so far) drawn by stretchBonds; the label
-    alignments kept everywhere; the charge seats kept but at the grown bonds' ends, where the ring is seated again together
-    with its atom's number on the longer bond; the arrows and numbers of the panels with a grown bond placed again."""
+    alignments kept everywhere. A whole branch moves, so a hydrogen bond can change direction at a distant
+    charged atom. Recompute charges, numbers and arrows in every panel whose geometry changed."""
     pids = {u.split('.', 1)[0] for u, _, _, _ in grown}
-    ends = {x for u, v, _, _ in grown for x in (u, v)}
     resolved = copy.deepcopy(fig.resolved)
     atoms = {x['ref']: x for p in resolved['panels'] for x in p['atoms']}
     for kept in saved.get('atoms', []):
         if kept['ref'] in atoms:
             atoms[kept['ref']]['native_align'] = kept.get('align')
-            if kept['ref'] in ends:
-                atoms[kept['ref']].pop('charge_angle', None)       # an earlier retry may have held it in the resolved figure
+            if kept['ref'].split('.', 1)[0] in pids:
+                atoms[kept['ref']].pop('charge_angle', None)
             elif kept.get('charge_angle') is not None:
                 atoms[kept['ref']]['charge_angle'] = kept['charge_angle']
     mine = {c['id'] for p in resolved['panels'] if p['id'] in pids for c in p['curved']}
-    return resolved, {'repairNumbers': True, 'repairArrows': True,
+    return resolved, {**_repair_options(fig, result),
                       'stretchBonds': [{'a': u, 'b': v, 'move': m, 'ratio': r} for u, v, m, r in grown],
                       'fixedCurved': _fixed_curved(saved, lambda i: i not in mine),
                       'fixedNumbers': {n['ref']: n for n in saved.get('numbers', []) if n['ref'].split('.', 1)[0] not in pids}}
@@ -1336,7 +1335,7 @@ def _number_spacing_jobs(fig, result):
     was, choices = _room_options(fig, crowd, set())
     if not choices or choices[0][0] > was - _room_need(fig, was):
         return []
-    resolved, options = _room_job(fig, fig.saved, choices[0][2])
+    resolved, options = _room_job(fig, fig.saved, choices[0][2], result)
     options['ownHMinPx'] = 16
     named = {ref for n in numbers for x in result['checks'][n]['findings'] for ref in x.atoms}
     variants, sides = _number_variants(fig, fig.saved, resolved, options, named)
@@ -1443,7 +1442,7 @@ def _room_round(search, cur_fig, cur, cur_job):
                     crowd[0][1], crowd[0][2], crowd[0][0]))
             break
         tried.update(sign(grown + o[2]) for o in batch)
-        jobs = [_room_job(cur_fig, cur_fig.saved, grown + choice) for _, _, choice in batch]
+        jobs = [_room_job(cur_fig, cur_fig.saved, grown + choice, cur) for _, _, choice in batch]
         jobs = [_retain_growth(j, cur_job) for j in jobs]
         found = search.score(jobs)
         k = _room_choose(cur_fig, cur, found)
@@ -1534,7 +1533,7 @@ def _growth_jobs(fig, result, grown):
                 seen.add(key)
                 choices.append([(u, v, mv, ratio) for u, v, mv in g])
     for choice in choices[:GROW_DRAWS]:
-        yield _room_job(fig, fig.saved, grown + choice)
+        yield _room_job(fig, fig.saved, grown + choice, result)
 
 
 def _room_shortfall(fig):

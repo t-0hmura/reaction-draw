@@ -120,6 +120,19 @@ class Search(unittest.TestCase):
             merged = dr._merge_hooks(hooks('A', 1.2), hooks('B', ratio))
             self.assertEqual(merged['stretchArrows']['ratios'], {'A': 1.2, 'B': ratio})
 
+    def test_charges_after_branch_motion(self):
+        # A hydrogen bond to a remote charged atom changes direction when
+        # a branch moves. Its angle is reusable only in untouched panels.
+        atoms = [dict(ref='P.m:1'), dict(ref='P.m:2'), dict(ref='P.m:3', charge_angle=240)]
+        fig = SimpleNamespace(resolved={'panels': [dict(id='P', atoms=atoms, curved=[]),
+                                                   dict(id='Q', atoms=[dict(ref='Q.m:3')], curved=[])]})
+        saved = {'atoms': [dict(ref=ref, charge_angle=240) for ref in ('P.m:3', 'Q.m:3')]}
+        result, options = dr._room_job(fig, saved, [('P.m:1', 'P.m:2', 'P.m:2', 1.1)], {'failed': ['overlap_charge']})
+        self.assertTrue(options['repairCharges'])
+        self.assertNotIn('charge_angle', result['panels'][0]['atoms'][2])
+        self.assertEqual(result['panels'][1]['atoms'][0]['charge_angle'], 240)
+        self.assertEqual(atoms[2]['charge_angle'], 240)
+
     def test_cache_and_budget(self):
         stats = {}
         search = dr._Search(None, SimpleNamespace(name='test'), {}, stats, lambda o: o)
