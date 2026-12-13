@@ -3367,6 +3367,21 @@ class Layout(object):
                 turned = transform(xy, 180)
                 if blocked(turned) < blocked(xy):
                     self.xy[sid] = turned
+        # A single ring has no relative molecule placements to compare.
+        # Rotate its complete geometry before measuring labels and brackets.
+        for pid, rank in self.spec.get('_choice', {}).items():
+            panel = self.panels[self.pidx[pid]]
+            if len(panel['species']) != 1 or pid in getattr(self, 'settle_found', {}):
+                continue
+            sid = '%s.%s' % (pid, next(iter(panel['species'])))
+            sp = self.sp[sid]
+            if (sp['xy'] or sp['rotate'] or sp['flip'] or sp['offset'] or not any(self.mol[sid].in_ring)
+                    or not (sp['show'] or sp['label']) or any('xy' in t for t in panel['texts'])):
+                continue
+            turns = (0, -30, 30, -90, 90, -60, 60, 180)
+            choices = [(abs(a), {sid: transform(self.xy[sid], a)}) for a in turns]
+            self.__dict__.setdefault('settle_found', {})[pid] = choices
+            self.xy.update(choices[min(rank, len(choices) - 1)][1])
         return self.arrange()
 
     def face_partners(self):

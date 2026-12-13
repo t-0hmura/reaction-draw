@@ -7,7 +7,7 @@ const scripts = new URL('../skills/reaction-draw/scripts/', import.meta.url);
 const html = fs.readFileSync(new URL('octet/dist/octet-adapter.html', scripts), 'utf8');
 const source = html.match(/<script type="module">([\s\S]+)<\/script>/)[1];
 const exportsForTest = `
-export {L, gapFraction, unpairedTarget, frameInk, partnerGap, polysMeet, drawnShapes, stretchArrowBonds, arrowShapes, arrowPath, frameStyle, DEFAULT_STYLE};
+export {L, frameBottom, gapFraction, unpairedTarget, frameInk, partnerGap, polysMeet, drawnShapes, stretchArrowBonds, arrowShapes, arrowPath, frameStyle, DEFAULT_STYLE};
 export const setRules = (r) => { R = r; };
 `;
 globalThis.window = globalThis;
@@ -40,6 +40,14 @@ test('single fishhook: orientation toward the partner without changing the endpo
   assert.equal(A.unpairedTarget({...req, electrons: 2}, false), undefined);
   assert.equal(A.unpairedTarget({...req, src: {kind: 'bond', atoms: [4, 5]}}, false), undefined);
   assert.deepEqual(snk.atoms, [0, 4]);
+});
+
+test('title clearance follows the final bracket of the same panel', () => {
+  const mol = {shapes: [{from: [1, 2], to: [4, -3]}, {from: [1, -7], to: [2, -4]}]};
+  const frames = [{shape: 0, atoms: [0, 1]}, {shape: 1, atoms: [2]}];
+  assert.equal(A.frameBottom(mol, frames, [0, 1]), 3 * A.L);
+  assert.equal(A.frameBottom(mol, frames, [2]), 7 * A.L);
+  assert.equal(A.frameBottom(mol, frames, [3]), -Infinity);
 });
 
 // ---- polysMeet: edges on one line ----

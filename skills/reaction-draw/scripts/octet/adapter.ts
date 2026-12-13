@@ -603,8 +603,8 @@ function branchSide(mol: any, start: number, across: number, cut: number, skipPa
 }
 
 // A delocalized edge in a covalent ring cannot grow by translating a branch.
-// Swing one end about its other ring neighbour, carrying its substituents with
-// it. Keep all other covalent lengths, and try the end without written H first.
+// Rotate each end about its other ring neighbour, carrying its substituents.
+// Try one end first. A pair of labeled vertices can need both ends to move.
 function growRingEdge(mol: any, ctx: Ctx, bi: number, visible: number) {
   const ends: number[] = mol.bonds[bi].atoms, minimum = 0.4 * L;
   const save = ends.map((i: number) => mol.atoms[i].align);
@@ -613,8 +613,9 @@ function growRingEdge(mol: any, ctx: Ctx, bi: number, visible: number) {
     // Anchor the element at the vertex instead of centering the entire CH label.
     if (save[k] === 'centre' && sides[k] === 'right') mol.atoms[i].align = 'left';
   });
+  const swings: {moving: number; branch: number[]; was: number[][]; turn: (theta: number) => void}[] = [];
   for (const k of sides[0] && !sides[1] ? [1, 0] : [0, 1]) {
-    const moving = ends[k], anchor = mol.atoms[ends[1 - k]].location;
+    const moving = ends[k];
     const branch = [moving], pivots: number[] = [];
     mol.bonds.forEach((e: any, index: number) => {
       if (index === bi || e.type === HBOND || (e.type === 1 && e.display === 'dashed') || !e.atoms.includes(moving)) return;
@@ -625,23 +626,38 @@ function growRingEdge(mol: any, ctx: Ctx, bi: number, visible: number) {
     });
     if (pivots.length !== 1) continue;
     const pivot = mol.atoms[pivots[0]].location, was = branch.map(i => mol.atoms[i].location);
-    const length = dist(was[0], anchor), x = was[0][0] - pivot[0], y = was[0][1] - pivot[1];
-    for (let deg = 1; deg <= 10; deg++) for (const sign of [1, -1]) {
-      const angle = sign * deg * Math.PI / 180, c = Math.cos(angle), s = Math.sin(angle);
-      const q: Pt = [pivot[0] + x * c - y * s, pivot[1] + y * c + x * s];
-      const next = dist(q, anchor);
-      if (next <= length || next > R.STRETCH_MAX) continue;
+    const x = was[0][0] - pivot[0], y = was[0][1] - pivot[1];
+    const turn = (angle: number) => {
+      const c = Math.cos(angle), s = Math.sin(angle);
+      const dx = pivot[0] + x * c - y * s - was[0][0], dy = pivot[1] + y * c + x * s - was[0][1];
       branch.forEach((i, j) => {
         const p = was[j];
-        mol.atoms[i].location = [p[0] + q[0] - was[0][0], p[1] + q[1] - was[0][1], ...p.slice(2)];
+        mol.atoms[i].location = [p[0] + dx, p[1] + dy, ...p.slice(2)];
       });
-      const test = drawn(mol, ctx);
-      const shown = bondVisible(mol, test.d, ctx, test.cls, bi)?.visible ?? 0;
-      if (shown >= minimum + ctx.f.line / 2 && shown <= LINE_SHOW) {
-        return {bond: bi, moving, named: false, branch, moved_px: dist(q, was[0]) * L,
-          length_before_px: length * L, length_px: next * L, visible_before_px: visible, visible_px: shown, target_px: minimum};
+    };
+    swings.push({moving, branch, turn, was});
+  }
+  const span = () => dist(mol.atoms[ends[0]].location, mol.atoms[ends[1]].location);
+  const length = span(), trials = swings.map(a => [a]);
+  if (swings.length === 2 && !swings[0].branch.some(i => swings[1].branch.includes(i))) trials.push(swings);
+  for (const trial of trials) {
+    // Prefer a half-stroke of extra room. The final fallback uses the
+    // measured solid line with a rounding margin, still above 0.4 bonds.
+    const target = minimum + (trial.length === 1 ? ctx.f.line / 2 : 0.01);
+    for (let deg = 1; deg <= 10; deg++) for (const sign of [1, -1]) {
+      trial.forEach((a, k) => a.turn((k ? -sign : sign) * deg * Math.PI / 180));
+      const next = span();
+      if (next > length && next <= R.STRETCH_MAX) {
+        const test = drawn(mol, ctx);
+        const shown = bondVisible(mol, test.d, ctx, test.cls, bi)?.visible ?? 0;
+        if (shown >= target && shown <= LINE_SHOW) {
+          const {moving, was} = trial[0];
+          return {bond: bi, moving, named: false, branch: trial.flatMap(a => a.branch),
+            moved_px: dist(mol.atoms[moving].location, was[0]) * L,
+            length_before_px: length * L, length_px: next * L, visible_before_px: visible, visible_px: shown, target_px: minimum};
+        }
       }
-      branch.forEach((i, j) => { mol.atoms[i].location = was[j]; });
+      for (const a of trial) a.branch.forEach((i, j) => { mol.atoms[i].location = a.was[j]; });
     }
   }
   ends.forEach((i: number, k: number) => { mol.atoms[i].align = save[k]; });
@@ -2563,6 +2579,13 @@ function placeNumbers(mol: any, ctx: Ctx, job: any, curvedPolys: number[][][], d
 }
 
 // ---------------------------------------------------------------- 5. titles ---------
+function frameBottom(mol: any, frames: any[], atoms: number[]) {
+  return Math.max(...frames.filter(frame => frame.atoms.some((i: number) => atoms.includes(i))).map(frame => {
+    const shape = mol.shapes[frame.shape];
+    return -Math.min(shape.from[1], shape.to[1]) * L;
+  }));
+}
+
 function placeTitles(mol: any, ctx: Ctx, job: any, curvedPolys: number[][][]) {
   const reqs: TitleReq[] = (job.titles ?? []).filter((t: TitleReq) => t.autoX || t.autoY || t.generated);
   if (!reqs.length) return [];
@@ -2576,7 +2599,10 @@ function placeTitles(mol: any, ctx: Ctx, job: any, curvedPolys: number[][][]) {
     const extra = [...caps.filter((c: any) => !titleIds.has(c.id) && c.box[2] > ink[0] && c.box[0] < ink[2] && c.box[1] < ink[3] + 2 * L && c.box[3] > ink[1]).map((c: any) => c.box as Box),
       ...curvedBoxes.filter((b) => b[2] > ink[0] && b[0] < ink[2] && b[3] > ink[1] && b[1] < ink[3] + L)];
     const all = union([ink, ...extra])!;
-    return {t, ink, bottom: all[3], top: ink[1], cx: (ink[0] + ink[2]) / 2};
+    const frame = frameBottom(mol, job.tsFrames ?? [], t.atoms);
+    const title = byId.get(mol.captions[t.caption]?.id)?.box;
+    return {t, ink, bottom: Math.max(all[3], frame), top: ink[1], cx: (ink[0] + ink[2]) / 2,
+      blocked: title && (frame + ctx.pt > title[1] || t.atoms.some(i => d.label[i] && boxGap(title, d.label[i]) < ctx.pt))};
   });
   // a row: panels whose atoms overlap vertically; their titles share one baseline
   for (const r of rows) {
@@ -2584,9 +2610,7 @@ function placeTitles(mol: any, ctx: Ctx, job: any, curvedPolys: number[][][]) {
     const base = Math.max(...row.map((o) => o.bottom)) + GAP_PT * pt;
     const cap = mol.captions[r.t.caption];
     if (!cap) continue;
-    const capBox = byId.get(cap.id)?.box;
-    const blockedGenerated = r.t.generated && capBox && r.t.atoms.some((i) => d.label[i] && boxGap(capBox, d.label[i]) < ctx.pt);
-    if (r.t.autoY || blockedGenerated) cap.y = +(-base / L).toFixed(4);
+    if (r.t.autoY || (r.t.generated && row.some(o => o.t.generated && o.blocked))) cap.y = +(-base / L).toFixed(4);
     if (r.t.autoX) cap.x = +(r.cx / L).toFixed(4);
     cap.align = 'centre';
     delete cap.under;

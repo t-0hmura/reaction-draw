@@ -83,6 +83,22 @@ class Inputs(unittest.TestCase):
         self.assertEqual(rows(10, 10, 10, 10), [['A', 'B'], ['C', 'D']])
         self.assertEqual(rows(40, 10, 10), [['A'], ['B', 'C']])
 
+    def test_ring_rotations_preserve_geometry_and_explicit_orientation(self):
+        mol = dict(id='m', smiles='[CH2:1]1[CH2:2][CH2:3]1', show=[1])
+        spec = specutil.prepare(load([dict(id='P', species=[mol])]))
+        base = specutil.resolve(spec)
+        variants = specutil.resolve_candidates(spec, ['P'], 3)
+        self.assertEqual(len(variants), 3)
+        def edge(image):
+            a, b = image['panels'][0]['atoms'][:2]
+            return complex(b['x'] - a['x'], b['y'] - a['y'])
+        for rank, image in variants:
+            self.assertNotEqual(edge(base), edge(image))
+            self.assertAlmostEqual(abs(edge(base)), abs(edge(image)), places=3)
+            self.assertEqual(edge(image), edge(specutil.resolve(specutil._Prepared(spec, _choice={'P': rank}))))
+        fixed = load([dict(id='P', species=[dict(mol, rotate=30)])])
+        self.assertEqual(specutil.resolve_candidates(fixed, ['P'], 3), [])
+
     def test_free_annotation_above_structure(self):
         spec = load([dict(id='P', species=[dict(id='m', smiles='[CH3:1][OH:2]')],
                           texts=[dict(text='Reaction intermediate', xy=[0, -0.1])])])
