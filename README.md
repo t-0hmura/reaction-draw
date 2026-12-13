@@ -1,4 +1,4 @@
-# `reaction-draw` skill v1.1.0
+# `reaction-draw` skill v2.0.0
 
 [![License](https://img.shields.io/github/license/t-0hmura/reaction-draw)](LICENSE) [![Release](https://img.shields.io/github/v/release/t-0hmura/reaction-draw)](https://github.com/t-0hmura/reaction-draw/releases/latest)
 
@@ -53,7 +53,7 @@ The agent (Claude Sonnet 5.5) redrew the figure from this image and the prompt a
 
 ## Benchmarked models
 
-Four models (two Claude and two GPT) were benchmarked on 11 reaction mechanisms at high effort. Sol 6.2 high (~4 min/figure) and Sonnet 5.5 high (~2.5 min/figure) drew most mechanisms correctly. Haiku 5.5 high (~5 min/figure) produced a usable figure for every problem, though often with minor chemistry gaps, while Luna 6 high (~4 min/figure) missed some enzyme mechanisms. See [docs/benchmark](docs/benchmark/README.md) for details.
+Four models (two Claude and two GPT) were benchmarked on 12 reaction-mechanism problems at high effort. Sol 6.2 high (~2.5 min/figure) passed all 12 problems. Sonnet 5.5 high (~2.5 min/figure) and Haiku 5.5 high (~5 min/figure) each passed 9 problems, while Luna 6 high (~3.5 min/figure) passed 7. See [docs/benchmark](docs/benchmark/README.md) for details.
 ## Limitations
 
 The figure may be wrong for complex mechanisms or when the paper leaves some atom movements implicit. In that case, describe the mechanism in more detail, or give specific instructions to correct the figure.
