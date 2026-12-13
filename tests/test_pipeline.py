@@ -71,6 +71,21 @@ class Inputs(unittest.TestCase):
         for i in (3, 8):
             self.assertAlmostEqual(layout.dist(new[i], new[10]), layout.dist(xy[i], xy[10]), delta=repair.SEAT_FIT)
 
+    def test_turn_held_until_partners_settle(self):
+        # Undoing the turn looks cheaper than moving the first partner.
+        import numpy as np
+        lay = SimpleNamespace(xy={'group': 1, 'left': 1, 'right': 1})
+        moves = [({'group': 0, 'left': 0}, 'undo'), ({'left': 0}, 'left'), ({'right': 0}, 'right')]
+        panel = SimpleNamespace(geometry=lambda sid, xx: np.array(xx),
+                                score=lambda ids, g, rows: sum(g[s][rows[:, k]] for k, s in enumerate(ids)))
+        with mock.patch.object(settle, '_moves', return_value=moves), \
+                mock.patch.object(settle, '_whole', side_effect=lambda lay, p: sum(lay.xy.values())):
+            score, changes = settle._descend(lay, 'P', list(lay.xy), panel, None, quick=True, held='group')
+            self.assertEqual((score, changes), (1, ['left', 'right']))
+            self.assertEqual(lay.xy, {'group': 1, 'left': 0, 'right': 0})
+            score, _ = settle._descend(lay, 'P', list(lay.xy), panel, None, quick=True)
+            self.assertEqual(score, 0)
+
     def test_charge_display(self):
         for on in (True, False):
             spec = load([dict(id='P', species=[dict(id='a', smiles='[Na+:1]'), dict(id='b', smiles='[Cl-:2]')])])

@@ -1050,7 +1050,7 @@ def _signature(lay, pairs, start):
     return tuple(out)
 
 
-def _descend(lay, pid, sids, panel, seats_now, quick=False):
+def _descend(lay, pid, sids, panel, seats_now, quick=False, held=None):
     """Settle's local search from where the molecules stand: (score, the moves taken).  quick (other candidates, which
     the drawing judges): each round takes the move with the lowest pair part, without pricing the letters, and the whole
     score is taken once at the end."""
@@ -1060,6 +1060,9 @@ def _descend(lay, pid, sids, panel, seats_now, quick=False):
         score, moved = part(), []
         for _ in range(QUICK_ROUNDS):
             moves = _moves(lay, pid, sids, seats_now)
+            if held is not None:
+                # Let the partners settle before any move can undo the turn.
+                moves = [move for move in moves if held not in move[0]]
             if not moves:
                 break
             places = {s: [lay.xy[s]] for s in sids}
@@ -1140,7 +1143,7 @@ def _kick(lay, pid, sids, panel, seats_now, score):
                     seats = seats_now(o)
                     if seats:
                         lay.xy[o] = seats[0]
-            sc, _ = _descend(lay, pid, sids, panel, seats_now, quick=True)
+            sc, _ = _descend(lay, pid, sids, panel, seats_now, quick=True, held=sid)
             if sc < score - 1e-6 and (best is None or sc < best[0]):
                 best = (sc, {s: dict(lay.xy[s]) for s in sids})
             lay.xy.update({s: dict(xy) for s, xy in here.items()})
