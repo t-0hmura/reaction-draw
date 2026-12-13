@@ -1068,6 +1068,21 @@ def _crowded(fig):
     return sorted((g, a, b) for (a, b), g in _room_gaps(fig, *_room_ink(fig)).items())
 
 
+def _spacing_options(fig, result, crowd, done):
+    """Address failed pairs before optimizing the total whitespace across panels."""
+    pairs = {frozenset((x.atoms[0], other))
+             for name in ('overlap_text_text', 'overlap_text_bond') if name in result['failed']
+             for x in result['checks'][name]['findings'] if x.kind == 'letters near' and x.atoms
+             for other in x.atoms[1:]}
+    if pairs:
+        targets = [c for c in crowd if frozenset(c[1:]) in pairs]
+        if targets and len(targets) < len(crowd):
+            was, options = _room_options(fig, targets, done)
+            if options and options[0][0] <= was - _room_need(fig, was):
+                return was, options
+    return _room_options(fig, crowd, done)
+
+
 def _room_options(fig, crowd, done):
     """Bond growths predicted to give the crowded pairs room, from the drawn ink moved as the backend's stretchBonds
     moves it: (summed shortfall now, [(predicted shortfall, growth pt, [(atom, atom, moving atom, ratio)])] best first).
@@ -1259,6 +1274,7 @@ def _room_job(fig, saved, grown, result):
     mine = {c['id'] for p in resolved['panels'] if p['id'] in pids for c in p['curved']}
     return resolved, {**_repair_options(fig, result),
                       'stretchBonds': [{'a': u, 'b': v, 'move': m, 'ratio': r} for u, v, m, r in grown],
+                      'repairArrowIds': sorted(mine),
                       'fixedCurved': _fixed_curved(saved, lambda i: i not in mine),
                       'fixedNumbers': {n['ref']: n for n in saved.get('numbers', []) if n['ref'].split('.', 1)[0] not in pids}}
 
@@ -1345,8 +1361,11 @@ def _number_variants(fig, saved, resolved, options, atoms_named):
         # just as growing a bond can. Only the affected panel needs new seats.
         pid = ref.split('.', 1)[0]
         mine = {c['id'] for p in fig.resolved['panels'] if p['id'] == pid for c in p['curved']}
-        return dict(options, fixedCurved={k: v for k, v in options['fixedCurved'].items() if k not in mine},
-                    fixedNumbers={k: v for k, v in options['fixedNumbers'].items() if not k.startswith(pid + '.')})
+        updated = dict(options, fixedCurved={k: v for k, v in options['fixedCurved'].items() if k not in mine},
+                       fixedNumbers={k: v for k, v in options['fixedNumbers'].items() if not k.startswith(pid + '.')})
+        if 'repairArrowIds' in options:
+            updated['repairArrowIds'] = sorted(set(options['repairArrowIds']) | mine)
+        return updated
 
     for ref, align in _label_directions(saved, numbered & atoms_named):
         if bonds.get(ref, 0) < 2 and align in ('above', 'below'):
@@ -1372,14 +1391,14 @@ def _number_spacing_jobs(fig, result):
     crowd = _crowded(fig)
     if not crowd:
         return []
-    was, choices = _room_options(fig, crowd, set())
+    was, choices = _spacing_options(fig, result, crowd, set())
     if not choices or choices[0][0] > was - _room_need(fig, was):
         return []
     resolved, options = _room_job(fig, fig.saved, choices[0][2], result)
     options['ownHMinPx'] = 16
     named = {ref for n in numbers for x in result['checks'][n]['findings'] for ref in x.atoms}
-    variants, sides = _number_variants(fig, fig.saved, resolved, options, named)
-    return ([(resolved, options)] + [job for job, side in zip(variants, sides) if side[0] != 'stretch'])[:SECOND_SIZE]
+    variants, _ = _number_variants(fig, fig.saved, resolved, options, named)
+    return ([(resolved, options)] + variants)[:SECOND_SIZE]
 
 
 def _number_round(search, cur_fig, cur, cur_job):
@@ -1475,7 +1494,7 @@ def _room_round(search, cur_fig, cur, cur_job):
         crowd = _crowded(cur_fig)
         if not crowd:
             break
-        was, options = _room_options(cur_fig, crowd, {frozenset(g[:2]) for g in grown})
+        was, options = _spacing_options(cur_fig, cur, crowd, {frozenset(g[:2]) for g in grown})
         need = _room_need(cur_fig, was)
         batch, uses = [], collections.Counter()
         for o in options:

@@ -183,6 +183,17 @@ class Search(unittest.TestCase):
         panels[0]['texts'][0].pop('near')
         self.assertEqual(list(dr._separate_products(fig, checks, None)), [])
 
+    def test_arrow_search_scoped_to_moved_panels(self):
+        panels = [dict(id=p, atoms=[dict(ref=p + '.m:1'), dict(ref=p + '.m:2')],
+                       bonds=[dict(a=p + '.m:1', b=p + '.m:2')], curved=[dict(id=p + '1')])
+                  for p in 'PQR']
+        fig = SimpleNamespace(resolved={'panels': panels})
+        saved = {'numbers': [dict(ref='Q.m:1')]}
+        resolved, options = dr._room_job(fig, saved, [('P.m:1', 'P.m:2', 'P.m:2', 1.1)], {'failed': []})
+        jobs, _ = dr._number_variants(fig, saved, resolved, options, {'Q.m:1'})
+        self.assertEqual(options['repairArrowIds'], ['P1'])
+        self.assertEqual(jobs[0][1]['repairArrowIds'], ['P1', 'Q1'])
+
     def test_charges_after_branch_motion(self):
         # A hydrogen bond to a remote charged atom changes direction when
         # a branch moves. Its angle is reusable only in untouched panels.
@@ -195,6 +206,19 @@ class Search(unittest.TestCase):
         self.assertNotIn('charge_angle', result['panels'][0]['atoms'][2])
         self.assertEqual(result['panels'][1]['atoms'][0]['charge_angle'], 240)
         self.assertEqual(atoms[2]['charge_angle'], 240)
+
+    def test_required_spacing_before_whitespace(self):
+        a, b, c = 'P.m:1', 'P.m:2', 'P.m:3'
+        finding = dr.check_rules.Finding('near', kind='letters near', atoms=[a, b, c])
+        result = dict(failed=['overlap_text_bond'], checks=dict(overlap_text_bond=dict(findings=[finding])))
+        pairs = [(-8., 'Q.m:1', 'Q.m:2'), (-1., c, a)]
+        with mock.patch.object(dr, '_room_options', return_value=(6., [(0., 1., [])])) as options, \
+                mock.patch.object(dr, '_room_need', return_value=.5):
+            dr._spacing_options(None, result, pairs, set())
+            options.assert_called_once_with(None, [pairs[1]], set())
+            options.reset_mock()
+            dr._spacing_options(None, dict(failed=[]), pairs, set())
+            options.assert_called_once_with(None, pairs, set())
 
     def test_warnings_from_optional_spacing(self):
         before = {'checks': {'chain_angle': {'warnings': ['angle']}}}
