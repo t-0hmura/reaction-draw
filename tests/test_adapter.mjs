@@ -7,7 +7,7 @@ const scripts = new URL('../skills/reaction-draw/scripts/', import.meta.url);
 const html = fs.readFileSync(new URL('octet/dist/octet-adapter.html', scripts), 'utf8');
 const source = html.match(/<script type="module">([\s\S]+)<\/script>/)[1];
 const exportsForTest = `
-export {L, frameBottom, gapFraction, unpairedTarget, frameInk, partnerGap, polysMeet, drawnShapes, stretchArrowBonds, arrowShapes, arrowPath, frameStyle, DEFAULT_STYLE};
+export {L, pairDots, pairInRange, frameBottom, gapFraction, unpairedTarget, frameInk, partnerGap, polysMeet, drawnShapes, stretchArrowBonds, arrowShapes, arrowPath, frameStyle, DEFAULT_STYLE};
 export const setRules = (r) => { R = r; };
 `;
 globalThis.window = globalThis;
@@ -72,6 +72,16 @@ test('polysMeet: touching, overlapping and crossing meet', () => {
   assert.equal(A.polysMeet(turned(square(0, 0), 30), turned(square(10, 0), 30)), true, 'a shared edge, turned');
   assert.equal(A.polysMeet(square(0, 0), square(5, 5)), true, 'overlapping');
   assert.equal(A.polysMeet([[0, 4], [20, 4], [20, 5], [0, 5]], [[9, -5], [10, -5], [10, 15], [9, 15]]), true, 'crossing strokes');
+});
+
+test('lone pair: both CDXML points within one bond length', () => {
+  const p = [0, 0], unit = A.L / 14.4;
+  const at = r => A.pairDots(p, [0, r * unit], 10 * unit);
+  assert.ok(A.pairInRange(p, at(6.13)));
+  assert.equal(A.pairInRange(p, at(14.656)), false, 'outside a stacked NH2 label');
+  assert.equal(A.pairInRange(p, at(14.3)), false, 'the center alone is in range');
+  assert.equal(A.pairInRange(p, [[0, A.L], [0, -A.L]]), false);
+  near(at(6.13)[0][0], -1.9 * unit, 'first CDXML point');
 });
 
 // ---- one shape function ----

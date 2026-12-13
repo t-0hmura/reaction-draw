@@ -975,6 +975,15 @@ function hookDirs(mol: any, job: any, i: number, px: Pt[]): number[] {
   return ((job.curved ?? []) as CurvedReq[]).filter((r) => r.snk.kind === 'atom' && r.snk.atoms[0] === i && r.src.kind === 'bond'
     && r.src.atoms.includes(i)).map((r) => pageDeg(px[i], px[r.src.atoms[0] === i ? r.src.atoms[1] : r.src.atoms[0]]));
 }
+// The two points in the CDXML symbol must be the ones tested during placement.
+function pairDots(atom: Pt, center: Pt, size: number): Pt[] {
+  const dx = center[0] - atom[0], dy = center[1] - atom[1], len = Math.hypot(dx, dy) || 1;
+  return [1, -1].map(s => [center[0] - s * dy / len * .19 * size, center[1] + s * dx / len * .19 * size] as Pt);
+}
+function pairInRange(atom: Pt, dots: Pt[]): boolean {
+  // Octet reads a free CDXML lone pair only within one bond length of its atom.
+  return dots.every(dot => dist(dot, atom) < L);
+}
 function placeLonePairs(mol: any, ctx: Ctx, job: any) {
   const px = atomPxOf(mol), {f, measure} = ctx;
   // the shared ink that no pair angle changes (captions, straight arrows, shapes); the structure's own ink is taken from
@@ -1010,8 +1019,8 @@ function placeLonePairs(mol: any, ctx: Ctx, job: any) {
         const d = render(mol, f, measure, L), pair = d.electrons.find((e: any) => e.atom === i && e.key === key);
         if (!pair) continue;
         const z = f.size * ctx.ratio(mol.atoms[i]), dotRadius = .09 * z;
-        const radians = deg * Math.PI / 180, normal: Pt = [Math.sin(radians), Math.cos(radians)];
-        const dots: Pt[] = [-1, 1].map((sign) => [pair.at[0] + sign * .19 * z * normal[0], pair.at[1] + sign * .19 * z * normal[1]] as Pt);
+        const dots = pairDots(px[i], pair.at, z);
+        if (!pairInRange(px[i], dots)) continue;
         const own = (poly: number[][]) => dots.some((dot) => poly.every(([x, y]) => dist([x, y], dot) <= dotRadius + .1));
         const movableCharges = d.electrons.filter((e: any) => e.key === 'charge' && mol.atoms[e.atom].circled && !(job.fixedChargeAngles ?? []).includes(e.atom));
         fixedInk ??= inkOf(mol, ctx, job, d).filter((x) => ['caption', 'arrow', 'shape'].includes(x.kind));
@@ -2872,10 +2881,9 @@ function viewOf(m: any, refs: string[], numberReqs: NumberReq[], placedIds: stri
   const atomsOut: Record<string, any> = {};
   M.atoms.forEach((a: any, i: number) => { atomsOut[refOf(i)] = {x_pt: P(px[i][0]), y_pt: P(px[i][1]), label_box_pt: PB(d.label[i] as Box), moved_pt: [P(px[i][0] - before[i][0]), P(px[i][1] - before[i][1])]}; });
   const pairsOut = d.electrons.filter((e: any) => e.key?.startsWith('pair')).map((e: any) => {
-    const dx = e.at[0] - px[e.atom][0], dy = e.at[1] - px[e.atom][1], len = Math.hypot(dx, dy) || 1;
-    const z = f.size * ctx.ratio(M.atoms[e.atom]), n: Pt = [-dy / len, dx / len];
+    const z = f.size * ctx.ratio(M.atoms[e.atom]);
     return {ref: refOf(e.atom), key: e.key, center_pt: PP(e.at), radius_pt: P(0.09 * z),
-      dots_pt: [PP([e.at[0] + n[0] * 0.19 * z, e.at[1] + n[1] * 0.19 * z]), PP([e.at[0] - n[0] * 0.19 * z, e.at[1] - n[1] * 0.19 * z])]};
+      dots_pt: pairDots(px[e.atom], e.at, z).map(PP)};
   });
   const radicalsOut = d.electrons.filter((e: any) => e.key?.startsWith('radical')).map((e: any) => ({ref: refOf(e.atom), key: e.key, center_pt: PP(e.at), multiplier: e.multiplier ?? 1, radius_pt: P(.1 * f.size * ctx.ratio(M.atoms[e.atom]))}));
   // bonds: atom-to-atom length, visible line, labels at the ends, lengthened or not
