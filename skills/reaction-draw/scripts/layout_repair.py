@@ -1837,15 +1837,19 @@ def untangle_letters(lay):
     gap = rules.LETTER_CLEAR_PT / lay.style['bond_length_pt']
     original = copy.deepcopy(lay.xy)
     for sid in list(lay.xy):
-        if lay.sp[sid].get('intra_hbonds') or sid not in lay.mol:
+        if sid not in lay.mol:
             continue
         mol = lay.mol[sid]
+        pid = lay.sp[sid]['panel']
+        contacts = lay.sp[sid].get('intra_hbonds', ())
+        spans = {(a, b): layout.dist(original[sid][a], original[sid][b]) for a, b in contacts}
         centers = {str(mol.map[i]) for i, a in enumerate(mol.atoms) if a['symbol'] in METALS}
         for _ in range(MAX_MOVES):
             before = _letter_shortfall(lay, sid, gap)
             if before < 1e-9:
                 break
             geometry = _species_part(lay, sid)[0]
+            trouble = set(hbond_trouble(lay, pid)) if spans else set()
             roots = _crowded_roots(lay, sid, gap)
             xy, best = lay.xy[sid], None
             runs = _name_runs(lay, sid)
@@ -1859,10 +1863,15 @@ def untangle_letters(lay):
                     continue        # a ring stays the way round it stands in the step before
                 if not pairs <= layout.wedge_pairs(mol, candidate):
                     continue        # a stereocenter would draw a lone wedge with three plain bonds in a semicircle
+                # Also separate letters on folded chains. Keep every internal
+                # contact within the same tolerance as a multi-contact fit.
+                if any(abs(layout.dist(candidate[a], candidate[b]) - d) > SEAT_FIT for (a, b), d in spans.items()):
+                    continue
                 lay.xy[sid] = candidate
                 after = _letter_shortfall(lay, sid, gap)
                 if after < before - 1e-9 and _species_part(lay, sid)[0] <= geometry + 1e-9 \
-                        and _name_runs(lay, sid) <= runs + 1e-9:
+                        and _name_runs(lay, sid) <= runs + 1e-9 \
+                        and (not spans or set(hbond_trouble(lay, pid)) <= trouble):
                     # of moves that leave the same shortfall, the one keeping the way round the molecule stands in the
                     # nearest earlier panel
                     turn = _turned_from_earlier(lay, sid, candidate)

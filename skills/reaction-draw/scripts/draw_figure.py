@@ -1712,7 +1712,7 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
         data, _ = specutil._read_json(spec_path)
         resolved = specutil.resolve(spec)
         if 'stereo' in check_rules.figure_features(resolved):
-            stereo_lines = stereo.report(specutil.stereo_sources(spec), data)
+            stereo_lines = stereo.report(spec['input_sources'], data)
     except specutil.SpecError as e:
         from spec_validation import inspect_spec
         try:

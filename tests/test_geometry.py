@@ -71,6 +71,10 @@ def test_fold_guard():
     span = lambda q: layout.dist(q[1], q[5])
     kept = layout.fold_path(mol, xy, (), path, span, depth=3)
     assert kept is None or not layout.ez_wrong(mol, kept, True)
+    # Skipping the expensive part of the score preserves the same fold.
+    penalty = lambda q: abs(q[3][0] - q[5][0])
+    full = layout.fold_path(mol, xy, (), path, lambda q: span(q) + penalty(q), depth=3)
+    assert layout.fold_path(mol, xy, (), path, span, depth=3, penalty=penalty) == full
     real, layout.ez_wrong = layout.ez_wrong, lambda *a, **k: set()
     try:
         free = layout.fold_path(mol, xy, (), path, span, depth=3)

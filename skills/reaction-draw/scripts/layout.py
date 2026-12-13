@@ -1402,7 +1402,7 @@ def straighten(mol, pos, key=None):
 _ORIENT_CHOICE = collections.OrderedDict()     # input -> the ways the search chose (Layout.run)
 
 
-def fold_path(mol, xy, hand, path, score, rigid_double=False, depth=0, stiff=()):
+def fold_path(mol, xy, hand, path, score, rigid_double=False, depth=0, stiff=(), penalty=None):
     """Layout.fold_chain on the coordinates xy ({map: (x, y)}) of molecule mol; hand: maps that do not move; stiff:
     atom indices nothing pivots at.  A fold that draws an E/Z the input specifies the other way round where xy draws it
     as specified (ez_wrong) is not kept, however it scores; the search still passes through it."""
@@ -1439,9 +1439,13 @@ def fold_path(mol, xy, hand, path, score, rigid_double=False, depth=0, stiff=())
         if acc not in branch and not fixed(frozenset((r, toward))):
             cands += [reflect(xy, branch, r, back), turn(xy, branch, r, 120), turn(xy, branch, r, -120)]
         return cands
+    def cost(cand, limit):
+        # Letter and bond penalties are nonnegative. A fold that already
+        # loses on geometry can still lead to a better fold at the next depth.
+        base = score(cand)
+        return base + penalty(cand) if penalty and base < limit else base
     xy = dict(xy)
-    best = score(xy)
-    start = best
+    best = start = cost(xy, math.inf)
     level, seen = [xy], set()
     for _ in range(depth):
         nxt = []
@@ -1453,7 +1457,7 @@ def fold_path(mol, xy, hand, path, score, rigid_double=False, depth=0, stiff=())
                         continue
                     seen.add(key)
                     nxt.append(cand)
-                    s_ = score(cand)
+                    s_ = cost(cand, best)
                     if s_ < best - 1e-6 and kept(cand):
                         best, xy = s_, cand
         level = nxt
@@ -1463,7 +1467,7 @@ def fold_path(mol, xy, hand, path, score, rigid_double=False, depth=0, stiff=())
             for cand in changes(xy, k):
                 if any(dist(cand[m], xy[m]) > 1e-6 for m in hand):
                     continue
-                s_ = score(cand)
+                s_ = cost(cand, best)
                 if s_ < best - 1e-6 and kept(cand):
                     best, xy, improved = s_, cand, True
         if not improved:
@@ -3693,7 +3697,8 @@ class Layout(object):
                                     out += 20 * max(0.0, LINE_CLEAR - _seg_dist(xy[mol.map[i]], p, q))
                         return out
                     stiff = {i for i in range(mol.n) if len(mol.adj[i]) > 3}
-                    new = fold_path(mol, zig, (), path, lambda xy: score(xy) + near(xy) + problems(xy), depth=3, stiff=stiff) or zig
+                    new = fold_path(mol, zig, (), path, lambda xy: score(xy) + near(xy), depth=3,
+                                    stiff=stiff, penalty=problems) or zig
                     # kept when it keeps the E/Z the input specifies, its own letters stand no closer and its dotted
                     # line crosses none of its bonds (settle then moves the other molecules round it)
                     if self.ez_kept(sid, new) and self.letter_shortfall(sid, new) <= self.letter_shortfall(sid, was) + 1e-9 and not any(

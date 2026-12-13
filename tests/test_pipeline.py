@@ -36,6 +36,41 @@ class Inputs(unittest.TestCase):
             ref = next(a['ref'] for a in p['atoms'] if a['el'] == 'Cl')
             self.assertEqual(q['texts'][0]['near'], ref)
 
+    def test_partners_without_hydrogen_bonds(self):
+        mix = dict(id='m', smiles='[CH3:1][Br:2].[OH-:3]')
+        panel = dict(id='P', species=[mix], arrows=[{'from': 'm:3', 'to': 'm:1'}],
+                     texts=[dict(text='base', near='m:3')])
+        spec = load([panel])
+        p = spec['panels'][0]
+        self.assertEqual(len(p['species']), 2)
+        self.assertEqual(spec['input_sources'], {'P.m': mix['smiles']})
+        self.assertEqual(set(specutil.stereo_sources(spec)), {'P.m', 'P.m_3'})
+        self.assertEqual(p['arrows'][0]['from']['sid'], 'P.m_3')
+        self.assertEqual(p['arrows'][0]['to']['sid'], 'P.m')
+        self.assertEqual(spec['raw']['panels'][0]['texts'][0]['near'], 'm_3:3')
+        # Explicit coordinates refer to the original assembly.
+        mix['xy'] = {'3': [0, 2]}
+        self.assertEqual(load([panel])['panels'][0]['species'], ['m'])
+
+    def test_contacts_on_a_folded_chain(self):
+        import layout_repair as repair
+        m = dict(id='m', smiles='[*:1][N:2]([H:3])[CH2:4][C:5](=[O:6])[N:7]([H:8])[CH2:9][CH2:11][CH2:12][CH2:13][CH2:14][O-:10]', cut=[1])
+        p = dict(id='P', species=[m], hbonds=[['m:3', 'm:10'], ['m:8', 'm:10']])
+        lay = layout.Layout(specutil.prepare(load([p])))
+        xy = {1: (.45, 1.23), 2: (.46, .46), 3: (-.32, .26), 4: (1.38, -.08),
+              5: (2.23, .58), 6: (3.17, .26), 7: (1.98, 1.55), 8: (1.11, 1.67),
+              9: (2.53, 2.34), 11: (2., 3.22), 12: (1., 3.22), 13: (.5, 4.08),
+              14: (-.41, 3.68), 10: (-.94, 2.82)}
+        lay.xy = {'P.m': xy}
+        gap = dr.check_rules.LETTER_CLEAR_PT / lay.style['bond_length_pt']
+        before = repair._letter_shortfall(lay, 'P.m', gap)
+        repair.untangle_letters(lay)
+        self.assertLess(repair._letter_shortfall(lay, 'P.m', gap), before)
+        self.assertFalse(repair.hbond_trouble(lay, 'P'))
+        new = lay.xy['P.m']
+        for i in (3, 8):
+            self.assertAlmostEqual(layout.dist(new[i], new[10]), layout.dist(xy[i], xy[10]), delta=repair.SEAT_FIT)
+
     def test_charge_display(self):
         for on in (True, False):
             spec = load([dict(id='P', species=[dict(id='a', smiles='[Na+:1]'), dict(id='b', smiles='[Cl-:2]')])])

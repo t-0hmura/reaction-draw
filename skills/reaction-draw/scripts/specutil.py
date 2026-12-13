@@ -441,18 +441,20 @@ def load_spec(path):
     """Read and check a spec file; the result is described in load_spec_v2."""
     data, path = _read_json(path)
     from spec_validation import inspect_spec
-    problems, _ = inspect_spec(data)
+    problems, sources = inspect_spec(data)
     if problems:
         raise SpecError(problems)
     spec = _separate_partners(load_spec_v2(data, path), path)
+    # expected_stereo names the input species, before layout splits them.
+    spec['input_sources'] = sources
     spec['drawing'] = drawing_options(data.get('drawing'))
     return spec
 
 
 def _separate_partners(spec, path):
-    """Give independent molecules written together their own places in a hydrogen-bond network.
+    """Lay out disconnected molecules independently, with or without hydrogen bonds.
     Work from the validated input. Keep true intramolecular contacts, map numbers and number labels."""
-    groups = {s['id'] for s in spec['species'] if s.get('intra_hbonds') and '.' in s['smiles']}
+    groups = {s['id'] for s in spec['species'] if '.' in s['smiles']}
     if not groups or spec['colors'] or any(r.get('from_pt') or r.get('to_pt') for r in spec['reaction_arrows']):
         return spec
     import copy
