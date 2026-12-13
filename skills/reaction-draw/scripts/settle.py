@@ -304,11 +304,13 @@ class Panel(object):
         P = np.array([[xy[m] for m in inf['maps']] for xy in places], dtype=float)
         B = np.array([[self.lay.label_box(sid, inf['maps'][i], xy) for i in inf['labeled']] for xy in places],
                      dtype=float).reshape(len(places), len(inf['labeled']), 4)
-        return P, B
+        # Residue numbers are full-size captions, not formula subscripts.
+        names = [self.lay.residue_boxes(sid, xy) for xy in places] if self.lay.sp[sid]['residue'] else []
+        return P, B, np.asarray(names) if names else None
 
     def score(self, present, geo, rows):
         """The pair part of the score for each row of rows (R, len(present)): row r puts species present[k] at its
-        candidate rows[r, k] (geo[sid] = (atoms, boxes) over its candidates)."""
+        candidate rows[r, k] (geo[sid] = (atoms, boxes, names) over its candidates)."""
         out = np.zeros(len(rows))
         for start in range(0, len(rows), CHUNK):
             out[start:start + CHUNK] = self._score(present, geo, rows[start:start + CHUNK])
@@ -343,11 +345,13 @@ class Panel(object):
     def _score(self, present, geo, rows):
         R = len(rows)
         off, aoff, refs, lab_ref, lab_atom, bonds, sp_atom, side = {}, {}, {}, [], [], [], [], []
-        pts, boxes = [], []
+        pts, boxes, names = [], [], []
         n_at = n_lab = 0
         for k, sid in enumerate(present):
             inf = self.info[sid]
-            P, B = geo[sid]
+            P, B, N = geo[sid]
+            if N is not None and N.size:
+                names.append(N[rows[:, k]])
             pts.append(P[rows[:, k]])
             boxes.append(B[rows[:, k]])
             off[sid], aoff[sid] = n_at, n_lab
@@ -494,6 +498,11 @@ class Panel(object):
             total = 100.0 * total
         # white short of half a bond between two molecules
         total += GAP * self._gap(present, pts, boxes)
+        # Compare names across molecules while choosing the moves, too.
+        for i, a in enumerate(names):
+            for b in names[i + 1:]:
+                gap = lr._box_gaps(a[:, :, None], b[:, None])
+                total += GAP * np.maximum(0.0, layout.TEXT_APART - gap).sum(axis=(1, 2))
         # drawn turned or mirrored against the same molecule in an earlier panel
         if self.use_orient:
             for sid, maps, Q, flat in self.orient:
@@ -969,20 +978,6 @@ def _text_cost(lay, pid):
     return GAP * cost
 
 
-def _name_cost(lay, pid):
-    """GAP per bond two residue names of different molecules of the panel stand closer than the layout keeps them
-    (layout.TEXT_APART; the check fails under check_rules.TEXT_APART_BONDS, and the drawn names come nearer than these
-    boxes): part of the estimate Layout.run compares, not of the score settle lowers."""
-    p = lay.panels[lay.pidx[pid]]
-    names = []
-    for key in p['species']:
-        sid = '%s.%s' % (pid, key)
-        if sid in lay.xy:
-            names += [(sid, b) for b in lay.residue_boxes(sid, lay.expanded(sid, lay.xy[sid]))]
-    return GAP * sum(max(0.0, layout.TEXT_APART - layout._box_gap(a, b))
-                     for i, (sa, a) in enumerate(names) for sb, b in names[i + 1:] if sa != sb)
-
-
 def _whole(lay, panel, orient=True):
     """The whole panel score where the molecules stand: the pair part, the letters' collisions (panel_cost) and the
     texts placed after settle (_text_cost); without the orientation term when not orient."""
@@ -1344,7 +1339,7 @@ def _settle_panel(lay, p, ctx):
             if moved else None)
     if note:
         lay.notes.append(note)
-    lay.panel_est[pid] = _whole(lay, panel, orient=False) + _name_cost(lay, pid)
+    lay.panel_est[pid] = _whole(lay, panel, orient=False)
     _SETTLED[key] = ({s: dict(lay.xy[s]) for s in sids}, note, lay.panel_est[pid], bool(panel.orient))
     while len(_SETTLED) > 200:
         _SETTLED.popitem(last=False)

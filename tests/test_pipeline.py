@@ -86,6 +86,21 @@ class Inputs(unittest.TestCase):
             score, _ = settle._descend(lay, 'P', list(lay.xy), panel, None, quick=True)
             self.assertEqual(score, 0)
 
+    def test_residue_name_clearance_in_move_scores(self):
+        import numpy as np
+        one = dict(id='s', smiles='[*:1][CH2:2][OH:3]', residue={'1': 'Ser12'})
+        two = dict(id='t', smiles='[*:4][CH2:5][OH:6]', residue={'4': 'Ser34'})
+        lay = layout.Layout(specutil.prepare(load([dict(id='P', species=[one, two])])))
+        lay.xy = {'P.s': {1: (0., 0.), 2: (-1., 0.), 3: (-1.5, .866)},
+                  'P.t': {4: (0., 0.), 5: (1., 0.), 6: (1.5, .866)}}
+        a, b = (lay.residue_boxes(s, xy)[0] for s, xy in lay.xy.items())
+        panel = settle.Panel(lay, 'P', list(lay.xy), lay.contacts('P'))
+        gaps = [layout.SPECIES_GAP + .1, layout.TEXT_APART + .1]
+        seats = [{m: (x + a[2] - b[0] + g, y) for m, (x, y) in lay.xy['P.t'].items()} for g in gaps]
+        geo = {'P.s': panel.geometry('P.s', [lay.xy['P.s']]), 'P.t': panel.geometry('P.t', seats)}
+        close, clear = panel.score(panel.sids, geo, np.array([[0, 0], [0, 1]]))
+        self.assertGreater(close, clear)
+
     def test_charge_display(self):
         for on in (True, False):
             spec = load([dict(id='P', species=[dict(id='a', smiles='[Na+:1]'), dict(id='b', smiles='[Cl-:2]')])])
