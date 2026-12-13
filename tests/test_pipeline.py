@@ -263,6 +263,22 @@ class Inputs(unittest.TestCase):
         points[other] = (7, 10)
         self.assertEqual(dr.check_rules.det_arrows_ends(fig), [])
 
+    def test_room_for_two_fishhooks(self):
+        radical = dict(id='r', smiles='[CH3:1][C:2]([CH3:3])[C:4]#[N:5]', radicals={'2': 1}, show=[1, 3])
+        alkene = dict(id='s', smiles='[CH2:6]=[CH:7][CH3:8]', show=[6])
+        target = ['r:2', 's:6']
+        arrows = [{'from': source, 'to': dest, 'electrons': 1}
+                  for source, dest in [('r:2', target), ('s:6=7', target[::-1])]]
+        p = dict(id='P', species=[radical, alkene], arrows=arrows)
+        spec = load([p])
+        lay = layout.Layout(specutil.prepare(spec))
+        panel = settle.Panel(lay, 'P', ['P.r', 'P.s'], [])
+        want = lay.contact_dist('P.r', (2, None), 'P.s', (6, None))
+        self.assertEqual(panel.gaps, {frozenset([('P.r', 2), ('P.s', 6)]): want})
+        atoms = {a['ref']: (a['x'], a['y']) for a in specutil.resolve(spec)['panels'][0]['atoms']}
+        self.assertGreaterEqual(layout.dist(atoms['P.r:2'], atoms['P.s:6']),
+                                layout.CONTACT_BASE + layout.FISHHOOK_ROOM)
+
     def test_receiver_types(self):
         for n, source, dest, target in ((1, ['A'], ['A', 'B'], None), (2, ['A'], ['A', 'B'], 'B'),
                                         (2, ['A'], ['B', 'C'], None), (2, ['A', 'B'], ['A', 'B'], None)):

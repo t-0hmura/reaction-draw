@@ -203,7 +203,17 @@ class Panel(object):
 
     def __init__(self, lay, pid, sids, links, reach=()):
         self.lay, self.pid, self.sids, self.links, self.reach = lay, pid, sids, links, reach
-        self.gaps = lay.open_gaps(pid)
+        # Reversing the two ends does not create a second forming bond.
+        heads = {}
+        for ar in lay.panels[lay.pidx[pid]]['arrows']:
+            if ar['electrons'] == 1 and ar['to'].get('members'):
+                key = frozenset((r['sid'], r['atom']) for r in ar['to']['members'])
+                heads[key] = heads.get(key, 0) + 1
+        self.gaps = {}
+        for sa, ma, sb, mb in lay.open_gaps(pid):
+            key = frozenset(((sa, ma), (sb, mb)))
+            # Keep the space reserved by place() for both arcs and their heads.
+            self.gaps[key] = (lay.contact_dist(sa, (ma, None), sb, (mb, None)) if heads.get(key, 0) > 1 else 0.0)
         self.margin = lay.style['label_margin_pt'] / lay.style['bond_length_pt']
         self.height = layout.CAP * lay.style['font_size_pt'] / lay.style['bond_length_pt']
         self.info = {}
@@ -528,11 +538,13 @@ class Panel(object):
                 total += REACH_W * np.maximum(0.0, np.hypot(pa[:, 0] - pb[:, 0], pa[:, 1] - pb[:, 1]) - lim)
         # Keep the middle of a forming bond clear of every molecule in
         # the panel. A spectator can occupy it even when the arc is clear.
-        for sa, ma, sb, mb in self.gaps:
+        for ((sa, ma), (sb, mb)), room in self.gaps.items():
             if sa in present and sb in present:
                 pa, pb = pts[:, refs[(sa, ma)]], pts[:, refs[(sb, mb)]]
                 mid = (pa + pb) / 2
                 own = np.hypot(pa[:, 0] - pb[:, 0], pa[:, 1] - pb[:, 1]) / 2
+                if room:
+                    total += REACH_W * np.maximum(0.0, room - 2 * own)
                 rest = [i for atom, i in refs.items() if atom not in ((sa, ma), (sb, mb))]
                 if rest:
                     near = np.hypot(pts[:, rest, 0] - mid[:, None, 0], pts[:, rest, 1] - mid[:, None, 1]).min(axis=1)
