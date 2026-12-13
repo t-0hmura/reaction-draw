@@ -1421,6 +1421,12 @@ def _number_round(search, cur_fig, cur, cur_job):
         sum(_counts(found[k][1])[n] for n in failed))]
 
 
+def _added_warnings(before, after):
+    """An optional improvement must not introduce warnings in another check."""
+    return any(len(c.get('warnings', ())) > len(before['checks'].get(name, {}).get('warnings', ()))
+               for name, c in after['checks'].items())
+
+
 def _room_choose(fig, result, found):
     """The scored room candidate (found: [(figure, checks, error)]) with the least shortfall among those with no
     detector gaining a finding, no stereo finding, no two molecules or arrows coming closer, no route signal the kept
@@ -1436,6 +1442,8 @@ def _room_choose(fig, result, found):
         after = _counts(checked)
         if any(after.get(n, 0) > counts.get(n, 0) for n in set(after) | set(counts)) or not check_rules.protected_kept(result, checked) \
                 or _closer(result, checked) or _tighter(result, checked) or _more_signals(result, checked, near_too=False):
+            continue
+        if result['ok'] and _added_warnings(result, checked):
             continue
         gaps = _room_gaps(cand, *_room_ink(cand))
         if any(g < before.get(key, ROOM_PT) - 0.1 for key, g in gaps.items()):

@@ -196,6 +196,13 @@ class Search(unittest.TestCase):
         self.assertEqual(result['panels'][1]['atoms'][0]['charge_angle'], 240)
         self.assertEqual(atoms[2]['charge_angle'], 240)
 
+    def test_warnings_from_optional_spacing(self):
+        before = {'checks': {'chain_angle': {'warnings': ['angle']}}}
+        after = {'checks': {'label_bonds': {'warnings': ['overlong']}}}
+        self.assertTrue(dr._added_warnings(before, after))
+        self.assertFalse(dr._added_warnings(before, before))
+        self.assertFalse(dr._added_warnings(after, {'checks': {'label_bonds': {}}}))
+
     def test_charge_search_after_multiple_layout_changes(self):
         # Tighter spacing in one panel must not discard the finer charge
         # search used in a different panel before the next branch move.
