@@ -235,6 +235,19 @@ class Inputs(unittest.TestCase):
 
 
 class Search(unittest.TestCase):
+    def test_pivot_only_on_existing_bonds(self):
+        atom = dict(kind='atom', refs=['P.a:1'])
+        bond = dict(kind='bond', refs=['P.a:1', 'P.a:2'])
+        other = dict(kind='bond', refs=['P.a:1', 'P.a:3'])
+        forming = dict(kind='gap', refs=['P.a:1', 'P.b:1'])
+        def pivot(a, b):
+            fig = SimpleNamespace(curved=[{'id': 'x', 'from': a, 'to': b}])
+            return dr.check_rules._arrow_pivot(fig, 'x')
+        for a, b in [(atom, bond), (bond, atom), (bond, other)]:
+            self.assertEqual(pivot(a, b), 'P.a:1')
+        for a in (atom, bond):
+            self.assertIsNone(pivot(a, forming))
+
     def test_local_arrow_at_a_bond_or_label(self):
         arrows = [dict(id=k, **{'from': dict(kind='atom', refs=[a]), 'to': dict(kind='bond', refs=[a, b])})
                   for k, a, b in [('A', 'O', 'C'), ('B', 'N', 'C'), ('C', 'X', 'Y')]]

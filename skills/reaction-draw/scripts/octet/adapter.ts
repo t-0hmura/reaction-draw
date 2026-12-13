@@ -1594,7 +1594,8 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
     }
     if (!touched && hashHulls.length) {
       const shared = req.src.atoms.filter((x: number) => req.snk.atoms.includes(x));
-      const pivot = shared.length === 1 && Math.max(req.src.atoms.length, req.snk.atoms.length) === 2 ? shared[0] : -1;
+      const pivot = req.src.kind !== 'gap' && req.snk.kind !== 'gap' && shared.length === 1 &&
+        Math.max(req.src.atoms.length, req.snk.atoms.length) === 2 ? shared[0] : -1;
       const ab = union(polys.flat().map((v) => [v[0], v[1], v[0], v[1]] as Box))!;
       for (const h of hashHulls) {
         if (sameAtoms(h.atoms, req.src.atoms) || sameAtoms(h.atoms, req.snk.atoms) || h.atoms.includes(pivot)

@@ -846,7 +846,9 @@ def _arrow_pivot(f, aid):
     """The atom a local curved arrow turns about (a bond to one of its own atoms, an atom's pair into one of its own bonds,
     or a bond into a bond sharing an atom with it); None for other arrows."""
     arrow = next((c for c in f.curved if c['id'] == aid), None)
-    if arrow is None:
+    # A forming bond mentions the donor too, but has no drawn line at
+    # which the arrow must turn. Its path must clear the donor's bonds.
+    if arrow is None or any(arrow[end].get('kind') not in ('atom', 'bond') for end in ('from', 'to')):
         return None
     a, b = set(arrow['from'].get('refs') or []), set(arrow['to'].get('refs') or [])
     shared = a & b
