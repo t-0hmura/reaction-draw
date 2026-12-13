@@ -171,6 +171,17 @@ class Inputs(unittest.TestCase):
             self.assertNotEqual(edge(base), edge(image))
             self.assertAlmostEqual(abs(edge(base)), abs(edge(image)), places=3)
             self.assertEqual(edge(image), edge(specutil.resolve(specutil._Prepared(spec, _choice={'P': rank}))))
+        # Implicit labels such as OH also need room when the ring is rotated.
+        plain = dict(id='m', smiles='[CH:1]1([OH:4])[CH2:2][CH2:3]1')
+        self.assertTrue(specutil.resolve_candidates(load([dict(id='P', species=[plain])]), ['P'], 3))
+        # A ring being closed across inherited coordinates needs new bond lengths first.
+        import layout_repair as repair
+        lay = layout.Layout(spec)
+        ring = lay.mol['P.m']
+        xy = layout.depict(ring.sp)[0]
+        self.assertFalse(repair.distorted_ring(ring, xy, lay.style))
+        xy[2] = xy[3]
+        self.assertTrue(repair.distorted_ring(ring, xy, lay.style))
         fixed = load([dict(id='P', species=[dict(mol, rotate=30)])])
         self.assertEqual(specutil.resolve_candidates(fixed, ['P'], 3), [])
 

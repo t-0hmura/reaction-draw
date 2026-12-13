@@ -3372,15 +3372,18 @@ class Layout(object):
                 if blocked(turned) < blocked(xy):
                     self.xy[sid] = turned
         # A single ring has no relative molecule placements to compare.
-        # Rotate its complete geometry before measuring labels and brackets.
+        # Rotating a distorted ring cannot repair its lengths. Leave those
+        # rings to the structural candidates before moving their labels.
+        from layout_repair import distorted_ring
         for pid, rank in self.spec.get('_choice', {}).items():
             panel = self.panels[self.pidx[pid]]
             if len(panel['species']) != 1 or pid in getattr(self, 'settle_found', {}):
                 continue
             sid = '%s.%s' % (pid, next(iter(panel['species'])))
-            sp = self.sp[sid]
-            if (sp['xy'] or sp['rotate'] or sp['flip'] or sp['offset'] or not any(self.mol[sid].in_ring)
-                    or not (sp['show'] or sp['label']) or any('xy' in t for t in panel['texts'])):
+            sp, mol = self.sp[sid], self.mol[sid]
+            if (sp['xy'] or sp['rotate'] or sp['flip'] or sp['offset'] or not any(mol.in_ring)
+                    or distorted_ring(mol, self.xy[sid], self.style) or not any(mol.labeled(i) for i in range(mol.n))
+                    or any('xy' in t for t in panel['texts'])):
                 continue
             turns = (0, -30, 30, -90, 90, -60, 60, 180)
             choices = [(abs(a), {sid: transform(self.xy[sid], a)}) for a in turns]

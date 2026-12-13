@@ -484,6 +484,13 @@ def _branch_moves(lay, sid, roots):
             yield out, '%s:%s swapped branch directions %s/%s' % (sid, root, mol.map[j], mol.map[k])
 
 
+def distorted_ring(mol, xy, style):
+    """A copied shape can leave the ends of a new ring bond far apart."""
+    tol = (rules.LENGTH_TOL_PT - .01) / style['bond_length_pt']
+    return any(abs(layout.dist(xy[mol.map[i]], xy[mol.map[j]]) - 1) > tol
+               for i, j in (tuple(e) for e in mol.ring_bonds))
+
+
 def _repair_lengths(lay, original):
     notes = []
     tolerance = (rules.LENGTH_TOL_PT - .01) / lay.style['bond_length_pt']
@@ -491,12 +498,9 @@ def _repair_lengths(lay, original):
         xy = lay.xy[sid]
         # Inheritance can turn a new ring into very long bonds. Redepict the SAME graph,
         # preserving stereo from its SMILES, rather than stretching copied coordinates.
-        bad_ring = any(abs(layout.dist(xy[mol.map[i]], xy[mol.map[j]])-1) > tolerance
-                       for i, j in (tuple(e) for e in mol.ring_bonds))
-        if bad_ring:
+        if distorted_ring(mol, xy, lay.style):
             fresh, chain = layout.depict(lay.sp[sid])
-            if any(abs(layout.dist(fresh[mol.map[i]], fresh[mol.map[j]])-1) > tolerance
-                   for i,j in (tuple(e) for e in mol.ring_bonds)):
+            if distorted_ring(mol, fresh, lay.style):
                 alternative, alt_chain = layout.depict(lay.sp[sid], force_rdkit=True)
                 def error(shape):
                     return sum((layout.dist(shape[mol.map[i]], shape[mol.map[j]])-1)**2
