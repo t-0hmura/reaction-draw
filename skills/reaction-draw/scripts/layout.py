@@ -1722,7 +1722,8 @@ class Layout(object):
         h = CAP * size / self.style['bond_length_pt']
         plain, w, first, sub = _label_metrics(text, size, self.style['bond_length_pt'])
         kind = specutil.atom_kind(self.sp[sid], a)
-        if kind == 'atom' and re.match(r'^%s\d+[\'"\u2032\u2033]*$' % re.escape(a['symbol']), plain):
+        numbered = kind == 'atom' and re.match(r'^%s\d+[\'"\u2032\u2033]*$' % re.escape(a['symbol']), plain)
+        if numbered:
             # an atom numbered with its element (O3, N1'): the number follows the symbol at full size, and may sit a
             # little low to clear a bond (octet_draw.number_after_seat), so it hangs like a subscript
             w, sub = text_width(plain, size, self.style['bond_length_pt']), True
@@ -1760,6 +1761,15 @@ class Layout(object):
         # A trial move may collapse a bond before the candidate is rejected.
         drawn = [xy[mol.map[j]] for j in mol.adj[mol.idx[m]]
                  if not mol.atoms[j].get('hidden_h') and dist(xy[mol.map[j]], (x, y)) > 0]
+        if kind == 'atom' and m in self.sp[sid]['label'] and not numbered and text != a['symbol']:
+            # A written formula that differs from the atom's H count is
+            # aligned as text by build_job. Include the side it actually
+            # occupies when reserving space for frames and reaction arrows.
+            parsed = _octet().parse_h_label(text, a['symbol'])
+            if parsed is None or parsed[1] != (a.get('display_h', a['h']) or 0):
+                side = _octet().text_side((x, y), drawn)
+                left = x - (w - first / 2 if side == 'right' else w / 2 if side == 'centre' else first / 2)
+                return (left, y - h / 2 - 0.05, left + w + sign, y + h / 2 + 0.05 + low)
         if kind == 'atom' and a['symbol'] != 'H' and len(drawn) >= 2 and re.match(r'^H\d*%s$' % re.escape(a['symbol']), plain) \
                 and abs(sum((p[1] - y) / dist(p, (x, y)) for p in drawn)) \
                 > abs(sum((p[0] - x) / dist(p, (x, y)) for p in drawn)) * math.tan(math.radians(70)):

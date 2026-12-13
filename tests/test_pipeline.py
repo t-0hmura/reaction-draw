@@ -46,6 +46,14 @@ class Inputs(unittest.TestCase):
             self.assertFalse(panel.extras)
             self.assertTrue(all(a['ion_text'] and not a['circled'] for a in specutil.resolve(spec)['panels'][0]['atoms']))
 
+    def test_written_label_bounds(self):
+        spec = load([dict(id='P', species=[dict(id='m', smiles='[CH3:1][OH:2]', label={'2': 'OH4'})])])
+        lay = layout.Layout(specutil.prepare(spec))
+        for x in (-1., 1.):
+            box = lay.label_box('P.m', 2, {1: (x, 0.), 2: (0., 0.)})
+            # The text extends away from the bond on either side of a frame.
+            self.assertLess((box[0] + box[2]) * x, 0.)
+
     def test_number_next_to_wedge(self):
         # The number in O3 is a full-size caption. Its edge must clear
         # the broad end of the wedge, including when Arial is used.
