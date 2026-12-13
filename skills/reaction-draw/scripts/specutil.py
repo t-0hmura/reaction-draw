@@ -1000,6 +1000,14 @@ def load_spec_v2(data, path=None):
                   'label': keyed('label', lambda v, w: _label_text(str(v), w)), 'xy': keyed('xy', _xy), 'near': near, 'flip': flip,
                   'rotate': float(rot), 'offset': _xy(s['offset'], '%s offset' % sw) if s.get('offset') is not None else None,
                   'bond_style': bond_style, 'ts': s.get('ts', False), 'polymer': poly_cfg, 'polymer_ends': poly_ends}
+            # A bare element symbol asks to show the atom. Octet includes its
+            # hydrogens, so reserve their space and check the full label too.
+            for mp, text in list(sp['label'].items()):
+                atom = graph['atoms'][maps[mp]]
+                if not atom['dummy'] and text == atom['symbol']:
+                    del sp['label'][mp]
+                    if mp not in show:
+                        show.append(mp)
             iupac_features.prepare_species(sp, s)
             species.append(sp)
             by_id[sid] = sp

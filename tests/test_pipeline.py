@@ -46,6 +46,16 @@ class Inputs(unittest.TestCase):
             self.assertFalse(panel.extras)
             self.assertTrue(all(a['ion_text'] and not a['circled'] for a in specutil.resolve(spec)['panels'][0]['atoms']))
 
+    def test_element_label_keeps_hydrogens(self):
+        species = dict(id='m', smiles='[CH3:1][NH2+:2][CH2:3][OH:4]')
+        def atoms(**options):
+            data = load([dict(id='P', species=[dict(species, **options)])])
+            return {a['ref']: a['label'] for a in specutil.resolve(data)['panels'][0]['atoms']}
+        shown = atoms(show=[1, 2, 4])
+        self.assertEqual(atoms(label={'1': 'C', '2': 'N', '4': 'O'}), shown)
+        self.assertIn(shown['P.m:2'], ('NH2', 'H2N'))
+        self.assertEqual(atoms(label={'4': 'O4'})['P.m:4'], 'O4')
+
     def test_written_label_bounds(self):
         spec = load([dict(id='P', species=[dict(id='m', smiles='[CH3:1][OH:2]', label={'2': 'OH4'})])])
         lay = layout.Layout(specutil.prepare(spec))
