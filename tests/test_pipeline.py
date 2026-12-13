@@ -196,11 +196,24 @@ class Search(unittest.TestCase):
         self.assertFalse(change[1]['repairCharges'])
         self.assertFalse(dr._retain_growth(change, None)[1]['repairCharges'])
 
+    def test_priority_at_a_shared_bond(self):
+        panel = dict(curved=[{'id': key} for key in ('local', 'transfer', 'end')])
+        other = dict(curved=[{'id': 'other'}])
+        fig = SimpleNamespace(resolved=dict(panels=[panel, other]), saved={})
+        for side in ('start', 'end'):
+            finding = dr.check_rules.Finding('off middle', kind=side + ' off middle', arrows=['transfer'])
+            result = dict(failed=['arrows_ends'], checks=dict(arrows_ends=dict(findings=[finding])))
+            (job, options), = dr._placement_jobs(fig, result)
+            self.assertEqual([c['id'] for c in job['panels'][0]['curved']], ['transfer', 'local', 'end'])
+            self.assertEqual(options['repairArrowIds'], ['end', 'local', 'transfer'])
+            self.assertEqual(job['panels'][1], other)
+            self.assertEqual(panel['curved'][0]['id'], 'local')
+
     def test_arrow_end_label_directions(self):
         a = dict(ref='P.m:1', h=1, align='left')
         saved = {'atoms': [a, dict(a, ref='P.m:2')]}
         fig = SimpleNamespace(resolved={'panels': [dict(atoms=[dict(a)])]}, saved=saved)
-        finding = SimpleNamespace(atoms=['P.m:1'])
+        finding = SimpleNamespace(atoms=['P.m:1'], kind='head past atom')
         result = dict(failed=['arrows_ends'], checks={'arrows_ends': dict(findings=[finding])})
         jobs = list(dr._placement_jobs(fig, result))
         self.assertEqual({r['panels'][0]['atoms'][0]['native_align'] for r, _ in jobs}, {'right', 'above', 'below'})

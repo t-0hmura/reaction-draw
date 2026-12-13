@@ -310,7 +310,23 @@ def _label_directions(saved, refs):
 def _placement_jobs(fig, result):
     """Wider charge or arrow seating only for the affected marks. Keep the other seats."""
     if 'arrows_ends' in result['failed']:
-        refs = {r for x in result['checks']['arrows_ends']['findings'] for r in x.atoms}
+        findings = result['checks']['arrows_ends']['findings']
+        # Local hooks can occupy either side of a bond. Give a route that
+        # needs its middle first choice before trying to lengthen the bond.
+        priority = {aid for x in findings if x.kind in ('start off middle', 'end off middle') for aid in x.arrows}
+        if priority:
+            resolved = copy.deepcopy(fig.resolved)
+            retry = set()
+            for panel in resolved['panels']:
+                arcs = panel['curved']
+                ordered = sorted(arcs, key=lambda c: c['id'] not in priority)
+                if ordered != arcs:
+                    panel['curved'] = ordered
+                    retry.update(c['id'] for c in ordered)
+            if retry:
+                yield resolved, dict(_repair_options(fig, result), repairArrowIds=sorted(retry),
+                                     fixedCurved=_fixed_curved(fig.saved, lambda i: i not in retry))
+        refs = {r for x in findings for r in x.atoms}
         for ref, side in _label_directions(fig.saved, refs):
             resolved = copy.deepcopy(fig.resolved)
             next(a for p in resolved['panels'] for a in p['atoms'] if a['ref'] == ref)['native_align'] = side
