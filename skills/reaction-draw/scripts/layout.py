@@ -106,6 +106,8 @@ HAND_COLLAPSE_DEG = 60     # ... or 0.25 bond off with a bond angle at either at
 METAL_LINE = 0.5           # bonds: line a hand-placed one-atom end far from its metal keeps between the two labels
 LABEL_GAP = 0.08           # ... with this much white beside each label box
 HAND_REPAIR_ELEMENTS = {'H', 'B', 'C', 'N', 'O', 'F', 'Si', 'P', 'S', 'Cl', 'Se', 'Br', 'I'}
+HAND_SAME_POINT = 1e-3     # bonds: two bonded atoms whose hand coordinates are this near stand on one point (an input error)
+EZ_LINE = 1e-3             # bonds squared: a neighbor this near the line of its double bond stands on neither side (ez_wrong)
 SNAP_CLEAR = 0.9           # bonds: an end group turned by snap_substituents keeps this far (or as far as it stood) from every other atom
 ORIENT_GAIN = 0.5          # bonds: hand coordinates of a molecule drawn turned against the same molecule in an earlier
                            # panel give way to that earlier drawing (Layout.align_hand) when it fits this much nearer (RMS),
@@ -640,6 +642,43 @@ def _stereo_drawn(mol, pos):
     return _cip_double_bonds(m)
 
 
+def ez_specified(mol):
+    """[(a, na, b, nb, trans)] for each double bond whose E/Z the input SMILES specifies (atom indices of mol): na, a
+    neighbor of a, and nb, one of b, stand on opposite sides of a=b when trans.  Read from the stereo atoms RDKit gives
+    the SMILES, so it holds whatever the layout drew so far and however CIP ranks the neighbors."""
+    if getattr(mol, 'ez', None) is None:
+        mol.ez = []
+        if '/' in mol.sp['smiles_written'] or '\\' in mol.sp['smiles_written']:
+            Chem, _ = _rdkit()
+            m = _rd_mol(mol, mol.sp['smiles_written'])
+            if mol.sp.get('ts'):
+                Chem.AssignStereochemistry(m, cleanIt=True, force=True)
+            S = Chem.BondStereo
+            trans = {S.STEREOE: True, S.STEREOTRANS: True, S.STEREOZ: False, S.STEREOCIS: False}
+            for b in m.GetBonds():
+                ref = list(b.GetStereoAtoms())
+                if b.GetBondTypeAsDouble() == 2.0 and b.GetStereo() in trans and len(ref) == 2:
+                    mol.ez.append((b.GetBeginAtomIdx(), ref[0], b.GetEndAtomIdx(), ref[1], trans[b.GetStereo()]))
+    return mol.ez
+
+
+def ez_wrong(mol, xy, maps=False):
+    """The double bonds (frozensets of atom indices) of ez_specified that xy ({index: (x, y)}, or {map: (x, y)} with
+    maps) does not draw as specified: a reference neighbor on the wrong side, or on the bond's line (a zero-length bond
+    too)."""
+    out = set()
+    for a, na, b, nb, trans in ez_specified(mol):
+        p = [xy.get(mol.map[k] if maps else k) for k in (a, na, b, nb)]
+        if any(q is None for q in p):
+            continue
+        (ax, ay), (nax, nay), (bx, by), (nbx, nby) = p
+        s1 = (bx - ax) * (nay - ay) - (by - ay) * (nax - ax)
+        s2 = (bx - ax) * (nby - ay) - (by - ay) * (nbx - ax)
+        if abs(s1) < EZ_LINE or abs(s2) < EZ_LINE or (s1 * s2 < 0) != trans:
+            out.add(frozenset((a, b)))
+    return out
+
+
 def _text_sign(a):
     """Whether an atom writes its charge as superscript text whatever the input asks: a charge of two or more (Zn2+), or
     a charged radical."""
@@ -695,7 +734,9 @@ def depict(sp, force_rdkit=False, chain=False):
     ring_atoms = {i for e in mol.ring_bonds for i in e}
     poly_pendant_rings = bool(sp.get('polymer') and mol.ring_bonds and not intra
                               and not any(i in ring_atoms for i in mol.polymer_path()))
-    if (not mol.ring_bonds or poly_pendant_rings) and (not intra or chain):
+    # A zigzag spans one component. Keep all fragments when the input holds
+    # a salt together, also when retrying without a stand-in hydrogen bond.
+    if '.' not in sp['smiles'] and (not mol.ring_bonds or poly_pendant_rings) and (not intra or chain):
         want = _stereo_wanted(mol)
         signed = any(_text_sign(a) and mol.adj[i] for i, a in enumerate(mol.atoms))
         best = None
@@ -769,7 +810,7 @@ def depict(sp, force_rdkit=False, chain=False):
     conf = m.GetConformer()
     raw = {i: (conf.GetAtomPosition(i).x, -conf.GetAtomPosition(i).y) for i in range(mol.n)}
     lens = sorted(dist(raw[a], raw[b]) for a, b in (tuple(e) for e in mol.order))
-    s = lens[len(lens) // 2] or 1.0
+    s = (lens[len(lens) // 2] if lens else 1.0) or 1.0
     raw = {i: (x / s, y / s) for i, (x, y) in raw.items()}
     raw = transform(raw, lattice_turn(mol, raw, key=lambda i: i))     # on the 30-degree lattice before the turns below
     path = mol.polymer_path() if sp.get('polymer') else mol.longest_path()
@@ -888,6 +929,12 @@ def depict(sp, force_rdkit=False, chain=False):
                         if best_cand is not None:
                             pos = best_cand[1]
     pos = iupac_positions(mol, pos)
+    if intra and ez_wrong(mol, pos):
+        # the stand-in ring of a hydrogen bond holds a double bond the input gives the other way round: drawn as without
+        # the hydrogen bond (Layout.fit_intra_hbonds then folds it toward the bond, keeping its E/Z)
+        alt = depict(dict(sp, intra_hbonds=[]), force_rdkit)
+        if len(ez_wrong(mol, alt[0], True)) < len(ez_wrong(mol, pos)):
+            return alt
     x0, y0 = pos[0]
     return {mol.map[i]: (x - x0, y - y0) for i, (x, y) in pos.items()}, [mol.map[i] for i in path]
 
@@ -1355,8 +1402,11 @@ _ORIENT_CHOICE = collections.OrderedDict()     # input -> the ways the search ch
 
 def fold_path(mol, xy, hand, path, score, rigid_double=False, depth=0, stiff=()):
     """Layout.fold_chain on the coordinates xy ({map: (x, y)}) of molecule mol; hand: maps that do not move; stiff:
-    atom indices nothing pivots at."""
+    atom indices nothing pivots at.  A fold that draws an E/Z the input specifies the other way round where xy draws it
+    as specified (ez_wrong) is not kept, however it scores; the search still passes through it."""
     acc = path[-1]
+    wrong = ez_wrong(mol, xy, True)
+    kept = lambda cand: ez_wrong(mol, cand, True) <= wrong
     def reflect(xy, idxs, p, q):
         (px, py), (qx, qy) = xy[mol.map[p]], xy[mol.map[q]]
         ux, uy = qx - px, qy - py
@@ -1402,7 +1452,7 @@ def fold_path(mol, xy, hand, path, score, rigid_double=False, depth=0, stiff=())
                     seen.add(key)
                     nxt.append(cand)
                     s_ = score(cand)
-                    if s_ < best - 1e-6:
+                    if s_ < best - 1e-6 and kept(cand):
                         best, xy = s_, cand
         level = nxt
     for _ in range(4):
@@ -1412,7 +1462,7 @@ def fold_path(mol, xy, hand, path, score, rigid_double=False, depth=0, stiff=())
                 if any(dist(cand[m], xy[m]) > 1e-6 for m in hand):
                     continue
                 s_ = score(cand)
-                if s_ < best - 1e-6:
+                if s_ < best - 1e-6 and kept(cand):
                     best, xy, improved = s_, cand, True
         if not improved:
             break
@@ -1423,7 +1473,7 @@ def _spec_key(spec):
     """The input as the search reads it: its panels and molecules (hand coordinates and all), and the layout settings
     the drawing's retries change are left out on purpose (they keep the chosen ways)."""
     import hashlib
-    return hashlib.sha1(repr((spec.get('name'), spec['panels'], sorted(
+    return hashlib.sha1(repr((spec.get('name'), spec.get('drawing'), spec.get('style'), spec['panels'], sorted(
         (k, sorted((kk, repr(vv)) for kk, vv in v.items())) for k, v in spec['species_by_id'].items()))).encode()).hexdigest()
 
 
@@ -1439,13 +1489,20 @@ class Layout(object):
         self.whole = set(whole)         # panels turned as one piece once placed (turn_whole), not molecule by molecule
         self.orient_used = False
         self.panel_est = {}             # panel -> settle's estimate where the molecules end (settle._whole, no orientation term)
-        self.plus_text = set()          # (panel, text index) of a free "+" text the layout draws as a plus pair
+        self.free_pairs = {}            # panel -> [(text index, left, right)]: free "+" texts drawn as plus pairs (arrange)
         self.text_over = {}             # (panel, text index) -> the text as align_hand turned its "xy" into "near"
         self.poly_frames = {}           # panel -> {index of a polymer frame in its boxes: SRU brackets (x1, y1, x2, y2)}
         self.unhanded = set()           # molecules whose hand coordinates align_hand set aside
         self.reshaped = set()           # molecules whose hand coordinates own_shape_if_better set aside
         self.deviant = set()            # molecules drawn turned against the earlier panels all the same (earlier skips them)
         self.mol = {sid: Mol(s) for sid, s in self.sp.items()}
+        same = ['%s: atoms %d and %d are bonded but their "xy" are one point; give them places about one bond apart'
+                % (sid, mol.map[i], mol.map[j]) for sid, mol in self.mol.items() for i, j in sorted(map(sorted, mol.order))
+                if mol.map[i] in self.sp[sid]['xy'] and mol.map[j] in self.sp[sid]['xy']
+                and dist(self.sp[sid]['xy'][mol.map[i]], self.sp[sid]['xy'][mol.map[j]]) < HAND_SAME_POINT]
+        if same:                        # no bond direction to start from: an input error, before any is measured
+            from specutil import SpecError
+            raise SpecError(same)
         self.xy = {}                    # sid -> {map: (x, y)} in its panel's frame
         self.chain = {}                 # sid -> main chain maps
         self.kept_centers = {}          # sid -> four-bond atoms derive kept as they stood in the previous panel
@@ -1689,16 +1746,18 @@ class Layout(object):
             return (x - 0.15 - w, y - h / 2, x - 0.15, y + h / 2)
         # a +1 or -1 charge drawn without a circle: the drawing writes its sign at the end of the label's line, past the H
         # of an HnX label, or across from stacked H (about 4 pt and a small gap)
-        sign = SIGN_ROOM if (kind == 'atom' and abs(a['charge']) == 1 and not specutil._is_monatomic_ion(self.sp[sid], a)
-                             and not a.get('radical') and not self.spec.get('drawing', {}).get('charge_circles', True)) else 0.0
-        if kind == 'atom' and a['charge'] and specutil._is_monatomic_ion(self.sp[sid], a):
+        circled, ion = specutil.charge_display(self.spec, self.sp[sid], a)
+        sign = SIGN_ROOM if kind == 'atom' and a['charge'] and not (circled or ion) else 0.0
+        if ion and specutil._is_monatomic_ion(self.sp[sid], a):
             # A free ion can put its superscript on either side of the element.
             q = abs(int(a['charge']))
             sign = SIGN_ROOM - 0.75 * text_width('+', size, self.style['bond_length_pt']) \
                 + 0.75 * text_width(('%d' % q if q > 1 else '') + '+', size, self.style['bond_length_pt'])
             if '.' in self.sp[sid]['smiles']:  # another fragment shares this species
                 return (x - first / 2 - sign, y - h / 2 - 0.05, x - first / 2 + w + sign, y + h / 2 + 0.05)
-        drawn = [xy[mol.map[j]] for j in mol.adj[mol.idx[m]] if not mol.atoms[j].get('hidden_h')]
+        # A trial move may collapse a bond before the candidate is rejected.
+        drawn = [xy[mol.map[j]] for j in mol.adj[mol.idx[m]]
+                 if not mol.atoms[j].get('hidden_h') and dist(xy[mol.map[j]], (x, y)) > 0]
         if kind == 'atom' and a['symbol'] != 'H' and len(drawn) >= 2 and re.match(r'^H\d*%s$' % re.escape(a['symbol']), plain) \
                 and abs(sum((p[1] - y) / dist(p, (x, y)) for p in drawn)) \
                 > abs(sum((p[0] - x) / dist(p, (x, y)) for p in drawn)) * math.tan(math.radians(70)):
@@ -1756,10 +1815,10 @@ class Layout(object):
         import settle
         from check_rules import HEAD_BESIDE_DEG
         mol = self.mol[sid]
-        # the head's atom: an atom end, or the receiver of a forming bond (its own fields, specutil.order_forming_ends);
-        # the middle of a gap (a fishhook pair, a pair from a third atom) is no atom's lane
-        heads = {t['atom'] for ar in self.panels[self.pidx[self.sp[sid]['panel']]]['arrows'] for t in (ar['to'],)
-                 if t['sid'] == sid and t.get('atom2') is None and t['atom'] in mol.idx and (not t.get('members') or t['receiver'])}
+        import specutil
+        heads = {end[0][1] for ar in self.panels[self.pidx[self.sp[sid]['panel']]]['arrows']
+                 for _, end in [specutil.arrow_chord(ar)]
+                 if len(end) == 1 and end[0][0] == sid and end[0][1] in mol.idx}
         if not heads:
             return 0.0
         had, was = sid in self.xy, self.xy.get(sid)
@@ -1772,7 +1831,6 @@ class Layout(object):
                 self.xy[sid] = was
             else:
                 del self.xy[sid]
-        circled = self.spec.get('drawing', {}).get('charge_circles', True)
         grow = settle.CIRCLE_OFF + settle.CIRCLE_HALF
 
         def box_gap(p, b, pad):
@@ -1795,7 +1853,7 @@ class Layout(object):
             for k in range(mol.n):
                 km = mol.map[k]
                 if km != m and km in boxes:
-                    pad = grow if circled and abs(mol.atoms[k]['charge']) == 1 else 0.0
+                    pad = grow if specutil.charge_display(self.spec, self.sp[sid], mol.atoms[k])[0] else 0.0
                     obstacles.append(lambda p, b=boxes[km], pad=pad: box_gap(p, b, pad))
             for e in mol.order:
                 if i not in e:
@@ -2509,6 +2567,12 @@ class Layout(object):
             kept = [m for m in common if m not in reacting]
             return self.keep_ez(sid, self.keep_sides(sid, rmol, self.refit(sid, {m: ref[m] for m in (kept if len(kept) >= 2 else common)})))
         return self.keep_ez(sid, self.keep_sides(sid, rmol, pos))
+
+    def ez_kept(self, sid, new, old=None):
+        """Whether places new ({map: (x, y)}) of species sid draw every E/Z the input specifies that old (by default
+        where it stands) draws as specified: a change may mend a double bond (ez_wrong), never turn one."""
+        mol = self.mol[sid]
+        return ez_wrong(mol, new, True) <= ez_wrong(mol, self.xy[sid] if old is None else old, True)
 
     def keep_ez(self, sid, pos):
         """A double bond whose E/Z the inherited places got wrong (one formed where a single bond stood): the smaller side
@@ -3347,7 +3411,8 @@ class Layout(object):
                         continue
                     bonds = [(o, self.mol[o].map[a], self.mol[o].map[b]) for o in panel for a, b in (tuple(e) for e in self.mol[o].order)]
                     if any(cross(c, new[m], self.xy[o][a], self.xy[o][b]) for o, a, b in bonds
-                           if a in self.xy[o] and b in self.xy[o] and not (o == sid and root in (a, b))):
+                           if a in self.xy[o] and b in self.xy[o] and not (o == sid and root in (a, b))) \
+                            or not self.ez_kept(sid, new):         # the H of a double bond keeps its side
                         continue
                     before = lr.panel_cost(self, pid)
                     self.xy[sid] = new
@@ -3598,9 +3663,9 @@ class Layout(object):
                         return out
                     stiff = {i for i in range(mol.n) if len(mol.adj[i]) > 3}
                     new = fold_path(mol, zig, (), path, lambda xy: score(xy) + near(xy) + problems(xy), depth=3, stiff=stiff) or zig
-                    # kept when its own letters stand no closer and its dotted line crosses none of its bonds (settle
-                    # then moves the other molecules round it)
-                    if self.letter_shortfall(sid, new) <= self.letter_shortfall(sid, was) + 1e-9 and not any(
+                    # kept when it keeps the E/Z the input specifies, its own letters stand no closer and its dotted
+                    # line crosses none of its bonds (settle then moves the other molecules round it)
+                    if self.ez_kept(sid, new) and self.letter_shortfall(sid, new) <= self.letter_shortfall(sid, was) + 1e-9 and not any(
                             crossed(new[a['atom']], new[b['atom']], new[mol.map[i]], new[mol.map[j]])
                             for i, j in map(tuple, mol.order) if not {mol.map[i], mol.map[j]} & {a['atom'], b['atom']}):
                         self.xy[sid] = new
@@ -3787,7 +3852,7 @@ class Layout(object):
         centre = self.panel_points(pid)
         centre = (sum(q[0] for q, _ in centre) / len(centre), sum(q[1] for q, _ in centre) / len(centre)) if centre else None
         for ti, t in enumerate(p['texts']):
-            if (pid, ti) in self.plus_text:
+            if any(k == ti for k, _, _ in self.free_pairs.get(pid, ())):
                 continue
             t = self.text_over.get((pid, ti), t)
             # placed by the rule (outward, TEXT_NEAR_GAP, folded, aligned toward the atom): a "near" name
@@ -3896,14 +3961,12 @@ class Layout(object):
 
     def arrow_lines(self, pid):
         """[(start, end)] of the panel's curved arrows between two molecules: from the middle of the atoms it leaves to
-        the middle of those it reaches (to the atom that receives a pair making a new bond to the atom it leaves, as
-        settle reads the arrow)."""
+        the middle of those it reaches (to the atom that receives a pair making a new bond to the atom it leaves, the
+        end specutil.order_forming_ends marks "receiver", as settle reads the arrow; a fishhook's to the middle)."""
+        import specutil
         out = []
         for ar in self.panels[self.pidx[pid]]['arrows']:
-            ends = [[(r['sid'], m) for r in (e.get('members') or [e]) for m in (r['atom'], r.get('atom2')) if m is not None]
-                    for e in (ar['from'], ar['to'])]
-            if ar['to'].get('members') and len(set(ends[1]) - set(ends[0])) == 1:
-                ends[1] = sorted(set(ends[1]) - set(ends[0]))
+            ends = specutil.arrow_chord(ar)
             if len({s for s, _ in ends[0] + ends[1]}) < 2 or any(s not in self.xy or m not in self.xy[s] for s, m in ends[0] + ends[1]):
                 continue
             pa, pb = ([sum(self.xy[s][m][k] for s, m in e) / len(e) for k in (0, 1)] for e in ends)
@@ -3989,7 +4052,7 @@ class Layout(object):
         """The species pairs of a panel's plus, each as (left, right): as written ("a + b"), or the other way round
         where the second already stands left of the first at a height the first reaches."""
         out = []
-        for a, b in p.get('plus', []):
+        for a, b in list(p.get('plus', [])) + [[a, b] for _, a, b in self.free_pairs.get(p['id'], ())]:
             sa, sb = '%s.%s' % (p['id'], a), '%s.%s' % (p['id'], b)
             ba, bb = self.bbox([sa]), self.bbox([sb])
             level = bb[1] <= ba[3] and bb[3] >= ba[1]
@@ -4309,9 +4372,7 @@ class Layout(object):
         size = self.style['font_size_pt']
         pboxes, ptexts = {}, {}
         for p in self.panels:
-            for ti, a, b in self.free_plus(p):
-                self.plus_text.add((p['id'], ti))
-                p['plus'] = list(p.get('plus', [])) + [[a, b]]
+            self.free_pairs[p['id']] = self.free_plus(p)     # found anew where the species stand; the input stays as given
             self.plus_room(p)
             self.name_room(p)
             self.poly_frames[p['id']] = {bi: self.polymer_frame(b) for bi, b in enumerate(p['boxes']) if b.get('polymer')}

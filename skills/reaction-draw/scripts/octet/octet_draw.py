@@ -741,7 +741,13 @@ def build_job(resolved, options=None):
                 kind, rs = e.get('kind'), e.get('refs') or []
                 if kind not in ('atom', 'bond', 'gap') or len(rs) != (1 if kind == 'atom' else 2) or any(r not in index for r in rs):
                     raise OctetError('curved arrow %s: bad %s %r' % (c.get('id'), what, e))
-                return {'kind': kind, 'atoms': [index[r] for r in rs]}
+                result = {'kind': kind, 'atoms': [index[r] for r in rs]}
+                if kind == 'gap' and what == 'end':
+                    from specutil import gap_receiver
+                    ref = gap_receiver(c)
+                    if ref is not None:
+                        result['receiver'] = index[ref]
+                return result
             curved.append({'id': str(c.get('id') or 'C%d' % (len(curved) + 1)), 'src': end(c['from'], 'start'), 'snk': end(c['to'], 'end'),
                            'electrons': int(c.get('electrons', 2)), **({'bend': float(c['bend'])} if c.get('bend') is not None else {})})
     straight_names, arrow_groups = [], []
@@ -1010,7 +1016,6 @@ class _Session:
         except OSError:
             line = ''
         if not line:
-            self.close()
             self.err.seek(0)
             raise OctetError('browser step failed (exit %s): %s' % (self.proc.poll(), self.err.read().strip()[-3000:]))
         status = json.loads(line)
@@ -1024,6 +1029,10 @@ class _Session:
             self.proc.wait(timeout=60)
         except (OSError, subprocess.TimeoutExpired):
             self.proc.kill()
+            self.proc.wait()
+        finally:
+            self.proc.stdout.close()
+            self.err.close()
 
 
 _IDLE, _IDLE_LOCK = {}, threading.Lock()      # (browser_cmd, browser) -> sessions free for the next job
@@ -1035,7 +1044,11 @@ def _ask(browser_cmd, browser, request):
     with _IDLE_LOCK:
         session = _IDLE.get(key, []).pop() if _IDLE.get(key) else None
     session = session or _Session(browser_cmd, browser)
-    status = session.ask(request)          # a failed session is closed and not kept
+    try:
+        status = session.ask(request)
+    except BaseException:
+        session.close()
+        raise
     with _IDLE_LOCK:
         _IDLE.setdefault(key, []).append(session)
     return status

@@ -1,0 +1,184 @@
+"""Test that the layout keeps the input's geometry: the E/Z the SMILES specifies survives the folds toward an
+intramolecular hydrogen bond (the shortest case and twenty chains H-O-(CH2)a-CH=CH-(CH2)b-O-, E and Z) and the
+repair moves; bonded atoms given one point are an input error; a free "+" stays one pair however often the same
+input is laid out; and a pair of fishhooks aims at the middle of the bond they form, a pair at its receiving atom.
+
+Usage: python tests/test_geometry.py
+"""
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills' / 'reaction-draw' / 'scripts'))
+import layout  # noqa: E402
+import layout_repair  # noqa: E402
+import settle  # noqa: E402
+import specutil  # noqa: E402
+import stereochemistry  # noqa: E402
+
+CHAINS = [(1, 1), (2, 1), (2, 2), (3, 2), (3, 3), (4, 3), (4, 4), (1, 3), (2, 4), (5, 2)]
+
+
+def load(data):
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / 'spec.json'
+        path.write_text(json.dumps(dict(data, format=2)), encoding='utf-8')
+        return specutil.load_spec(path)
+
+
+def one(smiles, hbonds=(), **species):
+    return {'name': 'geometry', 'panels': [{'id': 'P', 'species': [dict(species, id='m', smiles=smiles)],
+                                             'arrows': [], 'hbonds': [list(h) for h in hbonds]}]}
+
+
+def chain(a, b, z):
+    """H-O-(CH2)a-CH=CH-(CH2)b-O- with its double bond, the hydrogen bond and the E/Z the SMILES writes."""
+    parts, n = ['[H:1][O:2]'] + ['[CH2:%d]' % k for k in range(3, 3 + a)], 3 + a
+    parts += ['/[CH:%d]=[CH:%d]%s' % (n, n + 1, '\\' if z else '/')] + ['[CH2:%d]' % k for k in range(n + 2, n + 2 + b)]
+    end = n + 2 + b
+    return ''.join(parts) + '[O-:%d]' % end, (n, n + 1), ('m:1', 'm:%d' % end), 'Z' if z else 'E'
+
+
+def drawn_ez(smiles, pair, hbond):
+    """The CIP label the SMILES gives the bond, and the one read off the resolved figure's coordinates alone."""
+    (_, want), _, _ = stereochemistry.expected('P.m', smiles)
+    resolved = specutil.resolve(load(one(smiles, [hbond])))
+    atoms = {a['ref']: a for p in resolved['panels'] for a in p['atoms'] if a.get('kind') != 'center'}
+    bonds = [b for p in resolved['panels'] for b in p['bonds']]
+    key = tuple(sorted('P.m:%d' % k for k in pair))
+    _, got = stereochemistry.perceived(atoms, bonds)
+    assert not stereochemistry.compare(resolved, atoms, bonds, 'test'), smiles
+    return want[key], got.get(key)
+
+
+def test_hbond_chains():
+    cases = [('[H:1][O:2]/[CH:3]=[CH:4]/[O-:5]', (3, 4), ('m:1', 'm:5'), 'E')]
+    cases += [chain(a, b, z) for a, b in CHAINS for z in (False, True)]
+    for smiles, pair, hbond, label in cases:
+        assert drawn_ez(smiles, pair, hbond) == (label, label), smiles
+    return len(cases)
+
+
+def test_fold_guard():
+    """fold_path keeps the E bond of the shortest case even when only turning it Z brings the H to its acceptor."""
+    spec = load(one('[H:1][O:2]/[CH:3]=[CH:4]/[O-:5]'))
+    mol = layout.Mol(spec['species_by_id']['P.m'])
+    xy = {mol.map[i]: p for i, p in layout.zigzag(mol)[0].items()}
+    path = [0, 1, 2, 3, 4]                  # H ... O-, the atoms between the hydrogen bond's ends
+    assert not layout.ez_wrong(mol, xy, True)
+    span = lambda q: layout.dist(q[1], q[5])
+    kept = layout.fold_path(mol, xy, (), path, span, depth=3)
+    assert kept is None or not layout.ez_wrong(mol, kept, True)
+    real, layout.ez_wrong = layout.ez_wrong, lambda *a, **k: set()
+    try:
+        free = layout.fold_path(mol, xy, (), path, span, depth=3)
+    finally:
+        layout.ez_wrong = real
+    assert free is not None and layout.ez_wrong(mol, free, True), 'without the check the fold turns the bond'
+    flat = dict(xy)
+    flat[4] = xy[3]
+    assert layout.ez_wrong(mol, flat, True) == {frozenset((2, 3))}, 'a zero-length double bond draws no E/Z'
+
+
+def test_repair_guard():
+    """layout_repair accepts a move that keeps the E/Z and refuses one that turns it (a branch mirrored over C3=C4)."""
+    spec = load(one('[CH3:1]/[CH:2]=[CH:3]/[CH2:4][OH:5]'))
+    lay = layout.Layout(spec)
+    mol = lay.mol['P.m']
+    lay.xy = {'P.m': {mol.map[i]: p for i, p in layout.zigzag(mol)[0].items()}}
+    xy = lay.xy['P.m']
+    original = {'P.m': dict(xy)}
+    axis = layout.ang(xy[3][0] - xy[2][0], xy[3][1] - xy[2][1])
+    turned = layout_repair._turn(xy, 3, {4, 5}, 0, mirror=True, axis=axis)
+    tilted = layout_repair._turn(xy, 4, {5}, 20)
+    assert layout.ez_wrong(mol, turned, True) and not layout.ez_wrong(mol, tilted, True)
+    assert layout_repair._allowed(lay, 'P.m', tilted, original)
+    assert not layout_repair._allowed(lay, 'P.m', turned, original)
+    assert not layout_repair._hand_shape_kept(lay, 'P.m', turned, original)
+    assert lay.ez_kept('P.m', xy, turned), 'a move may mend a bond'
+
+
+def test_same_point():
+    for ts in (True, False):
+        data = one('[CH3:1][NH:2][CH3:3]', xy={'1': [0, 0], '2': [0, 0], '3': [1, 0]}, ts=ts)
+        try:
+            specutil.resolve(load(data))
+        except specutil.SpecError as e:
+            assert e.problems == ['P.m: atoms 1 and 2 are bonded but their "xy" are one point; '
+                                  'give them places about one bond apart'], e.problems
+        else:
+            raise AssertionError('bonded atoms at one point laid out')
+
+
+def test_free_plus():
+    """A "+" text between Na+ and Cl- is one plus pair each time the same loaded input is laid out (also after
+    another figure, and on arrange again), and the input's own plus list stays as written."""
+    ions = {'name': 'plus', 'panels': [{'id': 'P', 'arrows': [], 'texts': [{'text': '+', 'xy': [2, 0]}], 'species': [
+        {'id': 'na', 'smiles': '[Na+:1]', 'xy': {'1': [0, 0]}}, {'id': 'cl', 'smiles': '[Cl-:1]', 'xy': {'1': [4, 0]}}]}]}
+    spec, other = load(ions), load(one('[CH3:1][OH:2]'))
+    plus = lambda out: [(t['text'], round(t['x'], 6), round(t['y'], 6)) for t in out['panels']['P']['texts']]
+    first = plus(layout.compute(spec))
+    assert len(first) == 1 and first[0][0] == '+'
+    layout.compute(other)
+    for _ in range(2):
+        assert plus(layout.compute(spec)) == first
+    assert spec['panels'][0]['plus'] == []
+    lay = layout.Layout(spec)
+    lay.run()
+    assert plus(lay.arrange()) == first
+
+
+def test_salt_and_radical():
+    # Retrying a chain without the temporary hydrogen-bond ring keeps the ion and the specified E/Z.
+    salt = one('[H:1][O:2]/[CH:3]=[CH:4]/[O-:5].[Na+:6]', [('m:1', 'm:5')], rotate=1)
+    lay = layout.Layout(specutil.prepare(load(salt)))
+    lay.run()
+    assert set(lay.xy['P.m']) == set(range(1, 7))
+    assert not layout.ez_wrong(lay.mol['P.m'], lay.xy['P.m'], True)
+    lay = layout.Layout(specutil.prepare(load(one('[CH3:1][NH2+:2]'))))
+    lay.run()
+    panel = settle.Panel(lay, 'P', list(lay.xy), lay.contacts('P'))
+    assert not panel.extras and len(panel.signs) == 1
+    sid, m, nbrs, width = panel.signs[0]
+    assert (sid, m, nbrs) == ('P.m', 2, [1]) and 0 < width < settle.SIGN_W * panel.height
+
+
+def arrow_ends(species, arrows):
+    spec = load({'name': 'hooks', 'panels': [{'id': 'P', 'species': species, 'arrows': arrows}]})
+    results = []
+    for data in (spec, specutil.prepare(spec)):
+        lay = layout.Layout(data)
+        lay.run()
+        panel = settle.Panel(lay, 'P', list(lay.xy), lay.contacts('P'))
+        chords = [(sorted(a), sorted(b)) for a, b in panel.chords]
+        results.append((chords, [tuple(round(c, 6) for c in end) for _, end in lay.arrow_lines('P')]))
+    assert results[0] == results[1], results
+    return results[0][1]
+
+
+def test_arrow_lines():
+    """Two fishhooks forming the bond between atoms at x = 0 and 2 both aim at x = 1; a pair at its receiver."""
+    hooks = arrow_ends([{'id': 'a', 'smiles': '[Br:1]', 'xy': {'1': [0, 0]}}, {'id': 'b', 'smiles': '[Br:2]', 'xy': {'2': [2, 0]}}],
+                       [{'id': 'A1', 'from': 'a:1', 'to': ['a:1', 'b:2'], 'electrons': 1},
+                        {'id': 'A2', 'from': 'b:2', 'to': ['a:1', 'b:2'], 'electrons': 1}])
+    assert hooks == [(1.0, 0.0), (1.0, 0.0)], hooks
+    pair = arrow_ends([{'id': 'a', 'smiles': '[OH-:1]', 'xy': {'1': [0, 0]}}, {'id': 'b', 'smiles': '[CH3+:2]', 'xy': {'2': [2, 0]}}],
+                      [{'id': 'A1', 'from': 'a:1', 'to': ['a:1', 'b:2']}])
+    assert pair == [(2.0, 0.0)], pair
+
+
+def main():
+    n = test_hbond_chains()
+    test_fold_guard()
+    test_repair_guard()
+    test_same_point()
+    test_free_plus()
+    test_salt_and_radical()
+    test_arrow_lines()
+    print('geometry: %d E/Z cases, fold and repair checks, one-point bonds, free plus, salt, radical sign, arrow ends' % n)
+
+
+if __name__ == '__main__':
+    main()

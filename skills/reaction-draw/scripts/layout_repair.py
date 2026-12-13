@@ -370,17 +370,22 @@ def _shifted_costs(lay, pid, gap, sid, places):
 
 
 def _allowed(lay, sid, xy, original):
-    return all(layout.dist(xy[m], original[sid][m]) <= HAND_LIMIT + 1e-8 for m in lay.sp[sid]['xy'])
+    """Every hand atom within HAND_LIMIT of where it stood, and every E/Z the input specifies that the molecule drew
+    as specified still so drawn (Layout.ez_kept)."""
+    return all(layout.dist(xy[m], original[sid][m]) <= HAND_LIMIT + 1e-8 for m in lay.sp[sid]['xy']) \
+        and lay.ez_kept(sid, xy, original[sid])
 
 
 def _hand_shape_kept(lay, sid, xy, original):
     """Hand coordinates that fix only part of a molecule keep their own shape (turned and shifted, not mirrored,
     within HAND_LIMIT), not their place against the atoms the layout placed: the layout already sets that place.  A
-    molecule placed wholly by hand, or by hand at a single atom, keeps every hand atom within HAND_LIMIT (_allowed)."""
+    molecule placed wholly by hand, or by hand at a single atom, keeps every hand atom within HAND_LIMIT (_allowed).
+    Either way the E/Z the input specifies stays as drawn (Layout.ez_kept)."""
     hand = [m for m in lay.sp[sid]['xy'] if m in xy]
     if len(hand) < 2 or len(hand) == len(xy):
         return _allowed(lay, sid, xy, original)
-    return _fit({m: original[sid][m] for m in hand}, {m: xy[m] for m in hand})[1] <= HAND_LIMIT + 1e-8
+    return _fit({m: original[sid][m] for m in hand}, {m: xy[m] for m in hand})[1] <= HAND_LIMIT + 1e-8 \
+        and lay.ez_kept(sid, xy, original[sid])
 
 
 def _turn(xy, root, side, deg, mirror=False, axis=0.0):
@@ -434,30 +439,11 @@ def _unit_rings(mol, xy):
     return out
 
 
-def _ez_sides(mol, xy, bonds):
-    """For each double bond (a, b): whether the first other neighbor of a and that of b stand on the same side of it
-    (None when either end has no other neighbor or one stands on its line)."""
-    out = []
-    for a, b in bonds:
-        na, nb = [j for j in mol.adj[a] if j != b], [j for j in mol.adj[b] if j != a]
-        if not na or not nb:
-            out.append(None)
-            continue
-        (ax, ay), (bx, by) = xy[mol.map[a]], xy[mol.map[b]]
-        side = lambda j: (bx - ax) * (xy[mol.map[j]][1] - ay) - (by - ay) * (xy[mol.map[j]][0] - ax)
-        s1, s2 = side(na[0]), side(nb[0])
-        out.append(None if abs(s1) < 1e-6 or abs(s2) < 1e-6 else (s1 > 0) == (s2 > 0))
-    return out
-
-
 def _alternatives(lay, sid, roots):
     """The branch moves of _branch_moves that keep the E/Z of the double bonds the SMILES specifies (a swap or the
-    standard slots at an end of C=N would turn its E into Z)."""
-    mol = lay.mol[sid]
-    ez = [tuple(e) for e in layout._stereo_wanted(mol) if e not in mol.ring_bonds]
-    was = _ez_sides(mol, lay.xy[sid], ez)
+    standard slots at an end of C=N would turn its E into Z), checked against the input (Layout.ez_kept)."""
     for out, reason in _branch_moves(lay, sid, roots):
-        if _ez_sides(mol, out, ez) == was:
+        if lay.ez_kept(sid, out):
             yield out, reason
 
 

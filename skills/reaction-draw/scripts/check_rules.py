@@ -1349,10 +1349,8 @@ def _reach(f, pt, ref):
 
 def _receiver(c):
     """The atom that receives the electron pair of a bond-forming arrow: the atom of its gap that is not in its source."""
-    if c['electrons'] != 2 or c['to']['kind'] != 'gap':
-        return None
-    left = [r for r in c['to']['refs'] if r not in c['from']['refs']]
-    return left[0] if len(left) == 1 else None
+    from specutil import gap_receiver
+    return gap_receiver(c)
 
 
 def _nearest_end(f, p, kind):

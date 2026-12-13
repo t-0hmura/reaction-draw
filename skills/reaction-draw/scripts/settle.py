@@ -17,7 +17,7 @@ short of the IUPAC span; 100 per bond reacting atoms stand beyond reach of each 
 hydrogen-bonded atoms stand beyond their contact distance; and, for the moves priced, the letters' collisions
 (layout_repair.panel_cost) and the texts placed after settle (_text_cost).
 
-A panel named in CHOICE also gets its other settled layouts (_candidates), which draw_figure.first_layout scores when
+A panel with a requested rank also gets its other settled layouts (_candidates), which draw_figure.first_layout scores when
 the drawing of the best one fails.
 """
 
@@ -40,7 +40,7 @@ ARROW_BAND = 0.25       # a dotted line, or a third molecule's bond or label, th
                         # arrow meets the arrow's bulge
 HEAD_BOND_FROM = 0.15   # the other bonds of an atom an arrow between molecules reaches block it from this far out (bonds)
 HEAD_BAND = 0.1         # ... when its arc runs this near (bonds): a head that comes in along one of them covers it
-# a charge of two or more on a labelled atom (the 2+ of a metal), written as text where Octet's signSpot puts it: up
+# a charge on a labelled atom (a metal's 2+ or a radical's +), written as text where Octet's signSpot puts it: up
 # right of the symbol, else up left, when 30 degrees or more off every bond, else out in the widest gap between them;
 # its size and offsets against the cap height (measured on metal_1: 8.1 x 5.0 pt beside a 6.95 pt Zn)
 SIGN_W, SIGN_H = 1.17, 0.72   # the sign's box (cap heights)
@@ -79,11 +79,6 @@ AXIAL = np.array([(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)])
 PAIR_SEAT_TIE_DEG = 15.0    # a reacting pair's seat on the narrow side of the bond its hook comes back onto counts this many
                             # degrees farther from what it attacks (adapter.ts narrowSide)
                             # the seats a circle can own: on a diagonal it stands too far from its letter (adapter.ts)
-PAIR_EXTRA = {}             # {frozenset of two species ids: bonds}: white these two molecules need beyond SPECIES_GAP,
-                            # where the drawing found them closer than settle's estimate of their letters
-                            # (draw_figure.first_layout sets it)
-CHOICE = {}                 # {panel id: rank}: which settled layout to keep, 0 the best; a panel named here also gets its
-                            # other candidates listed in lay.settle_found (specutil.resolve_candidates sets it)
 _SETTLED = collections.OrderedDict()
 _FOUND = collections.OrderedDict()     # settle's distinct layouts per panel input, for the ranks draw_figure.first_layout asks     # the result per panel input: retries lay out the same panels again
 
@@ -254,30 +249,26 @@ class Panel(object):
         self.pair_ends = {(f['sid'], f['atom']): [(r['sid'], m) for r in lr._ends(ar['to']) for m in (r['atom'], r.get('atom2'))
                                                   if m is not None and r['sid'] in sids]
                           for ar in panel_spec['arrows'] for f in (ar['from'],) if (f['sid'], f['atom']) in self.pair_aims}
-        circled = lay.spec.get('drawing', {}).get('charge_circles', True)
-        self.extras = []
+        self.extra_gap = lay.spec.get('_extra', {})
+        self.extras, self.signs = [], []
         for sid in sids:
             mol = lay.mol[sid]
             for i, a in enumerate(mol.atoms):
-                if circled and abs(a['charge']) == 1 and mol.labeled(i):
+                if not a['charge'] or not mol.labeled(i):
+                    continue
+                circled, text = specutil.charge_display(lay.spec, lay.sp[sid], a)
+                if circled:
                     self.extras.append((sid, mol.map[i], CIRCLE_HALF, CIRCLE_OFF, aims.get((sid, mol.map[i])) or None))
-        # the text signs of charges of two or more on labelled atoms with bonds: (sid, map, maps of its bonded atoms)
-        self.signs = [(sid, lay.mol[sid].map[i], [lay.mol[sid].map[j] for j in lay.mol[sid].adj[i]])
-                      for sid in sids for i, a in enumerate(lay.mol[sid].atoms)
-                      if abs(a['charge']) >= 2 and lay.mol[sid].labeled(i) and lay.mol[sid].adj[i]]
+                elif text and mol.adj[i]:
+                    width = SIGN_W * self.height
+                    if abs(a['charge']) == 1:
+                        width = 0.75 * layout.text_width('+' if a['charge'] > 0 else '-', lay.style['font_size_pt'],
+                                                         lay.style['bond_length_pt'])
+                    self.signs.append((sid, mol.map[i], [mol.map[j] for j in mol.adj[i]], width))
         self.hb = [(a['sid'], a['atom'], b['sid'], b['atom']) for a, b in lay.panels[lay.pidx[pid]]['hbonds']]
         self.hb_pairs = {frozenset(((sa, ma), (sb, mb))) for sa, ma, sb, mb in self.hb if sa != sb}
         # curved arrows as the chords between their ends: a dotted line across one is a crossing
-        self.chords = []
-        for ar in lay.panels[lay.pidx[pid]]['arrows']:
-            ends = []
-            for e in (ar['from'], ar['to']):
-                ends.append([(r['sid'], m) for r in lr._ends(e) for m in (r['atom'], r.get('atom2')) if m is not None])
-            # a pair that makes a new bond to the atom it leaves: the head reaches the atom that receives it (adapter.ts
-            # routeArrows, "to-atom"), not the middle of the gap
-            if ar['to'].get('members') and len(set(ends[1]) - set(ends[0])) == 1:
-                ends[1] = sorted(set(ends[1]) - set(ends[0]))
-            self.chords.append(tuple(ends))
+        self.chords = [specutil.arrow_chord(ar) for ar in panel_spec['arrows']]
         # molecules placed by the layout (not by hand) that stand in an earlier panel: (sid, maps of the atoms a reaction
         # step left as they were, those atoms there centred (n, 2), whether the atoms lie almost on one line)
         self.orient = []
@@ -326,8 +317,8 @@ class Panel(object):
     def _sign_boxes(self, pts, refs):
         """[(atom index, (R, 4) box)]: where each text sign of self.signs falls in each row (SIGN_W ...)."""
         h, out = self.height, []
-        w, t = SIGN_W * h, SIGN_H * h
-        for sid, m, nbrs in self.signs:
+        t = SIGN_H * h
+        for sid, m, nbrs, w in self.signs:
             if (sid, m) not in refs:
                 continue
             X = pts[:, refs[(sid, m)]]
@@ -761,7 +752,7 @@ class Panel(object):
     def _gap(self, present, pts, boxes):
         """Sum over pairs of molecules of how far the white between their closest ink falls short of SPECIES_GAP
         (bonds): what check_rules.det_species_gap measures, the two ends of a hydrogen bond between them exempt.  A
-        pair of molecules in PAIR_EXTRA asks for that much more."""
+        pair of molecules in extra gap asks for that much more."""
         R, g = len(pts), layout.SPECIES_GAP
         shapes = []
         arrays, exempts, atoms = self._gap_arrays(present)
@@ -788,7 +779,7 @@ class Panel(object):
                 A, B = shapes[x], shapes[y]
                 if not A.shape[1] or not B.shape[1]:
                     continue
-                g = need + PAIR_EXTRA.get(frozenset((present[x], present[y])), 0.0)
+                g = need + self.extra_gap.get(frozenset((present[x], present[y])), 0.0)
                 lo, hi = A[..., :2].min(1), A[..., 2:].max(1)
                 lo2, hi2 = B[..., :2].min(1), B[..., 2:].max(1)
                 near = np.nonzero(((lo - g < hi2) & (lo2 - g < hi)).all(axis=1))[0]
@@ -872,9 +863,9 @@ def _moves(lay, pid, sids, seats_now):
     for sid in sids[1:]:
         if lay.sp[sid]['xy']:
             # a molecule placed by hand keeps its shape and place, but shifts whole when it was drawn too close to
-            # another (PAIR_EXTRA) or stands short of half a bond of white to the rest of the panel
+            # another (extra gap) or stands short of half a bond of white to the rest of the panel
             clear = lay.clear_of_panel(sid, lay.xy[sid], hbond_ends=True)
-            if any(sid in pair for pair in PAIR_EXTRA) or clear is not lay.xy[sid]:
+            if any(sid in pair for pair in lay.spec.get('_extra', {})) or clear is not lay.xy[sid]:
                 moves.extend(({sid: _shift(lay.xy[sid], dg, d)}, 'shift') for dg in range(0, 360, 45) for d in SHIFTS)
                 if clear is not lay.xy[sid]:
                     moves.append(({sid: clear}, 'clear'))
@@ -933,7 +924,7 @@ def _moves(lay, pid, sids, seats_now):
 def _key(lay, pid):
     panel = lay.panels[lay.pidx[pid]]
     sids = ['%s.%s' % (pid, k) for k in panel['species'] if '%s.%s' % (pid, k) in lay.xy]
-    return (lr._seat_key(lay, pid, {}),
+    return (lr._seat_key(lay, pid, {}), lay.spec.get('drawing', {}).get('charge_circles', True),
             tuple((s, tuple(sorted((m, round(x, 6), round(y, 6)) for m, (x, y) in lay.xy[s].items()))) for s in sids))
 
 
@@ -1271,13 +1262,15 @@ def _settle_panel(lay, p, ctx):
         if sids:        # the estimate Layout.run compares: one molecule's letters and its texts
             lay.panel_est[pid] = lr.panel_cost(lay, pid) + _text_cost(lay, pid)
         return
-    base = _key(lay, pid) + (tuple(sorted((tuple(sorted(k)), v) for k, v in PAIR_EXTRA.items() if set(k) <= set(sids))),)
+    extra = lay.spec.get('_extra', {})
+    choice = lay.spec.get('_choice', {})
+    base = _key(lay, pid) + (tuple(sorted((tuple(sorted(k)), v) for k, v in extra.items() if set(k) <= set(sids))),)
     # the orientation term reads the earlier panels' places
     base += ((lay.orient and pid not in lay.orient_off),
              tuple(_sig(lay.xy[r]) for r in (lay.earlier(s) for s in sids) if r) if lay.orient else ())
-    key = (base, CHOICE.get(pid))
-    if key in _SETTLED and (pid not in CHOICE or base in _FOUND):
-        if pid in CHOICE:
+    key = (base, choice.get(pid))
+    if key in _SETTLED and (pid not in choice or base in _FOUND):
+        if pid in choice:
             lay.__dict__.setdefault('settle_found', {})[pid] = _FOUND[base]
         places, note, est, used = _SETTLED[key]
         lay.xy.update({s: dict(xy) for s, xy in places.items()})
@@ -1330,14 +1323,14 @@ def _settle_panel(lay, p, ctx):
     # they would without it
     seat_cache.clear()
     seat_cache.update(cached)
-    if pid in CHOICE:
+    if pid in choice:
         if base not in _FOUND:
             _FOUND[base] = _candidates(lay, pid, sids, panel, seats_now, start, (score, None))
             while len(_FOUND) > 50:
                 _FOUND.popitem(last=False)
         found = _FOUND[base]
         lay.__dict__.setdefault('settle_found', {})[pid] = found
-        rank = min(int(CHOICE[pid]), len(found) - 1)
+        rank = min(int(choice[pid]), len(found) - 1)
         if rank:
             score, places = found[rank]
             lay.xy.update({s: dict(xy) for s, xy in places.items()})

@@ -12,6 +12,7 @@ The spec formats are documented in scripts/README.md, the resolved figure in res
 automatic layout (layout.py).
 """
 import collections
+import copy
 import json
 import math
 import re
@@ -504,6 +505,12 @@ def _separate_partners(spec, path):
         _start_at_hydrogen([panel], drawn)
         panel['species'] = separate
 
+    if not owner:
+        return spec
+    # All fragments must have owners before references in earlier or later panels are resolved.
+    for panel, normalized in zip(data['panels'], spec['panels']):
+        pid = normalized['id']
+
         def redirect(text):
             if isinstance(text, list):
                 return [redirect(x) for x in text]
@@ -512,7 +519,10 @@ def _separate_partners(spec, path):
                 return text
             sid = (match['panel'] or pid) + '.' + match['species']
             new = owner.get((sid, int(match['a'])))
-            return new.split('.', 1)[1] + ':' + text.split(':', 1)[1] if new else text
+            if not new:
+                return text
+            key = new if match['panel'] else new.split('.', 1)[1]
+            return key + ':' + text.split(':', 1)[1]
         for arrow in panel.get('arrows') or []:
             for k in ('from', 'to'):
                 arrow[k] = redirect(arrow[k])
@@ -522,8 +532,6 @@ def _separate_partners(spec, path):
         for item in panel.get('texts') or []:
             if 'near' in item:
                 item['near'] = redirect(item['near'])
-    if not owner:
-        return spec
     data.pop('numbers', None)
     separated = load_spec_v2(data, path)
     separated['number_of'] = {(owner.get((sid, m), sid), m): text for (sid, m), text in spec['number_of'].items()}
@@ -1227,6 +1235,15 @@ def _is_monatomic_ion(sp, a):
                  and all(a['i'] not in (b['a'], b['b']) for b in sp['graph']['bonds'])))
 
 
+def charge_display(spec, sp, atom):
+    """Return (circled, ion_text) for both the layout estimate and the drawing."""
+    q = atom['charge']
+    if not q or atom['dummy']:
+        return False, False
+    ion = abs(q) >= 2 or _is_monatomic_ion(sp, atom) or bool(atom.get('radical'))
+    return not ion and spec.get('drawing', {}).get('charge_circles', True), ion
+
+
 def atom_kind(sp, a):
     """'abbrev', 'residue', 'cut', 'polymer_end' or 'atom'."""
     if a['dummy']:
@@ -1285,6 +1302,30 @@ def label_text(sp, a, xy):
     return sym + hs
 
 
+def receiver(electrons, source, ends):
+    """Only a pair forming a bond to a single new atom targets that atom."""
+    outside = [r for r in ends if r not in source]
+    return outside[0] if electrons == 2 and len(outside) == 1 else None
+
+
+def arrow_chord(arrow):
+    """Atom references at each end of the line used for layout, also for a loaded, unprepared input."""
+    start, end = ([(r['sid'], m) for r in e.get('members') or [e] for m in (r['atom'], r.get('atom2'))
+                   if m is not None] for e in (arrow['from'], arrow['to']))
+    if 'receiver' in arrow['to']:
+        return start, end[-1:] if arrow['to']['receiver'] else end
+    if arrow['to'].get('members'):
+        target = receiver(arrow.get('electrons', 2), start, end)
+        if target is not None:
+            end = [target]
+    return start, end
+
+
+def gap_receiver(arrow):
+    if arrow['to']['kind'] == 'gap':
+        return receiver(arrow.get('electrons', 2), arrow['from']['refs'], arrow['to']['refs'])
+
+
 def order_forming_ends(spec):
     """Put every forming bond an arrow points to in one order, whichever atom the input wrote first, so that each reader
     finds the atom the arrow reaches in the end's own fields: the one atom of the bond outside the arrow's tail goes last
@@ -1305,16 +1346,18 @@ def order_forming_ends(spec):
                 ms = [m for m in ms if m is not outside[0]] + outside
             else:
                 ms = sorted(ms, key=lambda m: (m['sid'], m['atom']))
-            ar['to'] = dict(ms[-1], members=ms, receiver=ar['electrons'] == 2 and len(outside) == 1)
+            target = receiver(ar['electrons'], tail, [(m['sid'], m['atom']) for m in ms])
+            ar['to'] = dict(ms[-1], members=ms, receiver=target is not None)
 
 
-def resolve(spec):
-    """Spec (a path or the result of load_spec) -> the resolved figure ("resolved/1"), a JSON-ready dict described
-    under "The resolved figure" in the repository's docs/backend.md.  Coordinates are in bond lengths, x right, y down, one frame."""
-    if not isinstance(spec, dict):
-        spec = load_spec(spec)
-    import layout                                     # automatic layout (RDKit); local module next to this file
-    import iupac_features
+class _Prepared(dict):
+    """A private normalized input shared read-only by the candidate generators."""
+
+
+def prepare(spec):
+    if isinstance(spec, _Prepared):
+        return spec
+    spec = _Prepared(copy.deepcopy(spec) if isinstance(spec, dict) else load_spec(spec))
     iupac_features.resolve_new_bond_heads(spec)
     order_forming_ends(spec)
     problems = [problem for panel in spec['panels']
@@ -1323,29 +1366,26 @@ def resolve(spec):
     if problems:
         raise SpecError(problems)
     iupac_features.prepare_hydrogens(spec)
-    lay = layout.compute(spec)
-    return _assemble(spec, lay)
+    return spec
+
+
+def resolve(spec):
+    """Resolve a path or a loaded spec in bond lengths with x right and y down."""
+    import layout
+    spec = prepare(spec)
+    return _assemble(spec, layout.compute(spec))
 
 
 def resolve_candidates(spec, panels, count):
     """settle's other layouts of the panels (ranks 1 .. count, each panel at the same rank or its last one), resolved like
     resolve: the layout is computed once and only assembled again with each rank's places.  [(rank, resolved)]."""
-    import copy
     import layout
-    import settle
-    import iupac_features
-    if not isinstance(spec, dict):
-        spec = load_spec(spec)
-    iupac_features.resolve_new_bond_heads(spec)
-    order_forming_ends(spec)
-    iupac_features.prepare_hydrogens(spec)
-    keep = dict(settle.CHOICE)
-    settle.CHOICE = dict(keep, **{p: keep.get(p, 0) for p in panels})
-    try:
-        lay = layout.Layout(spec)
-        lay.run()
-    finally:
-        settle.CHOICE = keep
+    spec = prepare(spec)
+    choice = dict(spec.get('_choice', {}))
+    for pid in panels:
+        choice.setdefault(pid, 0)
+    lay = layout.Layout(dict(spec, _choice=choice))
+    lay.run()
     found = {p: f for p, f in getattr(lay, 'settle_found', {}).items() if p in panels}
     base, notes, out = copy.deepcopy(lay.xy), list(lay.notes), []
     for k in range(1, count + 1):
@@ -1384,10 +1424,10 @@ def _assemble(spec, lay):
                 kind = atom_kind(sp, a)
                 el = a['symbol'] if kind == 'atom' else (sp['abbrev'][mp]['element'] or 'C') if kind == 'abbrev' else 'C'
                 q = a['charge'] if kind == 'atom' else (sp['abbrev'][mp]['charge'] if kind == 'abbrev' else 0)
-                ion = kind == 'atom' and (abs(q) >= 2 or _is_monatomic_ion(sp, a) or bool(a.get('radical')))
+                circled, ion = charge_display(spec, sp, a)
                 atoms.append({'ref': ref_text(pid, key, mp), 'el': el, 'label': label_text(sp, a, xy),
                               'x': round(xy[mp][0], 4), 'y': round(xy[mp][1], 4), 'charge': q,
-                              'circled': bool(q) and abs(q) == 1 and not ion and kind == 'atom' and spec.get('drawing', {}).get('charge_circles', True), 'ion_text': bool(q) and ion,
+                              'circled': circled, 'ion_text': ion,
                               'number': spec['number_of'].get((sp['id'], mp)), 'color': colors['atom'].get((sp['id'], mp)),
                               'kind': kind, 'h': a['h'] or 0, 'species': sp['id'], **({'ts': True} if sp.get('ts') else {}),
                               **iupac_features.atom_fields(sp, a)})

@@ -29,10 +29,18 @@ jobs:
         run: python tests/test_labels.py
       - name: Test the layout signals
         run: python tests/test_signals.py
+      - name: Test the regression comparison
+        run: python tests/test_regression.py
+      - name: Test input handling, layout selection and export
+        run: python tests/test_pipeline.py
+      - name: Test layout geometry
+        run: python tests/test_geometry.py
+      - name: Test the bundled Octet adapter
+        run: node tests/test_adapter.mjs
       - name: Check the environment
         run: python skills/reaction-draw/scripts/draw_figure.py --check-env
       - name: Draw the templates and test inputs
-        run: python tests/run_regression.py -j 4 --out regression-out
+        run: python tests/run_regression.py -j 4 --layout --out regression-out
       - name: Keep the drawings and logs of a failed run
         if: failure()
         uses: actions/upload-artifact@v7
@@ -63,10 +71,18 @@ jobs:
         run: .venv\Scripts\python tests/test_labels.py
       - name: Test the layout signals
         run: .venv\Scripts\python tests/test_signals.py
+      - name: Test the regression comparison
+        run: .venv\Scripts\python tests/test_regression.py
+      - name: Test input handling, layout selection and export
+        run: .venv\Scripts\python tests/test_pipeline.py
+      - name: Test layout geometry
+        run: .venv\Scripts\python tests/test_geometry.py
+      - name: Test the bundled Octet adapter
+        run: node tests/test_adapter.mjs
       - name: Check the environment
         run: .venv\Scripts\python skills/reaction-draw/scripts/draw_figure.py --check-env
       - name: Draw the templates and test inputs
-        run: .venv\Scripts\python tests/run_regression.py -j 4 --out regression-out
+        run: .venv\Scripts\python tests/run_regression.py -j 4 --layout --out regression-out
       - name: Keep the drawings and logs of a failed run
         if: failure()
         uses: actions/upload-artifact@v7

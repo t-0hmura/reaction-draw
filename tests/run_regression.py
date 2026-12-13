@@ -5,16 +5,22 @@ all checks.
 
     python tests/run_regression.py [-j JOBS] [--out DIR] [--layout] [--baseline DIR] [NAME ...]
 
-NAME limits the run to inputs whose file name (without .json) contains it.  Each drawing goes to DIR/NAME with its log
-in DIR/NAME.log.  Each line also gives whether the first drawing passed before any automatic fix ("first ok" or the
-checks it failed), the candidates the automatic fixes drew, and the layout signals left in the final drawing (warnings
-the layout should remove: an arrow too close to other ink, an arrow with no clean route, a chain angle far off 120).
---layout adds the inputs in tests/layout/ (agent-written inputs whose layout went wrong; not all pass yet).
---baseline DIR compares with an earlier run's output: the run also fails when the figures drawn in both have more
-signals in all, fewer pass at the first drawing, or take more than TIME_SLACK times the time in all.
+NAME limits the run to inputs whose file name (without .json) contains it; a NAME that matches no input fails the run.
+Each drawing goes to DIR/NAME with its log in DIR/NAME.log.  Each line also gives the candidates drawn (each distinct
+one scored once; "made" counts the repeats too), the checks failed by the initial drawing (before the first layout's
+candidates; "?" when not recorded) and by the selected layout (after them, before the later fixes), the layout signals
+left in the final drawing (warnings the layout should remove: an arrow too close to other ink, an arrow with no clean
+route, a chain angle far off 120) and the first layout's reasons for keeping a candidate.
+--layout adds the inputs in tests/layout/ (agent-written inputs whose layout went wrong).
+--baseline DIR compares each drawing with an earlier run's.  The run also fails when a drawing of the run or one of
+DIR's within its inputs and NAMEs is not measured in both, when a drawing fails at a stage (initial, selected, final)
+a check it passed there in DIR or leaves a signal DIR's did not, whatever the other drawings gain, or when the time in
+all is more than TIME_SLACK times DIR's.  A stage or the signals DIR did not record are not compared, and those it did
+must be recorded by the run; more candidates are shown but do not fail the run.
 Exit status 0 when every drawing passes and the comparison holds, 1 otherwise.
 """
 import argparse
+import collections
 import concurrent.futures
 import json
 import os
@@ -28,11 +34,12 @@ DRAW = ROOT / 'skills' / 'reaction-draw' / 'scripts' / 'draw_figure.py'
 INPUTS = sorted((ROOT / 'skills' / 'reaction-draw' / 'templates').glob('*.json')) + sorted((ROOT / 'tests' / 'specs').glob('*.json'))
 LAYOUT = sorted((ROOT / 'tests' / 'layout').glob('*.json'))
 TIME_SLACK = 1.1        # a run may take 10% more time in all than its baseline
-PREFIX = {'specs': '', 'layout': 'layout_'}
+PREFIX = {'templates': 'template_', 'layout': 'layout_', 'specs': ''}
+STAGES = (('initial', 'initial drawing'), ('selected', 'selected layout'), ('final', 'final drawing'))
 
 
 def run(spec, out):
-    name = PREFIX.get(spec.parent.name, 'template_') + spec.stem
+    name = PREFIX[spec.parent.name] + spec.stem
     log = out / (name + '.log')
     start = time.time()
     with open(log, 'w') as fh:
@@ -44,59 +51,136 @@ def run(spec, out):
     if ok and {p.name for p in (out / name).iterdir()} != {
             'figure.cdxml', 'figure.svg', 'figure.png', 'figure_small.png', '.state.json', '.draw.lock'}:
         ok, why = False, 'unexpected output files'
-    return name, ok, time.time() - start, why, measure(out / name)
+    # A failed invocation may have preserved a previous drawing and its state.
+    current = rc in (0, 1) and result in ('RESULT: all checks pass', 'RESULT: CHECKS FAILED') and not any(
+        line.startswith('No new drawing.') for line in text.splitlines())
+    return name, ok, time.time() - start, why, measure(out / name if current else None)
 
 
 def measure(dest):
-    """What DIR/.state.json says of one drawing: the first drawing's failed checks (None when unknown), the candidates
-    drawn by the automatic fixes, the layout signals left in the final drawing (None when unknown) and the seconds the
-    drawing took."""
+    """What DIR/.state.json says of one drawing (None where it says nothing): the checks failed by the initial drawing
+    (checks.initial_drawing), the selected layout (checks.first_drawing) and the final drawing (checks.result), the
+    layout signals left in the final drawing, the candidates drawn and made (repeats included) by all stages, the first
+    layout's reasons for keeping a candidate and the seconds the drawing took."""
     try:
+        if dest is None:
+            raise ValueError('no current drawing')
         checks = json.loads((dest / '.state.json').read_text(encoding='utf-8'))['checks']
-    except (OSError, ValueError, KeyError):
-        return {'first': None, 'draws': 0, 'signals': None, 'seconds': None}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {'initial': None, 'selected': None, 'final': None, 'signals': None, 'draws': 0, 'made': 0, 'kept': [],
+                'seconds': None}
+    counts = checks.get('retry_counts', {})
     signals = checks.get('result', {}).get('signals')
-    return {'first': checks.get('first_drawing', {}).get('failed'),
-            'draws': sum(c.get('draws', 0) for c in checks.get('retry_counts', {}).values()),
+    return {'initial': checks.get('initial_drawing', {}).get('failed'),
+            'selected': checks.get('first_drawing', {}).get('failed'),
+            'final': checks.get('result', {}).get('failed'),
             'signals': None if signals is None else [s[0] + ' ' + s[1] for s in signals],
+            'draws': sum(c.get('draws', 0) for c in counts.values()),
+            'made': sum(c.get('generated', c.get('draws', 0)) for c in counts.values()),
+            'kept': [str(r) for r in counts.get('first_layout', {}).get('accepted') or []],
             'seconds': checks.get('times_s', {}).get('total')}
 
 
-def compare(rows, base_dir):
-    """Lines on the figures drawn both here and in base_dir, and whether the run holds against it."""
-    now, was = {}, {}
-    for name, m in rows.items():
-        b = measure(base_dir / name)
-        if b['seconds'] is not None and m['seconds'] is not None:
-            now[name], was[name] = m, b
-    lines, holds = [], True
-    for name in sorted(now):
-        m, b = now[name], was[name]
-        diff = []
-        if (m['first'] == []) != (b['first'] == []):
-            diff.append('first %s -> %s' % ('ok' if b['first'] == [] else 'failed', 'ok' if m['first'] == [] else 'failed'))
-        if b['signals'] is not None and m['signals'] is not None and sorted(m['signals']) != sorted(b['signals']):
-            diff.append('signals %s -> %s' % (', '.join(b['signals']) or 'none', ', '.join(m['signals']) or 'none'))
-        if diff:
-            lines.append('  %-28s %s' % (name, '; '.join(diff)))
-    first = [sum(r['first'] == [] for r in d.values()) for d in (was, now)]
-    t = [sum(r['seconds'] for r in d.values()) for d in (was, now)]
-    lines.append('against %s (%d figures in both): first-drawing passes %d -> %d; time %.0f -> %.0f s' % (
-        base_dir, len(now), first[0], first[1], t[0], t[1]))
-    if first[1] < first[0]:
-        holds = False
-        lines.append('fewer figures pass at the first drawing')
-    if t[1] > TIME_SLACK * t[0]:
-        holds = False
-        lines.append('time is more than %d%% over the baseline' % round(100 * (TIME_SLACK - 1)))
+def verdict(failed):
+    return '?' if failed is None else 'ok' if not failed else ','.join(failed)
+
+
+def line(name, ok, seconds, why, m):
+    """One drawing's line of the run."""
+    parts = ['%-4s %-28s %6.1f s' % ('ok' if ok else 'FAIL', name, seconds),
+             '%3d drawn%s' % (m['draws'], ' (%d made)' % m['made'] if m['made'] != m['draws'] else ''),
+             'initial ' + verdict(m['initial']), 'selected ' + verdict(m['selected'])]
+    if m['signals']:
+        parts.append('signals ' + ', '.join(m['signals']))
+    if m['kept']:
+        parts.append('kept ' + '; '.join(m['kept']))
+    if why:
+        parts.append(why)
+    return '  '.join(parts)
+
+
+def split(name):
+    """(input set, file stem) of a drawing's name."""
+    for kind in ('templates', 'layout'):
+        if name.startswith(PREFIX[kind]):
+            return kind, name[len(PREFIX[kind]):]
+    return 'specs', name
+
+
+def drawn(base_dir):
+    """The drawings an earlier run's --out directory holds (a log or a drawing directory)."""
+    if not base_dir.is_dir():
+        return set()
+    return ({p.stem for p in base_dir.glob('*.log')}
+            | {p.name for p in base_dir.iterdir() if (p / '.state.json').is_file()})
+
+
+def changes(m, b):
+    """(regressions, other changes) of one drawing's measure m against its baseline's b."""
+    worse, other = [], []
+    for key, stage in STAGES:
+        if b[key] is None:
+            continue
+        if m[key] is None:
+            worse.append('%s not recorded' % stage)
+            continue
+        new, gone = sorted(set(m[key]) - set(b[key])), sorted(set(b[key]) - set(m[key]))
+        if new:
+            worse.append('%s newly fails %s' % (stage, ','.join(new)))
+        if gone:
+            other.append('%s no longer fails %s' % (stage, ','.join(gone)))
+    if b['signals'] is not None:
+        if m['signals'] is None:
+            worse.append('signals not recorded')
+        else:
+            now, was = collections.Counter(m['signals']), collections.Counter(b['signals'])
+            if now - was:
+                worse.append('new signals ' + ', '.join(sorted((now - was).elements())))
+            if was - now:
+                other.append('signals gone ' + ', '.join(sorted((was - now).elements())))
+    if m['draws'] > b['draws']:
+        other.append('candidates %d -> %d' % (b['draws'], m['draws']))
+    return worse, other
+
+
+def compare(rows, base_dir, in_scope=lambda name: True):
+    """Lines comparing each drawing of rows (name -> measure) with base_dir's, and whether the run holds against it.
+    in_scope(name): whether a drawing of base_dir was asked of this run too."""
+    names = sorted(set(rows) | {n for n in drawn(base_dir) if in_scope(n)})
+    lines, missing, worse, now, was = [], [], [], {}, {}
+    for name in names:
+        m, b = rows.get(name), measure(base_dir / name)
+        gap = ('not drawn in this run' if m is None else 'not measured in the baseline' if b['seconds'] is None
+               else 'not measured in this run' if m['seconds'] is None else None)
+        if gap:
+            missing.append(name)
+            lines.append('  missing %-28s %s' % (name, gap))
+            continue
+        now[name], was[name] = m, b
+        bad, other = changes(m, b)
+        if bad:
+            worse.append(name)
+        if bad or other:
+            lines.append('  %-7s %-28s %s' % ('worse' if bad else 'changed', name, '; '.join(bad + other)))
+    total = lambda d, f: sum(f(r) for r in d.values())
+    passes = lambda key: tuple(total(d, lambda r: r[key] == []) for d in (was, now))
     known = [n for n in now if was[n]['signals'] is not None and now[n]['signals'] is not None]
-    if known:
-        sig = [sum(len(d[n]['signals']) for n in known) for d in (was, now)]
-        lines.append('signals left %d -> %d (%d figures measured in both)' % (sig[0], sig[1], len(known)))
-        if sig[1] > sig[0]:
-            holds = False
-            lines.append('more signals are left than in the baseline')
-    return lines, holds
+    sig = [sum(len(d[n]['signals']) for n in known) for d in (was, now)]
+    t = [total(d, lambda r: r['seconds']) for d in (was, now)]
+    lines.append('against %s (%d drawings in both): passes at the initial drawing %d -> %d (%d not recorded in the '
+                 'baseline), selected layout %d -> %d, final drawing %d -> %d; signals left %d -> %d; candidates '
+                 '%d -> %d; time %.0f -> %.0f s' % (
+                     (base_dir, len(now)) + passes('initial') + (total(was, lambda r: r['initial'] is None),)
+                     + passes('selected') + passes('final') + tuple(sig)
+                     + tuple(total(d, lambda r: r['draws']) for d in (was, now)) + tuple(t)))
+    if missing:
+        lines.append('%d drawings are not measured in both: %s' % (len(missing), ', '.join(missing)))
+    if worse:
+        lines.append('%d drawings are worse than in the baseline: %s' % (len(worse), ', '.join(worse)))
+    slow = t[1] > TIME_SLACK * t[0]
+    if slow:
+        lines.append('time is more than %d%% over the baseline' % round(100 * (TIME_SLACK - 1)))
+    return lines, not (missing or worse or slow)
 
 
 def main():
@@ -107,30 +191,34 @@ def main():
     ap.add_argument('--baseline', help="an earlier run's --out directory to compare with")
     ap.add_argument('names', nargs='*')
     args = ap.parse_args()
+    picked = lambda stem: not args.names or any(n in stem for n in args.names)
+    inputs = INPUTS + (LAYOUT if args.layout else [])
+    unmatched = [n for n in args.names if not any(n in s.stem for s in inputs)]
+    if unmatched:
+        print('no input matches: ' + ', '.join(unmatched))
+        return 1
     out = Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    specs = [s for s in INPUTS + (LAYOUT if args.layout else []) if not args.names or any(n in s.stem for n in args.names)]
-    failed, first_ok, draws, signals, rows = [], 0, 0, 0, {}
+    specs = [s for s in inputs if picked(s.stem)]
+    failed, rows = [], {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
         for name, ok, seconds, why, m in pool.map(lambda s: run(s, out), specs):
-            first = m['first']
-            first_text = 'first ?' if first is None else 'first ok' if not first else 'first ' + ','.join(first)
-            left = '' if not m['signals'] else ' signals ' + ', '.join(m['signals'])
-            print('%-4s %-28s %6.1f s  %-3d %s%s %s' % ('ok' if ok else 'FAIL', name, seconds, m['draws'], first_text, left, why),
-                  flush=True)
+            print(line(name, ok, seconds, why, m), flush=True)
             if not ok:
                 failed.append(name)
-            first_ok += first == []
-            draws += m['draws']
-            signals += len(m['signals'] or [])
             rows[name] = m
-    print('%d of %d drawings pass; %d pass at the first drawing; %d candidates drawn by the automatic fixes; '
-          '%d layout signals left' % (len(specs) - len(failed), len(specs), first_ok, draws, signals))
+    ms = rows.values()
+    print('%d of %d drawings pass; %d pass at the initial drawing (%d not recorded), %d at the selected layout; '
+          '%d candidates drawn (%d made); %d layout signals left' % (
+              len(specs) - len(failed), len(specs), sum(m['initial'] == [] for m in ms),
+              sum(m['initial'] is None for m in ms), sum(m['selected'] == [] for m in ms),
+              sum(m['draws'] for m in ms), sum(m['made'] for m in ms), sum(len(m['signals'] or []) for m in ms)))
     if failed:
         print('failed: ' + ', '.join(failed) + ' (logs in %s)' % out)
     holds = True
     if args.baseline:
-        lines, holds = compare(rows, Path(args.baseline).resolve())
+        in_scope = lambda name: (split(name)[0] != 'layout' or args.layout) and picked(split(name)[1])
+        lines, holds = compare(rows, Path(args.baseline).resolve(), in_scope)
         print('\n'.join(lines))
     return 1 if failed or not holds else 0
 

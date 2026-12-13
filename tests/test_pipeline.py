@@ -1,0 +1,200 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The same input and a single drawing's candidates, without starting a browser."""
+import copy
+import hashlib
+import io
+import json
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills' / 'reaction-draw' / 'scripts'))
+import draw_figure as dr
+import octet_draw
+import settle
+import specutil
+import layout
+
+
+def load(data):
+    with tempfile.TemporaryDirectory() as tmp:
+        p = Path(tmp) / 'input.json'
+        p.write_text(json.dumps(dict(format=2, name='test', panels=data)), encoding='utf-8')
+        return specutil.load_spec(p)
+
+
+class Inputs(unittest.TestCase):
+    def test_cross_panel_reference(self):
+        source = dict(id='P', species=[dict(id='m', smiles='[CH3:1][OH:2].[Cl-:3]')], hbonds=[['m:2', 'm:3']])
+        target = dict(id='Q', species=[dict(id='b', smiles='[OH2:6]')], texts=[dict(text='ion', near='P.m:3')])
+        for panels in ([source, target], [target, source]):
+            result = specutil.resolve(load(panels))
+            p, q = sorted(result['panels'], key=lambda x: x['id'])
+            ref = next(a['ref'] for a in p['atoms'] if a['el'] == 'Cl')
+            self.assertEqual(q['texts'][0]['near'], ref)
+
+    def test_charge_display(self):
+        for on in (True, False):
+            spec = load([dict(id='P', species=[dict(id='a', smiles='[Na+:1]'), dict(id='b', smiles='[Cl-:2]')])])
+            spec['drawing']['charge_circles'] = on
+            lay = layout.Layout(specutil.prepare(spec))
+            lay.xy = {'P.a': {1: (0., 0.)}, 'P.b': {2: (4., 0.)}}
+            panel = settle.Panel(lay, 'P', list(lay.xy), lay.contacts('P'))
+            self.assertFalse(panel.extras)
+            self.assertTrue(all(a['ion_text'] and not a['circled'] for a in specutil.resolve(spec)['panels'][0]['atoms']))
+
+    def test_resolution_order(self):
+        a = load([dict(id='P', species=[dict(id='a', smiles='[Na+:1]', xy={'1': [0, 0]}),
+                                       dict(id='b', smiles='[Cl-:2]', xy={'2': [4, 0]})],
+                       texts=[dict(text='+', xy=[2, 0])])])
+        b = load([dict(id='P', species=[dict(id='water', smiles='[OH2:3]')])])
+        untouched = copy.deepcopy(a)
+        first = specutil.resolve(a)
+        specutil.resolve(b)
+        self.assertEqual(first, specutil.resolve(a))
+        self.assertEqual(a, untouched)
+
+    def test_receiver_types(self):
+        for n, source, dest, target in ((1, ['A'], ['A', 'B'], None), (2, ['A'], ['A', 'B'], 'B'),
+                                        (2, ['A'], ['B', 'C'], None), (2, ['A', 'B'], ['A', 'B'], None)):
+            self.assertEqual(specutil.receiver(n, source, dest), target)
+
+    def test_receiver(self):
+        spec = specutil.prepare(Path(__file__).parent / 'specs' / 'radical_1.json')
+        before = copy.deepcopy(spec)
+        lay = layout.Layout(spec)
+        lay.xy = {'I2.alkoxy': {11: (-1., 0.), 12: (0., 0.)}, 'I2.hbr_init': {21: (2., 0.), 22: (3., 0.)}}
+        panel = settle.Panel(lay, 'I2', list(lay.xy), lay.contacts('I2'))
+        self.assertEqual([len(end) for _, end in panel.chords[:2]], [2, 2])
+        self.assertEqual(spec, before)
+
+
+class Search(unittest.TestCase):
+    def test_ratio_by_arrow(self):
+        def hooks(key, r):
+            return dict(compactArrows=[key], stretchArrows=dict(ids=[key], ratio=r))
+        for ratio in dr.STRETCH_RATIOS:
+            merged = dr._merge_hooks(hooks('A', 1.2), hooks('B', ratio))
+            self.assertEqual(merged['stretchArrows']['ratios'], {'A': 1.2, 'B': ratio})
+
+    def test_cache_and_budget(self):
+        stats = {}
+        search = dr._Search(None, SimpleNamespace(name='test'), {}, stats, lambda o: o)
+        jobs = [({'x': i}, {}) for i in range(50)]
+        with mock.patch.object(octet_draw, 'score', side_effect=lambda batch, *a, **k: [{'reload': {}}] * len(batch)), \
+                mock.patch.object(dr.check_rules, 'scored_figure', side_effect=lambda *a: SimpleNamespace()), \
+                mock.patch.object(dr.check_rules, 'run_checks', return_value={}):
+            a, b = search.score([jobs[0], ({'x': 0, 'notes': ['another path']}, {})])
+            self.assertIs(a, b)
+            found = search.score(jobs + [jobs[0]])
+            self.assertEqual(sum(1 for f, _, _ in found[:-1] if f is not None), dr.MAX_RETRY_DRAWS)
+            self.assertIs(found[-1], a)
+            self.assertEqual(search.left, 0)
+            search.room = True
+            self.assertEqual(sum(f is not None for f, _, _ in search.score(jobs[30:])), dr.ROOM_DRAWS)
+            self.assertEqual(stats['draws'], 40)
+            self.assertEqual(stats['duplicates'], 3)
+            search.room = False
+            self.assertEqual(search.left, 0)
+
+    def test_degenerate_and_transient_candidates(self):
+        search = dr._Search(None, SimpleNamespace(name='test'), {}, {}, lambda o: o)
+        atoms = [dict(ref=k, x=0, y=0) for k in ('x', 'y')]
+        invalid = dict(panels=[dict(atoms=atoms, bonds=[dict(a='x', b='y')])]), {}
+        valid = dict(panels=[]), {}
+        with mock.patch.object(octet_draw, 'score', side_effect=[[OSError('no reply')], [{'reload': {}}]]) as score, \
+                mock.patch.object(dr.check_rules, 'scored_figure', return_value=SimpleNamespace()), \
+                mock.patch.object(dr.check_rules, 'run_checks', return_value={}):
+            first, other = search.score([invalid, valid])
+            self.assertIn('zero-length bond', first[-1])
+            self.assertIn('no reply', other[-1])
+            self.assertIsNotNone(search.score([valid])[0][0])
+            self.assertEqual(score.call_count, 2)
+            self.assertEqual(search.remaining, dr.MAX_RETRY_DRAWS - 2)
+
+    def test_rejected_export(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            for name in dr.OUTPUTS:
+                (out / name).write_text('{"resolved":{}}', encoding='utf-8')
+            good = dict(ok=True, failed=[], checks={})
+            bad = dict(ok=False, failed=['cdxml'], checks={})
+            old = SimpleNamespace(name='test', resolved={})
+            search = dr._Search(out, old, {}, {}, lambda o: o)
+            search.remember(({}, {}), good, ['choice'])
+            def draw(resolved, dest, **opts):
+                for name in dr.OUTPUTS:
+                    (dest / name).write_text('rejected', encoding='utf-8')
+            with mock.patch.object(dr.check_rules, 'load_figure', return_value=SimpleNamespace()), \
+                    mock.patch.object(dr.check_rules, 'run_checks', return_value=bad), \
+                    mock.patch.object(octet_draw, 'make_pngs'):
+                fig, checked, notes = dr._export_choice(search, old, good, draw, [])
+            self.assertIs(fig, old)
+            self.assertIs(checked, good)
+            self.assertIn('cdxml', notes[0])
+            self.assertEqual((out / 'figure.cdxml').read_text(), '{"resolved":{}}')
+
+
+class Resources(unittest.TestCase):
+    def test_bundle(self):
+        package = Path(octet_draw.__file__).parent
+        record = json.loads((package / 'dist' / 'octet-adapter.json').read_bytes())
+        for file, key in ((package / 'adapter.ts', 'adapter_sha256'),
+                          (package / 'dist' / record['page'], 'page_sha256')):
+            self.assertEqual(hashlib.sha256(file.read_bytes().replace(b'\r\n', b'\n')).hexdigest(), record[key])
+
+    def test_invalid_input_preserves_previous_set(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            for name in dr.OUTPUTS:
+                (out / name).write_bytes(b'previous')
+            orphan = out / '.draw-work-interrupted'
+            orphan.mkdir()
+            (orphan / '.owner').write_bytes(orphan.name.encode())
+            messages = []
+            code, _ = dr.run(out / 'missing.json', out, log=messages.append)
+            self.assertEqual(code, 2)
+            self.assertFalse(orphan.exists())
+            self.assertIn('previous output', messages[-1])
+            self.assertTrue(all((out / name).read_bytes() == b'previous' for name in dr.OUTPUTS))
+
+    def test_bad_browser_response(self):
+        for line in ('{"ok":false}', '', 'invalid'):
+            key = ('test', 'test')
+            s = octet_draw._Session.__new__(octet_draw._Session)
+            s.proc = mock.Mock(stdin=io.StringIO(), stdout=io.StringIO(line))
+            s.err = io.StringIO()
+            octet_draw._IDLE[key] = [s]
+            with self.assertRaises((octet_draw.OctetError, ValueError)):
+                octet_draw._ask(*key, {})
+            self.assertFalse(octet_draw._IDLE.pop(key))
+            self.assertTrue(s.proc.stdin.closed and s.proc.stdout.closed and s.err.closed)
+            s.proc.wait.assert_called_once()
+
+    def test_interrupted_publication(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            stage = out / '.draw-ready'
+            stage.mkdir()
+            for n in dr.OUTPUTS:
+                (out / n).write_bytes(b'old')
+                (stage / n).write_bytes(b'new')
+            replace = dr.os.replace
+            def interrupt(a, b):
+                if a.name == 'figure.svg':
+                    raise InterruptedError()
+                replace(a, b)
+            with mock.patch.object(dr.os, 'replace', side_effect=interrupt), self.assertRaises(InterruptedError):
+                dr._publish(out)
+            self.assertFalse((out / '.state.json').exists())
+            self.assertFalse(any(n.read_bytes() == b'old' for n in out.iterdir() if n.is_file()))
+            dr._publish(out)
+            self.assertFalse(stage.exists())
+            self.assertTrue(all((out / n).read_bytes() == b'new' for n in dr.OUTPUTS))
+
+
+if __name__ == '__main__':
+    unittest.main()

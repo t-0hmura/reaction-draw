@@ -11,7 +11,6 @@ import copy
 import json
 import math
 from pathlib import Path
-import shutil
 import tempfile
 import sys
 import time
@@ -206,7 +205,12 @@ def repair(spec_path, out, png_width=None, browser_cmd=None, log=print):
     if out.exists() and any(out.iterdir()):
         raise ValueError('--out must be a new or empty directory')
     out.mkdir(parents=True, exist_ok=True)
-    status, _ = draw_figure.run(spec_path, out, png_width=png_width, browser_cmd=browser_cmd, log=lambda s: None)
+    with draw_figure._lock(out / '.draw.lock'):
+        return _repair_locked(spec_path, out, raw, started, png_width, browser_cmd, log)
+
+
+def _repair_locked(spec_path, out, raw, started, png_width, browser_cmd, log):
+    status, _ = draw_figure._run_locked(spec_path, out, png_width=png_width, browser_cmd=browser_cmd, log=lambda s: None)
     state = rules.load_state(out)
     if status == 2:
         raise ValueError('\n'.join(state['summary']))
@@ -217,7 +221,7 @@ def repair(spec_path, out, png_width=None, browser_cmd=None, log=print):
     chosen, accepted = None, []
     attempts = 0
     if findings(result):
-        spec = specutil.load_spec(spec_path)
+        spec = specutil.prepare(spec_path)
         lay = layout.Layout(spec)
         lay.run()
         hand = copy.deepcopy(lay.xy)
@@ -260,9 +264,12 @@ def repair(spec_path, out, png_width=None, browser_cmd=None, log=print):
                     attempts, 'accepted' if better else 'rejected', len(findings(result)), len(findings(checked)),
                     len(result['failed']), len(checked['failed']), ', '.join(checked['failed']) or 'none'))
                 if better:
-                    for name in draw_figure.OUTPUTS:
-                        if (scratch / 'draw' / name).is_file():
-                            shutil.copyfile(scratch / 'draw' / name, out / name)
+                    staged = scratch / 'draw'
+                    (staged / '.draw.lock').unlink()
+                    checks = rules.load_state(staged)['checks']
+                    checks['result']['figure'] = str(out)
+                    draw_figure._write_state(staged, checks=checks)
+                    draw_figure._commit_set(staged, out)
                     result, chosen, accepted = checked, data, changes
                     if result['ok']:
                         break

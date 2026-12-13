@@ -1,0 +1,138 @@
+// Test the adapter as shipped, without rebuilding Octet Draw or changing the page's public API.
+// Usage: node tests/test_adapter.mjs
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+
+const scripts = new URL('../skills/reaction-draw/scripts/', import.meta.url);
+const html = fs.readFileSync(new URL('octet/dist/octet-adapter.html', scripts), 'utf8');
+const source = html.match(/<script type="module">([\s\S]+)<\/script>/)[1];
+const exportsForTest = `
+export {L, partnerGap, polysMeet, drawnShapes, stretchArrowBonds, arrowShapes, arrowPath, frameStyle, DEFAULT_STYLE};
+export const setRules = (r) => { R = r; };
+`;
+globalThis.window = globalThis;
+const A = await import('data:text/javascript;base64,' + Buffer.from(source + exportsForTest).toString('base64'));
+const CAP = Number(/'STRETCH_CAP':\s*([\d.]+)/.exec(fs.readFileSync(new URL('rules.py', scripts), 'utf8'))[1]);
+A.setRules({STRETCH_CAP: CAP});
+
+const cases = [];
+const test = (name, fn) => cases.push([name, fn]);
+const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != ${b}`);
+
+// ---- polysMeet: edges on one line ----
+const square = (x, y, s = 10) => [[x, y], [x + s, y], [x + s, y + s], [x, y + s]];
+const turned = (poly, deg) => { const c = Math.cos(deg * Math.PI / 180), s = Math.sin(deg * Math.PI / 180); return poly.map(([x, y]) => [x * c - y * s + 3.7, x * s + y * c - 1.3]); };
+test('partnerGap: edge-to-edge clearance, independent of which route was placed first', () => {
+  const a = [[0, 0], [10, 0], [10, 1], [0, 1]], b = [[3, 2], [4, 3], [3, 4]];
+  assert.equal(A.partnerGap([a], 3)([b]), 1, 'shaft to barb');
+  assert.equal(A.partnerGap([b], 3)([a]), 1, 'barb to shaft');
+  assert.equal(A.partnerGap([b], 3)([b]), 0, 'overlap');
+});
+test('polysMeet: edges on one line 1 px apart are clear', () => {
+  assert.equal(A.polysMeet(square(0, 0), square(11, 0)), false);
+  assert.equal(A.polysMeet(turned(square(0, 0), 30), turned(square(11, 0), 30)), false, 'turned off the axes');
+  assert.equal(A.polysMeet([[0, 0], [10, 0], [10, 0.5], [0, 0.5]], [[11, 0], [20, 0], [20, -0.5], [11, -0.5]]), false, 'thin strokes on one line');
+  assert.equal(A.polysMeet(square(0, 0), square(0, 11)), false, 'stacked 1 px apart');
+  assert.equal(A.polysMeet([[0, 0], [10, 0], [10, 1], [0, 1]], [[3, 2], [13, 2], [13, 3], [3, 3]]), false, 'parallel edges 1 px apart');
+});
+test('polysMeet: touching, overlapping and crossing meet', () => {
+  assert.equal(A.polysMeet(square(0, 0), square(10, 0)), true, 'a shared edge');
+  assert.equal(A.polysMeet(square(0, 0), square(10, 10)), true, 'a shared corner');
+  assert.equal(A.polysMeet(turned(square(0, 0), 30), turned(square(10, 0), 30)), true, 'a shared edge, turned');
+  assert.equal(A.polysMeet(square(0, 0), square(5, 5)), true, 'overlapping');
+  assert.equal(A.polysMeet([[0, 4], [20, 4], [20, 5], [0, 5]], [[9, -5], [10, -5], [10, 15], [9, 15]]), true, 'crossing strokes');
+});
+
+// ---- one shape function ----
+const f = A.frameStyle(A.DEFAULT_STYLE, A.L);
+test('arrow shapes: every step takes them from drawnShapes', () => {
+  const calls = fs.readFileSync(new URL('octet/adapter.ts', scripts), 'utf8').match(/\barrowShapes\(/g) ?? [];
+  assert.equal(calls.length, 1, 'arrowShapes is called only inside drawnShapes');
+});
+test('drawnShapes: a fishhook head of FISHHOOK_HEAD size, its barb outside the curve as Octet draws it', () => {
+  for (const bend of [0.3, -0.3]) {
+    const a = {id: 1, kind: 'fishhook', from: [0, 0], to: [1, 0], bend, colour: '#000000', start: 'none'}, tip = [A.L, 0];
+    const polys = A.drawnShapes(a, f, A.L), at = (v) => Math.hypot(v[0] - tip[0], v[1] - tip[1]);
+    const heads = polys.filter((q) => q.some((v) => at(v) < 0.1));
+    assert.equal(heads.length, 1, 'one polygon reaches the tip');
+    // Overlapping paths in the same SVG fill must wind the same way.
+    const area = (q) => q.reduce((s, [x, y], i) => {
+      const [u, v] = q[(i + 1) % q.length];
+      return s + x * v - u * y;
+    }, 0);
+    assert.ok(polys.every((q) => area(q) * area(heads[0]) > 0), `bend ${bend}: solid head and shaft`);
+    near(Math.max(...heads[0].map(at)), Math.hypot(6 * f.line, 2 * f.line), 'head length and barb');
+    assert.ok(Math.min(...polys.filter((q) => q !== heads[0]).flat().map(at)) > 5 * f.line, 'the shaft stops at the notch');
+    // the barb (the corner farthest from the tip) outside the arc's circle, as Octet's own
+    const path = A.arrowPath(a, A.L), [p, m, q] = [path[0], path[path.length >> 1], path[path.length - 1]];
+    const d = 2 * (p[0] * (m[1] - q[1]) + m[0] * (q[1] - p[1]) + q[0] * (p[1] - m[1])), sq = (v) => v[0] * v[0] + v[1] * v[1];
+    const o = [(sq(p) * (m[1] - q[1]) + sq(m) * (q[1] - p[1]) + sq(q) * (p[1] - m[1])) / d, (sq(p) * (q[0] - m[0]) + sq(m) * (p[0] - q[0]) + sq(q) * (m[0] - p[0])) / d];
+    const outside = (h) => { const b = h.reduce((x, v) => (at(v) > at(x) ? v : x)); return Math.hypot(b[0] - o[0], b[1] - o[1]) > Math.hypot(p[0] - o[0], p[1] - o[1]); };
+    assert.ok(outside(A.arrowShapes(a, f, A.L).find((h) => h.length === 3)), `bend ${bend}: Octet's barb`);
+    assert.ok(outside(heads[0]), `bend ${bend}: the drawn barb`);
+  }
+});
+
+// ---- stretchArrowBonds ----
+// a chain 0-1-2-3-4 along x and a ring 5-6-7; refs P.m:1 ... P.m:8
+const molecule = () => ({
+  atoms: [[0, 0], [1, 0], [2, 0], [3, 0], [4, 0], [0, 3], [1, 3], [0.5, 3.87]].map((location) => ({location})),
+  bonds: [[0, 1], [1, 2], [2, 3], [3, 4], [5, 6], [6, 7], [7, 5]].map((atoms) => ({type: 1, atoms})),
+});
+const refs = Array.from({length: 8}, (_, i) => `P.m:${i + 1}`);
+const CURVED = [{id: 'a', src: {kind: 'bond', atoms: [0, 1]}, snk: {kind: 'atom', atoms: [1]}},
+  {id: 'b', src: {kind: 'atom', atoms: [4]}, snk: {kind: 'bond', atoms: [3, 4]}},
+  {id: 'r', src: {kind: 'bond', atoms: [5, 6]}, snk: {kind: 'atom', atoms: [5]}}];
+const stretch = (options, curved = CURVED) => {
+  const mol = molecule(), rows = A.stretchArrowBonds(mol, {curved, refs, options});
+  const len = (k) => { const [i, j] = mol.bonds[k].atoms, p = mol.atoms[i].location, q = mol.atoms[j].location; return Math.hypot(q[0] - p[0], q[1] - p[1]); };
+  return {mol, rows, len, at: (i) => mol.atoms[i].location};
+};
+test('stretch: the old request shapes keep their meaning', () => {
+  const s = stretch({stretchArrows: {ids: ['a'], ratio: 1.2}});
+  near(s.len(0), 1.2, 'the arrow bond'); near(s.at(0)[0], -0.2, 'the smaller side moves'); near(s.at(1)[0], 1, 'the larger side stays');
+  assert.deepEqual(s.rows, [{bond: 0, arrow: 'a', ratio: 1.2}]);
+  const t = stretch({stretchAt: {refs: ['P.m:3'], ratio: 1.1}, stretchBonds: [{a: 'P.m:4', b: 'P.m:5', move: 'P.m:4', ratio: 1.3}]});
+  near(t.len(1), 1.1, 'number'); near(t.len(2), 1.1, 'number'); near(t.len(3), 1.3, 'room');
+  assert.deepEqual(t.rows.map((r) => [r.bond, r.arrow]), [[1, 'number'], [2, 'number'], [3, 'room']]);
+  const m = stretch({stretchBonds: [{a: 'P.m:4', b: 'P.m:5', move: 'P.m:4', ratio: 1.3}]});
+  near(m.at(4)[0], 4, 'the other end stays'); near(m.at(0)[0], -0.3, 'the side of move moves');
+  const n = stretch({stretchAt: {refs: ['P.m:2'], ratio: 1.1}});
+  near(n.at(1)[0], 1, 'the numbered atom stays'); near(n.at(0)[0], -0.1, 'its neighbours move out'); near(n.at(4)[0], 4.1, 'its neighbours move out');
+});
+test('stretch: each arrow its own ratio, else the shared one', () => {
+  for (const r of [1.05, 1.1, 1.15, 1.2]) {
+    const s = stretch({stretchArrows: {ids: ['a', 'b'], ratio: 1.2, ratios: {b: r}}});
+    near(s.len(0), 1.2, `a beside b at ${r}`); near(s.len(3), r, `b at ${r}`);
+  }
+  const inherited = stretch({stretchArrows: {ids: ['constructor'], ratio: 1.2, ratios: {b: 1.1}}},
+                            [{...CURVED[0], id: 'constructor'}]);
+  near(inherited.len(0), 1.2, 'an arrow ID can also be an Object property name');
+  near(stretch({stretchArrows: {ratios: {b: 1.15}}}).len(3), 1.15, 'an id in ratios alone is asked');
+  near(stretch({stretchAt: {refs: ['P.m:2'], ratio: 1.1, ratios: {'P.m:5': 1.3}}}).len(3), 1.3, 'a number ratio by ref');
+});
+test('stretch: the longest length asked of a bond wins, in any order', () => {
+  const asks = {stretchArrows: {ids: ['a'], ratio: 1.2}, stretchAt: {refs: ['P.m:2'], ratio: 1.3},
+    stretchBonds: [{a: 'P.m:1', b: 'P.m:2', move: 'P.m:2', ratio: 1.4}, {a: 'P.m:4', b: 'P.m:5', move: 'P.m:5', ratio: 1.1}]};
+  const s = stretch(asks);
+  near(s.len(0), 1.4, 'the later room ratio'); near(s.at(0)[0], 0, 'its own moving side'); near(s.len(1), 1.3, 'number');
+  assert.deepEqual(s.rows.map((r) => [r.bond, r.arrow, r.ratio]), [[0, 'room', 1.4], [1, 'number', 1.3], [3, 'room', 1.1]]);
+  const back = stretch({stretchBonds: [...asks.stretchBonds].reverse(), stretchAt: asks.stretchAt, stretchArrows: asks.stretchArrows}, [...CURVED].reverse());
+  assert.deepEqual(back.mol.atoms, s.mol.atoms, 'the same layout from the requests reversed');
+  const tie = stretch({stretchArrows: {ids: ['a'], ratio: 1.2}, stretchBonds: [{a: 'P.m:1', b: 'P.m:2', move: 'P.m:2', ratio: 1.2}]});
+  assert.equal(tie.rows[0].arrow, 'a', 'an equal length goes to the arrow'); near(tie.at(1)[0], 1, 'with its smaller side moving');
+});
+test('stretch: ring bonds, bonds already long enough and the cap', () => {
+  const s = stretch({stretchArrows: {ids: ['r'], ratio: 1.3}, stretchBonds: [{a: 'P.m:6', b: 'P.m:7', move: 'P.m:6', ratio: 1.3}]});
+  assert.deepEqual(s.rows, [], 'a ring bond keeps its length');
+  assert.deepEqual(s.mol.atoms, molecule().atoms);
+  assert.deepEqual(stretch({stretchArrows: {ids: ['a'], ratio: 1}}).rows, [], 'no longer than it is');
+  near(stretch({stretchArrows: {ids: ['a'], ratio: 2}}).len(0), CAP, 'at most STRETCH_CAP');
+});
+
+let failed = 0;
+for (const [name, fn] of cases) {
+  try { fn(); } catch (e) { failed++; console.log(`FAIL ${name}\n  ${e.message.split('\n')[0]}`); }
+}
+console.log(`adapter: ${cases.length - failed}/${cases.length} cases`);
+process.exit(failed ? 1 : 0);

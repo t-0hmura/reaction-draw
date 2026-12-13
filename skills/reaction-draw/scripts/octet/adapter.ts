@@ -20,7 +20,7 @@
 import {parse} from 'octet-src/file.ts';
 import {writeOct, readOct} from 'octet-src/oct.ts';
 import {toCdxml} from 'octet-src/cdxml.ts';
-import {render as nativeRender, arrowShapes, arrowPath, placeCaptions, labelTurn, hydrogens, orderOf, fitArrows, shapeInk} from 'octet-src/render.ts';
+import {render as nativeRender, arrowShapes, arrowPath, headsOf, placeCaptions, labelTurn, hydrogens, orderOf, fitArrows, shapeInk} from 'octet-src/render.ts';
 import {lines as richLines} from 'octet-src/richtext.ts';
 import {frameStyle, DEFAULT_STYLE, fontStack} from 'octet-src/docstyle.ts';
 import {standaloneSvg, glyphInk, inkOfText, withMargin} from 'octet-src/export.ts';
@@ -30,7 +30,7 @@ import {widthOf} from 'octet-src/arial.ts';
 
 type Pt = [number, number];
 type Box = [number, number, number, number];
-type End = {kind: 'atom' | 'bond' | 'gap'; atoms: number[]};
+type End = {kind: 'atom' | 'bond' | 'gap'; atoms: number[]; receiver?: number};
 type CurvedReq = {id: string; src: End; snk: End; electrons?: number; bend?: number};
 type NumberReq = {atom: number; caption: number};
 type TitleReq = {caption: number; atoms: number[]; autoX: boolean; autoY: boolean; generated?: boolean};
@@ -98,10 +98,42 @@ const inPoly = (p: Pt, poly: Pt[]) => {
   return c;
 };
 const turn = (p: Pt, q: Pt, r: Pt) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+// two segments cross or touch; on one line, only where their spans along it overlap (1 px apart is clear)
+const segsMeet = (a: Pt, b: Pt, c: Pt, d: Pt) => {
+  const [p, q, r, s] = dist(a, b) >= dist(c, d) ? [a, b, c, d] : [c, d, a, b], l = dist(p, q);
+  if (l < 1e-9) return dist(p, r) < 1e-9;
+  if (Math.abs(turn(p, q, r)) <= 1e-6 * l && Math.abs(turn(p, q, s)) <= 1e-6 * l) {
+    const along = (v: Pt) => ((v[0] - p[0]) * (q[0] - p[0]) + (v[1] - p[1]) * (q[1] - p[1])) / l;
+    return Math.max(0, Math.min(along(r), along(s))) <= Math.min(l, Math.max(along(r), along(s))) + 1e-9;
+  }
+  return turn(a, b, c) * turn(a, b, d) <= 0 && turn(c, d, a) * turn(c, d, b) <= 0;
+};
 // two polygons overlap or touch
 const polysMeet = (p: Pt[], q: Pt[]) => p.some((v) => inPoly(v, q)) || q.some((v) => inPoly(v, p))
-  || p.some((a, i) => q.some((c, j) => { const b = p[(i + 1) % p.length], d = q[(j + 1) % q.length];
-    return turn(a, b, c) * turn(a, b, d) <= 0 && turn(c, d, a) * turn(c, d, b) <= 0; }));
+  || p.some((a, i) => q.some((c, j) => segsMeet(a, p[(i + 1) % p.length], c, q[(j + 1) % q.length])));
+// For paired fishhooks the distance field ignores the area around the shared end.
+// Compare both outlines up to the clearance checked on the SVG, including edges between sampled vertices.
+function partnerGap(partner: Pt[][], limit: number) {
+  const bounds = (p: Pt[]): Box => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const [x, y] of p) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    return [x0, y0, x1, y1];
+  };
+  const pieces = partner.map((q) => ({q, box: pad(bounds(q), limit)}));
+  return (route: Pt[][]) => {
+    let gap = limit;
+    for (const p of route) {
+      const [x0, y0, x1, y1] = bounds(p);
+      for (const {q, box} of pieces) {
+        if (x1 < box[0] || y1 < box[1] || x0 > box[2] || y0 > box[3]) continue;
+        if (polysMeet(p, q)) return 0;
+        for (const [a, b] of [[p, q], [q, p]]) for (const pt of a)
+          for (let i = 0; i < b.length; i++) gap = Math.min(gap, segDist(pt, b[i], b[(i + 1) % b.length]));
+      }
+    }
+    return gap;
+  };
+}
 // distance along the ray p + s*u (s >= 0) to where it enters box b, or to segment a-b; null when it misses (check_rules.py _ray_box, _ray_seg)
 const rayBox = (p: Pt, u: Pt, b: Box): number | null => {
   let lo = 0, hi = Infinity;
@@ -315,11 +347,12 @@ const fittedArrows = (mol: any, ctx: Ctx) => {
 // heads of one figure differ in size.  Here every half head has one size (FISHHOOK_HEAD, in line widths, three quarters
 // of Octet's curved-arrow head so that a short hook still shows its curve), pointing along the chord of its own length
 // as Octet's does, and the shaft stops at its notch: the head takes over there at the full width of the line, narrowing
-// to the tip on one side, with the barb on the other (the side Octet puts it).
+// to the tip on one side, with the barb on the other (the side Octet puts it).  Routing, a kept route, the gaps in a
+// hydrogen bond, the obstacles and the SVG all take an arrow's shapes from here.
 const FISHHOOK_HEAD = {length: 6, centre: 5.25, width: 2};
 function drawnShapes(a: any, f: any, L: number): number[][][] {
   const shapes = arrowShapes(a, f, L) as number[][][];
-  const half = (a.end ?? (a.kind === 'fishhook' ? 'left' : 'full'));
+  const half = headsOf(a).end;
   if (half !== 'left' && half !== 'right') return shapes;
   const heads = shapes.filter((q) => q.length === 3);
   if (heads.length !== 1) return shapes;
@@ -338,8 +371,9 @@ function drawnShapes(a: any, f: any, L: number): number[][][] {
   };
   const T = path[path.length - 1], back = cut(path, H).pop()!;
   const dl = dist(back, T) || 1, u: Pt = [(T[0] - back[0]) / dl, (T[1] - back[1]) / dl], n: Pt = [-u[1], u[0]];
-  // the barb on the side Octet draws it
-  const ob = heads[0][1], sgn = ((ob[0] - T[0]) * n[0] + (ob[1] - T[1]) * n[1]) >= 0 ? 1 : -1;
+  // the barb on the side Octet draws it (render.ts: a left half head's barb is at -n, a right one's at +n), which on a
+  // tight arc is not always the side Octet's own notch falls on from this shorter head's axis
+  const sgn = half === 'left' ? -1 : 1;
   const base: Pt = [T[0] - u[0] * H, T[1] - u[1] * H], notch: Pt = [T[0] - u[0] * C, T[1] - u[1] * C];
   const shaft = cut(path, C);
   const out: number[][][] = shapes.filter((q) => q.length !== 3 && q.length !== 4);
@@ -350,7 +384,12 @@ function drawnShapes(a: any, f: any, L: number): number[][][] {
     out.push([[p[0] + m[0], p[1] + m[1]], [q[0] + m[0], q[1] + m[1]], [q[0] - m[0], q[1] - m[1]], [p[0] - m[0], p[1] - m[1]]]);
   }
   const end = shaft[shaft.length - 1];
-  out.push([T, [base[0] + n[0] * sgn * W, base[1] + n[1] * sgn * W], [end[0] + n[0] * sgn * hw, end[1] + n[1] * sgn * hw], [end[0] - n[0] * sgn * hw, end[1] - n[1] * sgn * hw]]);
+  // The SVG fills all subpaths together. Keep the head's winding the same as
+  // the shaft's so their overlap at the notch cannot cancel the fill.
+  const head = [T, [base[0] + n[0] * sgn * W, base[1] + n[1] * sgn * W],
+                [end[0] + n[0] * sgn * hw, end[1] + n[1] * sgn * hw],
+                [end[0] - n[0] * sgn * hw, end[1] - n[1] * sgn * hw]];
+  out.push(sgn < 0 ? head : [T, head[3], head[2], head[1]]);
   return out;
 }
 
@@ -417,7 +456,7 @@ function inkOf(mol: any, ctx: Ctx, job: any, d: any, more: {curved?: number[][][
   else {
     const straight = fittedArrows(mol, ctx);
     for (const c of obstacleCaps(mol, placed(mol, d, ctx, straight), job)) out.push({kind: 'caption', atoms: [], box: c.box});
-    for (const a of straight) for (const poly of arrowShapes(a, f, L)) out.push({kind: 'arrow', atoms: [], poly});
+    for (const a of straight) for (const poly of drawnShapes(a, f, L)) out.push({kind: 'arrow', atoms: [], poly});
     for (const sh of mol.shapes ?? []) for (const poly of shapeInk(sh, f, L)) out.push({kind: 'shape', atoms: [], poly});
   }
   for (const poly of more.curved ?? []) out.push({kind: 'curved', atoms: [], poly});
@@ -427,7 +466,7 @@ function inkOf(mol: any, ctx: Ctx, job: any, d: any, more: {curved?: number[][][
 // the captions, straight arrows and shapes of the shared ink, from captions already placed and arrows already fitted
 const fixedInkOf = (mol: any, ctx: Ctx, job: any, caps: any[], straight: any[]): Ink[] => [
   ...obstacleCaps(mol, caps, job).map((c: any): Ink => ({kind: 'caption', atoms: [], box: c.box})),
-  ...straight.flatMap((a: any) => arrowShapes(a, ctx.f, L)).map((poly: number[][]): Ink => ({kind: 'arrow', atoms: [], poly})),
+  ...straight.flatMap((a: any) => drawnShapes(a, ctx.f, L)).map((poly: number[][]): Ink => ({kind: 'arrow', atoms: [], poly})),
   ...(mol.shapes ?? []).flatMap((sh: any) => shapeInk(sh, ctx.f, L)).map((poly: number[][]): Ink => ({kind: 'shape', atoms: [], poly}))];
 // the distance field of the ink kept by `keep`, over `box`
 const inkField = (ink: Ink[], box: Box, keep: (x: Ink) => boolean = () => true) =>
@@ -647,69 +686,60 @@ function lengthenLabelBonds(mol: any, ctx: Ctx, job: any, extra: Set<number> = n
 }
 
 // A local curved arrow (a bond's electrons onto one of its own atoms, or an atom's pair into one of its own bonds) with
-// too little room is given some on request (opts.stretchArrows {ids, ratio}): its bond grows to `ratio` (at most
-// R.STRETCH_CAP) standard bond lengths, the smaller side moving out along the bond.  A ring bond keeps its length.
+// too little room is given some on request (opts.stretchArrows {ids, ratio, ratios}): its bond grows to ratios[id], else
+// `ratio`, standard bond lengths, the smaller side moving out along the bond.  The bonds of a numbered atom crowded by
+// its neighbours (opts.stretchAt {refs, ratio, ratios}, ratios by ref) grow too, the numbered atom staying, to leave its
+// number and marks a seat; and bonds asked to give crowded labels and marks room (opts.stretchBonds [{a, b, move, ratio}]
+// by atom ref) grow with the side of `move`.  Each bond grows once, to the longest length asked of it (at most
+// R.STRETCH_CAP) that it can take: longer than it is, the asked side moving out (a ring bond keeps its length).  The
+// order of the requests does not matter; equal lengths go to an arrow, a number, then room, then by name.
+// Reported as stretched for the arrow's id, 'number' or 'room'.
 function localBondOf(r: CurvedReq): [number, number] | null {
   if (r.src.kind === 'bond' && r.snk.kind === 'atom' && r.src.atoms.includes(r.snk.atoms[0])) return [r.src.atoms[0], r.src.atoms[1]];
   if (r.src.kind === 'atom' && r.snk.kind === 'bond' && r.snk.atoms.includes(r.src.atoms[0])) return [r.snk.atoms[0], r.snk.atoms[1]];
   return null;
 }
 function stretchArrowBonds(mol: any, job: any) {
-  const ask = job.options?.stretchArrows, rows: any[] = [];
-  if (!ask?.ids?.length && !job.options?.stretchAt?.refs?.length && !job.options?.stretchBonds?.length) return rows;
-  const ratio = Math.min(R.STRETCH_CAP, Math.max(1, Number(ask?.ratio) || 1));
+  const o = job.options ?? {}, refs: string[] = job.refs ?? [], arrows = o.stretchArrows ?? {}, at = o.stretchAt ?? {}, rows: any[] = [];
+  const ratioOf = (v: any) => Math.min(R.STRETCH_CAP, Math.max(1, Number(v) || 1));
+  const bondOf = (i: number, j: number) => (i < 0 || j < 0 ? -1 : mol.bonds.findIndex((b: any) => b.type !== HBOND && b.atoms.includes(i) && b.atoms.includes(j)));
+  type Ask = {bond: number; moving: number; atoms: number[]; ratio: number; why: string; rank: number};
+  const asks: Ask[] = [];
+  const ask = (bi: number, moving: number, ratio: number, why: string, rank: number) => {
+    const b = mol.bonds[bi], anchor = b.atoms[0] === moving ? b.atoms[1] : b.atoms[0], atoms = branchSide(mol, moving, anchor, bi);
+    const from = mol.atoms[anchor].location, to = mol.atoms[moving].location, length = Math.hypot(to[0] - from[0], to[1] - from[1]);
+    if (atoms && length > 1e-9 && ratio - length > 1e-6) asks.push({bond: bi, moving, atoms, ratio, why, rank});   // locations are in standard bond lengths
+  };
+  const arrowIds = new Set<string>([...(arrows.ids ?? []), ...Object.keys(arrows.ratios ?? {})]);
   for (const r of (job.curved ?? []) as CurvedReq[]) {
-    const pair = ask?.ids?.includes(r.id) ? localBondOf(r) : null;
-    const bi = pair ? mol.bonds.findIndex((b: any) => b.type !== HBOND && b.atoms.includes(pair[0]) && b.atoms.includes(pair[1])) : -1;
-    if (bi < 0 || rows.some((x) => x.bond === bi)) continue;
+    const pair = arrowIds.has(r.id) ? localBondOf(r) : null, bi = pair ? bondOf(pair[0], pair[1]) : -1;
+    if (bi < 0) continue;
     const b = mol.bonds[bi];
     const ends = b.atoms.map((i: number) => ({i, atoms: branchSide(mol, i, b.atoms[0] === i ? b.atoms[1] : b.atoms[0], bi)}))
       .filter((c: any) => c.atoms).sort((p: any, q: any) => p.atoms.length - q.atoms.length);
-    if (!ends.length) continue;
-    const {i: moving, atoms} = ends[0], anchor = b.atoms[0] === moving ? b.atoms[1] : b.atoms[0];
-    const from = mol.atoms[anchor].location, to = mol.atoms[moving].location, length = Math.hypot(to[0] - from[0], to[1] - from[1]);
-    const grow = ratio - length;           // locations are in standard bond lengths
-    if (grow <= 1e-6) continue;
-    const ux = (to[0] - from[0]) / length, uy = (to[1] - from[1]) / length;
-    for (const j of atoms) { const q = mol.atoms[j].location; mol.atoms[j].location = [q[0] + ux * grow, q[1] + uy * grow, ...q.slice(2)]; }
-    rows.push({bond: bi, arrow: r.id, ratio});
+    const ratio = Object.hasOwn(arrows.ratios ?? {}, r.id) ? arrows.ratios[r.id] : arrows.ratio;
+    if (ends.length) ask(bi, ends[0].i, ratioOf(ratio), r.id, 0);
   }
-  // the bonds of a numbered atom crowded by its neighbours (opts.stretchAt {refs, ratio}) grow too, to leave its number
-  // and marks a seat; reported as stretched for 'number'
-  const at = job.options?.stretchAt;
-  const atRatio = Math.min(R.STRETCH_CAP, Math.max(1, Number(at?.ratio) || 1));
-  for (const ref of (at?.refs ?? []) as string[]) {
-    const i = (job.refs ?? []).indexOf(ref);
-    if (i < 0) continue;
-    mol.bonds.forEach((b: any, bi: number) => {
-      if (b.type === HBOND || !b.atoms.includes(i) || rows.some((x) => x.bond === bi)) return;
-      // the numbered atom stays: the side of its neighbour moves out
-      const moving = b.atoms[0] === i ? b.atoms[1] : b.atoms[0], atoms = branchSide(mol, moving, i, bi), anchor = i;
-      if (!atoms) return;
-      const from = mol.atoms[anchor].location, to = mol.atoms[moving].location, length = Math.hypot(to[0] - from[0], to[1] - from[1]);
-      const grow = atRatio - length;
-      if (grow <= 1e-6) return;
-      const ux = (to[0] - from[0]) / length, uy = (to[1] - from[1]) / length;
-      for (const j of atoms) { const q = mol.atoms[j].location; mol.atoms[j].location = [q[0] + ux * grow, q[1] + uy * grow, ...q.slice(2)]; }
-      rows.push({bond: bi, arrow: 'number', ratio: atRatio});
+  for (const ref of new Set<string>([...(at.refs ?? []), ...Object.keys(at.ratios ?? {})])) {
+    const i = refs.indexOf(ref);
+    if (i >= 0) mol.bonds.forEach((b: any, bi: number) => {
+      if (b.type !== HBOND && b.atoms.includes(i)) ask(bi, b.atoms[0] === i ? b.atoms[1] : b.atoms[0], ratioOf(at.ratios?.[ref] ?? at.ratio), ref, 1);
     });
   }
-  // bonds grown to give crowded labels and marks room (opts.stretchBonds [{a, b, move, ratio}] by atom ref): the side of
-  // `move` moves out along the bond; reported as stretched for 'room'
-  for (const sb of (job.options?.stretchBonds ?? []) as any[]) {
-    const refs = job.refs ?? [], ia = refs.indexOf(sb.a), ib = refs.indexOf(sb.b), im = refs.indexOf(sb.move);
-    if (ia < 0 || ib < 0 || (im !== ia && im !== ib)) continue;
-    const bi = mol.bonds.findIndex((b: any) => b.type !== HBOND && b.atoms.includes(ia) && b.atoms.includes(ib));
-    if (bi < 0 || rows.some((x) => x.bond === bi)) continue;
-    const anchor = im === ia ? ib : ia, atoms = branchSide(mol, im, anchor, bi);
-    if (!atoms) continue;
-    const r = Math.min(R.STRETCH_CAP, Math.max(1, Number(sb.ratio) || 1));
-    const from = mol.atoms[anchor].location, to = mol.atoms[im].location, length = Math.hypot(to[0] - from[0], to[1] - from[1]);
-    const grow = r - length;
-    if (grow <= 1e-6) continue;
-    const ux = (to[0] - from[0]) / length, uy = (to[1] - from[1]) / length;
-    for (const j of atoms) { const q = mol.atoms[j].location; mol.atoms[j].location = [q[0] + ux * grow, q[1] + uy * grow, ...q.slice(2)]; }
-    rows.push({bond: bi, arrow: 'room', ratio: r});
+  for (const sb of (o.stretchBonds ?? []) as any[]) {
+    const ia = refs.indexOf(sb.a), ib = refs.indexOf(sb.b), im = refs.indexOf(sb.move), bi = bondOf(ia, ib);
+    if (bi >= 0 && (im === ia || im === ib)) ask(bi, im, ratioOf(sb.ratio), `${sb.a}-${sb.b}-${sb.move}`, 2);
+  }
+  const best = new Map<number, Ask>();
+  const before = (x: Ask, y: Ask) => (Math.abs(x.ratio - y.ratio) > 1e-9 ? x.ratio > y.ratio : x.rank !== y.rank ? x.rank < y.rank : x.why !== y.why ? x.why < y.why : x.moving < y.moving);
+  for (const x of asks) { const y = best.get(x.bond); if (!y || before(x, y)) best.set(x.bond, x); }
+  // a branch moves rigidly and holds no other bond's end alone, so the bonds grow independently
+  for (const x of [...best.values()].sort((p, q) => p.bond - q.bond)) {
+    const b = mol.bonds[x.bond], anchor = b.atoms[0] === x.moving ? b.atoms[1] : b.atoms[0];
+    const from = mol.atoms[anchor].location, to = mol.atoms[x.moving].location, length = Math.hypot(to[0] - from[0], to[1] - from[1]);
+    const grow = x.ratio - length, ux = (to[0] - from[0]) / length, uy = (to[1] - from[1]) / length;
+    for (const j of x.atoms) { const q = mol.atoms[j].location; mol.atoms[j].location = [q[0] + ux * grow, q[1] + uy * grow, ...q.slice(2)]; }
+    rows.push({bond: x.bond, arrow: x.rank === 0 ? x.why : x.rank === 1 ? 'number' : 'room', ratio: x.ratio});
   }
   return rows;
 }
@@ -1542,7 +1572,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
         if (polys.some((q) => polysMeet(q, h.hull))) { out.push('runs over a hashed bond'); break; }
       }
     }
-    if (req.snk.kind === 'gap' && !(req.electrons === 2 && req.snk.atoms.filter((x: number) => !req.src.atoms.includes(x)).length === 1)) {
+    if (req.snk.kind === 'gap' && req.snk.receiver === undefined) {
       const reach = (i: number) => { const b = symbolInk(i); return b ? boxDist(end, b) : dist(end, px[i]); };
       const ownReach = Math.min(...req.snk.atoms.map(reach)), panel = String(job.refs?.[req.snk.atoms[0]] ?? '').split('.')[0] + '.';
       for (let j = 0; j < px.length; j++)
@@ -1690,16 +1720,22 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
         || (end === req.snk && req.src.kind === 'atom' && end.atoms.includes(req.src.atoms[0]));
       return !local && l2 > 0 && Math.abs(((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / l2 - tm) > 0.245 * lineSpan(bi);
     };
+    // a kept route as it is drawn: a fishhook keeps Octet's own half head, as when it was routed (the saved file reads it
+    // back as 'half'; an explicit 'left' reads back as 'left' and fails arrows_head)
+    const keptArrow = (k: any, id = 0): any => {
+      const arrow: any = {id, kind: req.electrons === 1 ? 'fishhook' : 'curved', from: k.from, to: k.to, bend: k.bend, colour: '#000000', start: k.start ?? 'none'};
+      if (k.end != null || req.electrons !== 1) arrow.end = k.end ?? 'full';
+      return arrow;
+    };
     // a kept head at an atom (or at the atom receiving a new bond's pair) that points beside it (more than 45 degrees off
     // the middle of its symbol; check_rules.py _head_beside) is routed again
     const besideHead = (k: any): boolean => {
       const tgt = req.snk.kind === 'atom' && !(req.src.kind === 'bond' && req.src.atoms.includes(req.snk.atoms[0])) ? req.snk.atoms[0]
-        : req.snk.kind === 'gap' && req.electrons !== 1 ? req.snk.atoms.find((i) => !req.src.atoms.includes(i)) : undefined;
-      if (tgt === undefined || req.snk.kind === 'gap' && req.snk.atoms.filter((i) => !req.src.atoms.includes(i)).length !== 1) return false;
-      const arrow: any = {id: 0, kind: req.electrons === 1 ? 'fishhook' : 'curved', from: k.from, to: k.to, bend: k.bend, colour: '#000000',
-        start: k.start ?? 'none', end: k.end ?? (req.electrons === 1 ? 'left' : 'full')};
+        : req.snk.receiver;
+      if (tgt === undefined) return false;
+      const arrow = keptArrow(k);
       const tip: Pt = [k.to[0] * L, -k.to[1] * L];
-      const head = (arrowShapes(arrow, f, L) as number[][][]).find((q) => q.length >= 3 && q.some((v) => dist(v as Pt, tip) < 0.5));
+      const head = drawnShapes(arrow, f, L).find((q) => q.length >= 3 && q.some((v) => dist(v as Pt, tip) < 0.5));
       const rest = head ? head.filter((v) => dist(v as Pt, tip) >= 0.5) : [];
       if (!rest.length) return false;
       const u = norm([tip[0] - rest.reduce((t, v) => t + v[0], 0) / rest.length, tip[1] - rest.reduce((t, v) => t + v[1], 0) / rest.length]);
@@ -1731,10 +1767,9 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
     // a kept arrow that touches other ink or letters (its layout may have changed since it was routed), or whose head
     // lies within 3 px of other ink, is routed again
     const tightHead = (k: any): boolean => {
-      const arrow: any = {id: 0, kind: req.electrons === 1 ? 'fishhook' : 'curved', from: k.from, to: k.to, bend: k.bend, colour: '#000000',
-        start: k.start ?? 'none', end: k.end ?? (req.electrons === 1 ? 'left' : 'full')};
+      const arrow = keptArrow(k);
       const tip: Pt = [k.to[0] * L, -k.to[1] * L];
-      const shapes = arrowShapes(arrow, f, L) as number[][][];
+      const shapes = drawnShapes(arrow, f, L);
       const head = shapes.find((q) => q.length >= 3 && q.some((v) => dist(v as Pt, tip) < 0.5));
       const endAtoms = new Set([...req.src.atoms, ...req.snk.atoms]);       // the letters of its own end atoms are its targets
       const fld = new Field(union(shapes.flat().map((v) => [v[0], v[1], v[0], v[1]] as Box)) ?? bounds, {polys: [...basePolys, ...done.flatMap((p) => p.polys)],
@@ -1748,14 +1783,10 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
     const kept = opts.fixedCurved?.[req.id];
     const retained = kept && !offMiddle(req.src, kept.from) && !offMiddle(req.snk, kept.to) && !besideHead(kept) && !tightHead(kept) ? kept : undefined;
     if (retained) {
-      const arrow: any = {id: 900 + done.length, kind: req.electrons === 1 ? 'fishhook' : 'curved',
-        from: retained.from, to: retained.to, bend: retained.bend, colour: '#000000', start: retained.start ?? 'none'};
-      // a fishhook keeps Octet's own half head, as when it was routed (the saved file reads it back as 'half'; an explicit
-      // 'left' reads back as 'left' and fails arrows_head)
-      if (retained.end != null || req.electrons !== 1) arrow.end = retained.end ?? 'full';
+      const arrow = keptArrow(retained, 900 + done.length);
       const path = arrowPath(arrow, L) as Pt[];
       const length = path.slice(1).reduce((sum, p, k) => sum + dist(p, path[k]), 0);
-      done.push({req, arrow, polys: arrowShapes(arrow, f, L) as number[][][],
+      done.push({req, arrow, polys: drawnShapes(arrow, f, L),
         info: {start: 'retained', end: 'retained', bend: arrow.bend, length_bonds: length / L, chord_bonds: dist(path[0], path[path.length - 1]) / L}});
       continue;
     }
@@ -1793,7 +1824,8 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
     const matePath = mate ? arrowPath(mate.arrow, L) as Pt[] : [];
     const mateDir: Pt | null = mate ? norm([matePath[matePath.length - 1][0] - matePath[Math.max(0, matePath.length - 3)][0], matePath[matePath.length - 1][1] - matePath[Math.max(0, matePath.length - 3)][1]]) : null;
     const fieldNoMate = mate ? new FieldSet([bases[0], ...done.filter((q) => q !== mate).map(fieldOf)]) : field;
-    const mateField = mate ? fieldOf(mate) : null;
+    const mateClear = R.ARROW_CLEAR_BOND * L + 0.01;  // allow for rounding in the exported SVG
+    const gapToMate = mate ? partnerGap(mate.polys as Pt[][], mateClear) : null;
     const at = (p: Pt) => (meetAt && dist(p, meetAt) < MEET_FREE * L ? fieldNoMate : field).at(p);
     // the drawn ink alone (no letters): what lies under the body or inside the head is measured against it
     const inkField = new FieldSet([bases[1], ...doneFields]);
@@ -1856,13 +1888,12 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
       if (side.kind === 'gap') {
         const a = px[side.atoms[0]], b = px[side.atoms[1]], dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1;
         // an electron pair that makes a new bond: the head reaches the atom that receives it
-        const receivers = side.atoms.filter((i) => !req.src.atoms.includes(i));
-        if (req.electrons !== 1 && receivers.length === 1) {
-          const asAtom: End = {kind: 'atom', atoms: receivers};
+        if (side.receiver !== undefined) {
+          const asAtom: End = {kind: 'atom', atoms: [side.receiver]};
           // a bare receiving vertex: in repair, heads may also end a little farther out, clear of its bonds (still within
           // check_rules.py BARE_HEAD_REACH)
-          const gaps = atomBox(receivers[0]) ? [gapAtom] : repair ? [BARE_HEAD_GAP * L, 0.1 * L, 0.13 * L, 0.16 * L] : [BARE_HEAD_GAP * L];
-          for (const gapR of gaps) for (const ang of radial(repair ? 48 : 24)) { const p = boundary(receivers[0], ang, gapR); out.push({p, tag: `to-atom a${Math.round((ang * 180) / Math.PI)}${gapR !== gaps[0] ? ':' + (gapR / L).toFixed(2) : ''}`, t: .5, tm: .5, ex: 0, atom: receivers[0], pen: aim(p, asAtom) + misread(p, asAtom) + besideMates(receivers[0], p)}); }
+          const gaps = atomBox(side.receiver) ? [gapAtom] : repair ? [BARE_HEAD_GAP * L, 0.1 * L, 0.13 * L, 0.16 * L] : [BARE_HEAD_GAP * L];
+          for (const gapR of gaps) for (const ang of radial(repair ? 48 : 24)) { const p = boundary(side.receiver, ang, gapR); out.push({p, tag: `to-atom a${Math.round((ang * 180) / Math.PI)}${gapR !== gaps[0] ? ':' + (gapR / L).toFixed(2) : ''}`, t: .5, tm: .5, ex: 0, atom: side.receiver, pen: aim(p, asAtom) + misread(p, asAtom) + besideMates(side.receiver, p)}); }
           return out;
         }
         const fractions = req.electrons === 1 ? [.5, .45, .55, .3, .7] : [.5, .4, .6, .3, .7, ...(repair ? [.26, .35, .65, .74] : [])];
@@ -1967,7 +1998,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
         const wrongW = (pivotW && (midW[0] - halfW[0]) * (pivotW[0] - halfW[0]) + (midW[1] - halfW[1]) * (pivotW[1] - halfW[1]) > 0 ? 1e6 : 0)
           + (localBond && sideW(midW) * sideW(localBond) > 0 ? 1e6 : 0) + (len > R.ARC_RATIO_MAX * chord ? 2e5 : 0);
         if (bestFree && hookPre + wrongW > bestFree.cost + (seatField ? 100 : 0)) continue;
-        const polys = arrowShapes(a, f, L) as number[][][];
+        const polys = drawnShapes(a, f, L);
         // the head is measured along its edges (a corner-only sample misses an edge lying on a bond)
         const headPoly = polys.find((q) => q.length >= 3 && q.some((v) => dist(v as Pt, e.p) < 0.1));
         // as check_rules.py _arrow_crossings judges it: the body may cross a plain bond's or a hydrogen bond's line once,
@@ -2089,12 +2120,10 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
           }
         }
         // the second fishhook of a forming bond does not touch the first, and its head faces the first's head
-        let mateGap = 1e9;
-        if (mateField) for (const poly of polys) for (const v of poly) mateGap = Math.min(mateGap, mateField.at(v as Pt));
+        const mateGap = gapToMate ? gapToMate(polys as Pt[][]) : mateClear;
         const nP = path.length, uIn = norm([path[nP - 1][0] - path[Math.max(0, nP - 3)][0], path[nP - 1][1] - path[Math.max(0, nP - 3)][1]]);
         const facing = mateDir ? Math.max(0, uIn[0] * mateDir[0] + uIn[1] * mateDir[1] + 0.5) * 400 : 0;
-        // Round up on the pixel field: two pixels can leave less white than arrows_clear requires.
-        const touchMate = Math.max(0, Math.ceil(R.ARROW_CLEAR_BOND * L) - mateGap) * 1e4;
+        const touchMate = (mateClear - mateGap) * 1e4;
         // the end points must keep a visible gap (>= 5 px) to the nearest ink, and so must the rest
         const hard = (worst < 5.5 ? (5.5 - worst) * 1e4 : 0) + (headWorst < 5.5 ? (5.5 - headWorst) * 1e4 : 0);
         worst = Math.min(worst, headWorst);
@@ -2146,7 +2175,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
         const ownHook = req.src.kind === 'bond' && e.atom !== undefined && req.src.atoms.includes(e.atom);
         const broken: string[] = [];
         if (Math.min(worstExact, headExact) < 1) broken.push('touches ink');                              // overlap_arrow_*
-        if (mateField && mateGap < 1) broken.push('touches its partner');
+        if (gapToMate && mateGap === 0) broken.push('touches its partner');
         if (!(req.electrons === 1 && req.src.kind === 'atom') && !matches(s.p, req.src) || !matches(e.p, req.snk))
           broken.push('end reads as another atom or bond');                                                 // arrows_ends
         if (meetAt && dist(e.p, meetAt) > R.MEET_BONDS * L) broken.push('fishhook heads apart');            // electron_flow
@@ -2554,7 +2583,7 @@ function crossingDots(mol: any, d: any, cls: string[], arrows: any[], f: any): S
     return poly.some((v) => segDist(v as Pt, e as Pt, n as Pt) <= f.line);
   }));
   for (const a of arrows) {
-    const path = arrowPath(a, L) as Pt[], shapes = arrowShapes(a, f, L) as number[][][];
+    const path = arrowPath(a, L) as Pt[], shapes = drawnShapes(a, f, L);
     for (const b of hbonds) {
       const p = px[b.atoms[0]], q = px[b.atoms[1]];
       if (!path.slice(1).some((v, k) => cross(path[k], v, p, q))) continue;
