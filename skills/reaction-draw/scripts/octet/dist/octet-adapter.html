@@ -10321,6 +10321,10 @@ function placeOxidation(mol, ctx, job) {
     c.y = -(box[1] + 0.18 * ctx.f.size) / L;
   }
 }
+function unpairedTarget(req, paired) {
+  if (paired || req.electrons !== 1 || req.src.kind !== "atom" || req.snk.kind !== "gap" || !req.snk.atoms.includes(req.src.atoms[0])) return void 0;
+  return req.snk.atoms.find((i) => i !== req.src.atoms[0]);
+}
 function routeArrows(mol, ctx, job, seats = []) {
   const { f, measure } = ctx, t0 = now(), opts = job.options ?? {};
   const d0 = render2(mol, f, measure, L), cls = classify(mol, d0, ctx), px = atomPxOf(mol);
@@ -10796,6 +10800,7 @@ function routeArrows(mol, ctx, job, seats = []) {
       const headAtPair = (i, p) => d0.electrons.some((e) => e.atom === i && (e.key?.startsWith("pair") || e.key?.startsWith("radical")) && angDiff(pageDeg(px[i], p), pageDeg(px[i], e.at)) < 50) ? 500 : 0;
       const snkPts = ends(req.snk, 0.19 * L, [0.16 * L, 0.22 * L, 0.3 * L]).filter((s) => !repair || matches(s.p, req.snk)).map((s) => s.atom === void 0 ? s : { ...s, pen: s.pen + headAtPair(s.atom, s.p) });
       const compactHook = req.electrons === 1 && req.src.kind === "atom" && req.snk.kind === "gap";
+      const toward = unpairedTarget(req, pairFirst || !!mate);
       const ownEndHook = (req.src.kind === "bond" && req.snk.kind === "atom" && req.src.atoms.includes(req.snk.atoms[0]) || req.src.kind === "atom" && req.snk.kind === "bond" && req.snk.atoms.includes(req.src.atoms[0])) && (opts.compactArrows ?? []).includes(req.id);
       const minLen = (compactHook || ownEndHook ? 0.45 : 0.62) * L, kind = req.electrons === 1 ? "fishhook" : "curved";
       const tight = req.src.kind === "bond" && req.snk.kind === "bond" && req.src.atoms.some((x) => req.snk.atoms.includes(x));
@@ -10986,8 +10991,9 @@ function routeArrows(mol, ctx, job, seats = []) {
             const head = polys.find((q) => q.length >= 3 && q.some((v) => dist(v, e.p) < 0.1));
             const rest = head ? head.filter((v) => dist(v, e.p) >= 0.1) : [];
             const uHead = rest.length ? norm([e.p[0] - rest.reduce((t, v) => t + v[0], 0) / rest.length, e.p[1] - rest.reduce((t, v) => t + v[1], 0) / rest.length]) : tEnd;
-            const headDev = e.atom !== void 0 ? angleBetween(uHead, norm(sub22(box ? [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2] : px[e.atom], e.p))) : angleBetween(tEnd, norm(sub22(targetPoint(req.snk, e.p), e.p))), tailDev = angleBetween(tStart, norm(sub22(s.p, targetPoint(req.src, s.p))));
-            const aimDir = (headDev > HEAD_DEV ? (headDev - HEAD_DEV) * (e.atom !== void 0 ? 15 : 6) : 0) + (tailDev > 75 ? (tailDev - 75) * 2 : 0);
+            const headDev = e.atom !== void 0 ? angleBetween(uHead, norm(sub22(box ? [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2] : px[e.atom], e.p))) : toward !== void 0 ? angleBetween(uHead, norm(sub22(px[toward], e.p))) : angleBetween(tEnd, norm(sub22(targetPoint(req.snk, e.p), e.p))), tailDev = angleBetween(tStart, norm(sub22(s.p, targetPoint(req.src, s.p))));
+            const missesPartner = toward !== void 0 && headDev > R.HEAD_BESIDE_DEG;
+            const aimDir = (missesPartner ? 1e5 : 0) + (headDev > HEAD_DEV ? (headDev - HEAD_DEV) * (e.atom !== void 0 || toward !== void 0 ? 15 : 6) : 0) + (tailDev > 75 ? (tailDev - 75) * 2 : 0);
             let atBond = 0;
             if (box && rayBox(e.p, uHead, box) === null)
               for (const b of mol.bonds) {

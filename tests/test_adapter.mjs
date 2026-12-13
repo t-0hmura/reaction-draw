@@ -7,7 +7,7 @@ const scripts = new URL('../skills/reaction-draw/scripts/', import.meta.url);
 const html = fs.readFileSync(new URL('octet/dist/octet-adapter.html', scripts), 'utf8');
 const source = html.match(/<script type="module">([\s\S]+)<\/script>/)[1];
 const exportsForTest = `
-export {L, frameInk, partnerGap, polysMeet, drawnShapes, stretchArrowBonds, arrowShapes, arrowPath, frameStyle, DEFAULT_STYLE};
+export {L, unpairedTarget, frameInk, partnerGap, polysMeet, drawnShapes, stretchArrowBonds, arrowShapes, arrowPath, frameStyle, DEFAULT_STYLE};
 export const setRules = (r) => { R = r; };
 `;
 globalThis.window = globalThis;
@@ -26,6 +26,17 @@ test('frames: attached labels after bond growth, including a bare root', () => {
   assert.deepEqual(A.frameInk([0, 1], pieces, labels, centers), [-12, 2, 4, 6]);
   assert.deepEqual(A.frameInk([0], pieces, labels, centers), [-12, 3, 0, 6]);
   assert.deepEqual(A.frameInk([1], pieces, labels, []), [1, 2, 4, 5]);
+});
+
+test('single fishhook: orientation toward the partner without changing the endpoint', () => {
+  const src = {kind: 'atom', atoms: [4]}, snk = {kind: 'gap', atoms: [0, 4]};
+  const req = {src, snk, electrons: 1};
+  assert.equal(A.unpairedTarget(req, false), 0);
+  assert.equal(A.unpairedTarget({...req, snk: {...snk, atoms: [4, 0]}}, false), 0);
+  assert.equal(A.unpairedTarget(req, true), undefined);
+  assert.equal(A.unpairedTarget({...req, electrons: 2}, false), undefined);
+  assert.equal(A.unpairedTarget({...req, src: {kind: 'bond', atoms: [4, 5]}}, false), undefined);
+  assert.deepEqual(snk.atoms, [0, 4]);
 });
 
 // ---- polysMeet: edges on one line ----

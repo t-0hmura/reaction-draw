@@ -1471,6 +1471,14 @@ function placeOxidation(mol: any, ctx: Ctx, job: any) {
     c.y = -(box[1] + .18 * ctx.f.size) / L;
   }
 }
+// With only one fishhook, its tip still ends in the forming bond. Aim
+// its barb toward the other atom instead of the nearest point of the axis.
+function unpairedTarget(req: CurvedReq, paired: boolean) {
+  if (paired || req.electrons !== 1 || req.src.kind !== 'atom' || req.snk.kind !== 'gap' ||
+      !req.snk.atoms.includes(req.src.atoms[0])) return undefined;
+  return req.snk.atoms.find(i => i !== req.src.atoms[0]);
+}
+
 // seats: where the atom numbers would go without arrows; a route through a seat costs more, so an arrow leaves the
 // number its place when it has another good route (the arrow still wins when it has none: numbers are placed after).
 function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
@@ -1938,6 +1946,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
     const snkPts = ends(req.snk, 0.19 * L, [0.16 * L, 0.22 * L, 0.3 * L]).filter((s) => !repair || matches(s.p, req.snk))
       .map((s) => s.atom === undefined ? s : {...s, pen: s.pen + headAtPair(s.atom, s.p)});
     const compactHook = req.electrons === 1 && req.src.kind === 'atom' && req.snk.kind === 'gap';
+    const toward = unpairedTarget(req, pairFirst || !!mate);
     // a local arrow asked to be short (opts.compactArrows): a bond's electrons moving onto one of its own atoms, or an
     // atom's pair moving into one of its own bonds, drawn as a small hook instead of a wide arc
     const ownEndHook = ((req.src.kind === 'bond' && req.snk.kind === 'atom' && req.src.atoms.includes(req.snk.atoms[0])) ||
@@ -2141,8 +2150,12 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
         const uHead = rest.length ? norm([e.p[0] - rest.reduce((t, v) => t + v[0], 0) / rest.length, e.p[1] - rest.reduce((t, v) => t + v[1], 0) / rest.length]) : tEnd;
         // a head at an atom points, as drawn, at the middle of its symbol (check_rules.py _head_beside); elsewhere along the path
         const headDev = e.atom !== undefined ? angleBetween(uHead, norm(sub2(box ? [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2] : px[e.atom], e.p)))
+          : toward !== undefined ? angleBetween(uHead, norm(sub2(px[toward], e.p)))
           : angleBetween(tEnd, norm(sub2(targetPoint(req.snk, e.p), e.p))), tailDev = angleBetween(tStart, norm(sub2(s.p, targetPoint(req.src, s.p))));
-        const aimDir = (headDev > HEAD_DEV ? (headDev - HEAD_DEV) * (e.atom !== undefined ? 15 : 6) : 0) + (tailDev > 75 ? (tailDev - 75) * 2 : 0);
+        // A lone barb can point clear across the gap even with its tip
+        // centered. Prefer a legible direction before optimizing whitespace.
+        const missesPartner = toward !== undefined && headDev > R.HEAD_BESIDE_DEG;
+        const aimDir = (missesPartner ? 1e5 : 0) + (headDev > HEAD_DEV ? (headDev - HEAD_DEV) * (e.atom !== undefined || toward !== undefined ? 15 : 6) : 0) + (tailDev > 75 ? (tailDev - 75) * 2 : 0);
         // a head beside a symbol whose line, carried on, misses the symbol and meets one of that atom's bonds within a bond
         // length reads as pointing at the bond (check_rules.py arrows_ends)
         let atBond = 0;
