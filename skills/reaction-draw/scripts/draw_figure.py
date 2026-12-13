@@ -762,8 +762,15 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
             cur_fig, cur, cur_job, added = search.improve(jobs, cur_fig, cur, cur_job, reason)
             cur_notes += added
             search.remember(cur_job, cur, cur_notes)
+    # A failed check takes priority over optional spacing. Leave the latter
+    # its own allowance if the targeted bond growth clears the last failure.
+    if not cur['ok'] and search.left:
+        jobs = (_retain_growth(j, cur_job) for j in _growth_jobs(cur_fig, cur, _grown_bonds(cur_job)))
+        cur_fig, cur, cur_job, added = search.improve(jobs, cur_fig, cur, cur_job, 'crowded bond grown')
+        cur_notes += added
+        search.remember(cur_job, cur, cur_notes)
     search.room = cur['ok']
-    cur_fig, cur, cur_job, roomed, grown = _room_round(search, cur_fig, cur, cur_job)
+    cur_fig, cur, cur_job, roomed = _room_round(search, cur_fig, cur, cur_job)
     search.room = False
     cur_notes += roomed
     search.remember(cur_job, cur, cur_notes)
@@ -775,11 +782,6 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
     if cur['failed'] == ['species_gap'] and search.left:
         cur_fig, cur, cur_job, added = search.improve(
             _separate_products(cur_fig, cur, cur_job), cur_fig, cur, cur_job, 'independent molecules moved apart')
-        cur_notes += added
-        search.remember(cur_job, cur, cur_notes)
-    if not cur['ok'] and search.left:
-        jobs = (_retain_growth(j, cur_job) for j in _growth_jobs(cur_fig, cur, grown))
-        cur_fig, cur, cur_job, added = search.improve(jobs, cur_fig, cur, cur_job, 'crowded bond grown')
         cur_notes += added
         search.remember(cur_job, cur, cur_notes)
     return _export_choice(search, fig, result, draw, notes)
@@ -1408,15 +1410,19 @@ def _room_choose(fig, result, found):
     return None if best is None else best[-1]
 
 
+def _grown_bonds(job):
+    return [(b['a'], b['b'], b['move'], b['ratio']) for b in (job[1] if job else {}).get('stretchBonds', [])]
+
+
 def _room_round(search, cur_fig, cur, cur_job):
     """Marks of two atoms of one molecule (labels, charge circles, numbers, lone pairs, radical dots; bonded atoms
     included) that stand less than ROOM_PT apart in the kept drawing cur_fig, whether the checks pass or fail: the bond
     growths predicted to part them best (_room_options) scored ROOM_BATCH at a time (no bond grown by more than
     ROOM_SHARE of one batch), each round on the drawing kept so far; a batch is scored only when its best prediction
     lowers the shortfall as far as _room_need asks, and a batch that gives no more room is followed by the next
-    growths.  _room_choose keeps one.  Returns (figure, checks, job, notes, grown bonds)."""
+    growths.  _room_choose keeps one.  Returns (figure, checks, job, notes)."""
     notes, tried = [], set()
-    grown = [(b['a'], b['b'], b['move'], b['ratio']) for b in (cur_job[1] if cur_job else {}).get('stretchBonds', [])]
+    grown = _grown_bonds(cur_job)
     def sign(choice):
         return tuple(sorted((tuple(sorted(c[:2])), c[3]) for c in choice))
     while search.left > 0:
@@ -1456,7 +1462,7 @@ def _room_round(search, cur_fig, cur, cur_job):
         cur_fig, cur, cur_job = found[k][0], found[k][1], jobs[k]
         notes.append('room between crowded labels: grew %s; shortfall %.1f -> %.1f pt' % (
             ', '.join('%s-%s to %.1f' % (u, v, r) for u, v, _, r in batch[k][2]), was, _room_shortfall(cur_fig)))
-    return cur_fig, cur, cur_job, notes, grown
+    return cur_fig, cur, cur_job, notes
 
 
 GROW_RATIOS = (1.25, check_rules.RULES["STRETCH_CAP"])   # a crowded bond grows to these many standard lengths
