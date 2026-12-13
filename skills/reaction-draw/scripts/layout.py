@@ -2909,23 +2909,23 @@ class Layout(object):
     def open_gaps(self, pid):
         """[(sid_a, map_a, sid_b, map_b)]: forming bonds between two molecules whose arrows point at the middle of the
         gap (fishhooks, or a pair from a bond whose atoms are both outside the gap), not at a receiving atom."""
+        import specutil
         out = []
         for ar in self.panels[self.pidx[pid]]['arrows']:
-            ms = ar['to'].get('members') or []
-            if len(ms) != 2 or ms[0]['sid'] == ms[1]['sid']:
+            if not ar['to'].get('members'):
                 continue
-            src = {(ar['from']['sid'], ar['from'][k]) for k in ('atom', 'atom2') if ar['from'][k] is not None}
-            if ar['electrons'] == 2 and sum((m['sid'], m['atom']) not in src for m in ms) == 1:
-                continue                         # the head goes to the atom that receives the pair
-            g = (ms[0]['sid'], ms[0]['atom'], ms[1]['sid'], ms[1]['atom'])
+            _, ends = specutil.arrow_chord(ar)
+            if len(ends) != 2 or ends[0][0] == ends[1][0]:
+                continue
+            g = (*ends[0], *ends[1])
             if g not in out:
                 out.append(g)
         return out
 
     def pair_misread(self, sid, xy):
-        """True when the middle of an open gap of this molecule (open_gaps) is nearer to another atom of the two
-        molecules than to the gap's own atoms: the arrow heads there read as pointing at that atom."""
-        for sa, ma, sb, mb in self.open_gaps(self.sp[sid]['panel']):
+        """True when a third atom of the panel would occupy the middle of a forming bond."""
+        pid = self.sp[sid]['panel']
+        for sa, ma, sb, mb in self.open_gaps(pid):
             if sid not in (sa, sb):
                 continue
             (sid_, m), (osid, om) = ((sa, ma), (sb, mb)) if sa == sid else ((sb, mb), (sa, ma))
@@ -2934,7 +2934,9 @@ class Layout(object):
             p, q = xy[m], self.xy[osid][om]
             mid = ((p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0)
             own = dist(p, q) / 2.0
-            others = [v for k, v in xy.items() if k != m] + [v for k, v in self.xy[osid].items() if k != om]
+            others = [v for k, v in xy.items() if k != m]
+            others += [v for s, pos in self.xy.items() if s != sid and self.sp[s]['panel'] == pid
+                       for k, v in pos.items() if (s, k) != (osid, om)]
             if others and min(dist(mid, v) for v in others) < own:
                 return True
         return False

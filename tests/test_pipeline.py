@@ -74,6 +74,19 @@ class Inputs(unittest.TestCase):
         self.assertEqual(first, specutil.resolve(a))
         self.assertEqual(a, untouched)
 
+    def test_blocked_forming_bond(self):
+        # A short fishhook ends closer to its source than to the spectator,
+        # but the spectator occupies the middle of the forming bond.
+        a, b, other = 'P.a:1', 'P.b:2', 'P.c:3'
+        points = {a: (0, 0), b: (10, 0), other: (7, 0), 'Q.c:3': (5, 0)}
+        request = {'id': 'A', 'electrons': 1, 'from': dict(kind='atom', refs=[a]), 'to': dict(kind='gap', refs=[a, b])}
+        drawn = dict(id='A', start_ref=None, end_ref=None, start=(1, 0), end=(3, 0))
+        fig = SimpleNamespace(curved=[request], atoms={k: {} for k in points}, report=dict(curved=[drawn], pieces={}),
+                              xy=points.__getitem__, labeled=lambda _: False)
+        self.assertIn('blocks the middle', dr.check_rules.det_arrows_ends(fig)[0])
+        points[other] = (7, 10)
+        self.assertEqual(dr.check_rules.det_arrows_ends(fig), [])
+
     def test_receiver_types(self):
         for n, source, dest, target in ((1, ['A'], ['A', 'B'], None), (2, ['A'], ['A', 'B'], 'B'),
                                         (2, ['A'], ['B', 'C'], None), (2, ['A', 'B'], ['A', 'B'], None)):

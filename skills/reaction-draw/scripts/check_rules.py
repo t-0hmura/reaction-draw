@@ -1523,14 +1523,25 @@ def det_arrows_ends(f):
                         out.append(beside)
                     continue
                 a, b = (f.xy(ref) for ref in want_end['refs'])
-                if pt is None or math.dist(pt, ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)) > .4 * math.dist(a, b):
+                mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+                if pt is None or math.dist(pt, mid) > .4 * math.dist(a, b):
                     out.append('%s: head lies outside its forming-bond gap' % c['id'])
                     continue
                 # a head nearer to a third atom than to both atoms of its gap reads as pointing at that atom
                 panel = want_end['refs'][0].split('.')[0] + '.'
                 own = min(_reach(f, pt, r) for r in want_end['refs'])
-                rest = [(_reach(f, pt, r), r) for r in f.atoms if r.startswith(panel) and r not in want_end['refs']
-                        and not f.atoms[r].get('hidden_h')]
+                others = [r for r in f.atoms if r.startswith(panel) and r not in want_end['refs']
+                          and not f.atoms[r].get('hidden_h')]
+                # A fishhook may end short of the middle to avoid a third
+                # molecule. Its tip alone then looks clear, but the forming bond is blocked.
+                species = {r.rsplit(':', 1)[0] for r in want_end['refs']}
+                if c['electrons'] == 1 and len(species) == 2:
+                    reach = min(_reach(f, mid, r) for r in want_end['refs'])
+                    blocked = [r for r in others if r.rsplit(':', 1)[0] not in species and _reach(f, mid, r) < reach]
+                    if blocked:
+                        out.append('%s: %s blocks the middle of the forming bond %s' %
+                                   (c['id'], min(blocked, key=lambda r: _reach(f, mid, r)), '-'.join(want_end['refs'])))
+                rest = [(_reach(f, pt, r), r) for r in others]
                 if rest and min(rest)[0] < own:
                     out.append('%s: head is %.1f pt from %s and %.1f pt from its forming-bond gap %s: it reads as pointing at %s'
                                % (c['id'], min(rest)[0], min(rest)[1], own, '-'.join(want_end['refs']), min(rest)[1]))

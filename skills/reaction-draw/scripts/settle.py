@@ -517,13 +517,14 @@ class Panel(object):
                 pa = pts[:, refs[(sa, ea[0])]] if ea[1] is None else (pts[:, refs[(sa, ea[0])]] + pts[:, refs[(sa, ea[1])]]) / 2
                 pb = pts[:, refs[(sb, eb[0])]] if eb[1] is None else (pts[:, refs[(sb, eb[0])]] + pts[:, refs[(sb, eb[1])]]) / 2
                 total += REACH_W * np.maximum(0.0, np.hypot(pa[:, 0] - pb[:, 0], pa[:, 1] - pb[:, 1]) - lim)
-        # the middle of an open gap, where its arrow heads point, nearer to a third atom of the two molecules
+        # Keep the middle of a forming bond clear of every molecule in
+        # the panel. A spectator can occupy it even when the arc is clear.
         for sa, ma, sb, mb in self.gaps:
             if sa in present and sb in present:
                 pa, pb = pts[:, refs[(sa, ma)]], pts[:, refs[(sb, mb)]]
                 mid = (pa + pb) / 2
                 own = np.hypot(pa[:, 0] - pb[:, 0], pa[:, 1] - pb[:, 1]) / 2
-                rest = [refs[(s, m)] for s in (sa, sb) for m in self.info[s]['maps'] if (s, m) not in ((sa, ma), (sb, mb))]
+                rest = [i for atom, i in refs.items() if atom not in ((sa, ma), (sb, mb))]
                 if rest:
                     near = np.hypot(pts[:, rest, 0] - mid[:, None, 0], pts[:, rest, 1] - mid[:, None, 1]).min(axis=1)
                     total += REACH_W * np.maximum(0.0, own - near)
@@ -1184,7 +1185,8 @@ def _orbit(lay, pid, sids, panel, seats_now, score):
     here = {s: dict(lay.xy[s]) for s in sids}
     best = None
     for fs, fe, ms, me in _pairs(lay, pid, sids):
-        if (ms not in blocked or fs not in blocked) and not _chord_crosses(lay, fs, fe, ms, me):
+        if (ms not in blocked or fs not in blocked) and not _chord_crosses(lay, fs, fe, ms, me) \
+                and not lay.pair_misread(ms, here[ms]):
             continue
         c = lay.end_point(fs, fe, here[fs])
         for deg in ORBIT:
