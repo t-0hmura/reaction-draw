@@ -858,22 +858,26 @@ def _export_choice(search, original, initial, draw, notes):
     return original, initial, notes
 
 
-def _local_arrows(fig, result):
-    """The local curved arrows (a bond's electrons moving onto one of its own atoms, or an atom's pair moving into one of
-    its own bonds) that come close to another arrow or to the letters of an atom that is neither their start nor end (an
-    arrows_clear warning, two arrows touching, or a loop), with the local arrows that share an atom with them."""
+def _crowded_arrows(result):
+    """Use the same findings to request and to verify a shorter route."""
     near = set()
-    for w in result['checks'].get('arrows_clear', {}).get('warnings', []):
-        if w.kind == 'arrow':
-            near.update(w.arrows[:2])
-        elif w.kind == 'label':
-            near.add(w.arrows[0])
-    for x in result['checks'].get('overlap_arrow_arrow', {}).get('findings', []):
-        if x.kind == 'touch':
-            near.update(x.arrows[:2])
-    for x in result['checks'].get('arrows_shape', {}).get('findings', []):
+    checks = result['checks']
+    for name in ('overlap_arrow_bond', 'overlap_arrow_text', 'overlap_arrow_arrow'):
+        for x in checks.get(name, {}).get('findings', []):
+            if name != 'overlap_arrow_arrow' or x.kind == 'touch':
+                near.update(x.arrows)
+    for w in checks.get('arrows_clear', {}).get('warnings', []):
+        if w.kind in ('arrow', 'label'):
+            near.update(w.arrows)
+    for x in checks.get('arrows_shape', {}).get('findings', []):
         if x.kind == 'loop':
-            near.add(x.arrows[0])
+            near.update(x.arrows)
+    return near
+
+
+def _local_arrows(fig, result):
+    """Crowded local arrows and other local arrows that share one of their atoms."""
+    near = _crowded_arrows(result)
     local = {}
     for panel in fig.resolved['panels']:
         for c in panel['curved']:
@@ -1645,20 +1649,6 @@ def _merge_hooks(hooks, options):
     return out
 
 
-def _clear_of_arrows(result, ids):
-    """No arrows_clear warning (from another arrow or an atom's letters), touching arrows or loop names one of the arrows
-    ids."""
-    ids = set(ids)
-    for w in result['checks'].get('arrows_clear', {}).get('warnings', []):
-        if w.kind == 'arrow' and ids & set(w.arrows[:2]) or w.kind == 'label' and w.arrows[0] in ids:
-            return False
-    for x in result['checks'].get('overlap_arrow_arrow', {}).get('findings', []):
-        if x.kind == 'touch' and ids & set(x.arrows[:2]):
-            return False
-    return not any(x.kind == 'loop' and x.arrows[0] in ids
-                   for x in result['checks'].get('arrows_shape', {}).get('findings', []))
-
-
 def _hooks_fit(fig, ids):
     """Each of the arrows ids is short (at most HOOK_MAX_LEN), and a head at a lettered atom points at that atom (turned
     at most HOOK_AIM_DEG from the direction to its center)."""
@@ -1691,7 +1681,7 @@ def _hook_round(search, cur_fig, cur, cur_job, ids):
                 and (sum(after.values()) < sum(before.values()) or fewer < warned))
     usable = [error is None and checked is not None and accept(checked) for _, checked, error in found]
     pick = next((k for k, (candidate, checked, _) in enumerate(found)
-                 if usable[k] and _clear_of_arrows(checked, ids) and _hooks_fit(candidate, ids)), None)
+                 if usable[k] and _crowded_arrows(checked).isdisjoint(ids) and _hooks_fit(candidate, ids)), None)
     if pick is None and found and usable[0] and _hooks_fit(found[0][0], ids):    # no bond length clears them
         pick = 0
     if pick is None:

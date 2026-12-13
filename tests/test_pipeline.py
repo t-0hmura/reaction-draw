@@ -175,6 +175,17 @@ class Inputs(unittest.TestCase):
 
 
 class Search(unittest.TestCase):
+    def test_local_arrow_at_a_bond_or_label(self):
+        arrows = [dict(id=k, **{'from': dict(kind='atom', refs=[a]), 'to': dict(kind='bond', refs=[a, b])})
+                  for k, a, b in [('A', 'O', 'C'), ('B', 'N', 'C'), ('C', 'X', 'Y')]]
+        fig = SimpleNamespace(resolved={'panels': [dict(curved=arrows)]})
+        for kind in ('overlap_arrow_bond', 'overlap_arrow_text'):
+            hit = dr.check_rules.Finding('touch', arrows=['A'])
+            result = dict(checks={kind: dict(findings=[hit])})
+            self.assertEqual(dr._local_arrows(fig, result), ['A', 'B'])
+            self.assertEqual(dr._crowded_arrows(result), {'A'})
+            self.assertFalse(dr._local_arrows(fig, dict(checks={})))
+
     def test_ratio_by_arrow(self):
         def hooks(key, r):
             return dict(compactArrows=[key], stretchArrows=dict(ids=[key], ratio=r))
