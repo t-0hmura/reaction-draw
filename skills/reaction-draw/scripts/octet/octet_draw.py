@@ -839,6 +839,7 @@ def build_job(resolved, options=None):
             'captionRoles': roles, 'fixedChargeAngles': fixed_angles, 'sameAtom': same, 'straightNames': straight_names, 'style': doc_style, 'moveEnds': move_ends,
             'options': dict(options or {}), 'tsFrames': ts_frames, 'rules': RULES,
             'metalCenters': [index[g['center']] for p in resolved['panels'] for g in p.get('metal_geometry', [])],
+            'ionText': [index[a['ref']] for a in atoms if a.get('ion_text')],
             'fixedLabelAligns': [index[a['ref']] for p in resolved['panels'] for a in p['atoms'] if 'native_align' in a],
             'radicalAngles': {k: a['radical_angle'] for k, a in enumerate(atoms) if a.get('radical_angle') is not None},
             # for figure.cdxml (chemdraw_compat.py): coordination bonds as [ligand, metal], and the transition-state atoms

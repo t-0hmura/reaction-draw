@@ -9990,7 +9990,7 @@ function captionBoxes(mol, ctx, job) {
   const own = new Map((job.attached ?? []).map((t) => [mol.captions[t.caption]?.id, t.atom]));
   return obstacleCaps(mol, placed(mol, drawn2(mol, ctx).d, ctx, fittedArrows(mol, ctx)), job).map((c) => ({ box: c.box, atom: own.get(c.id) ?? -1 }));
 }
-function labelClash(mol, ctx, i, caps = []) {
+function labelClash(mol, ctx, job, i, caps = []) {
   const { d, cls, pcs } = drawn2(mol, ctx);
   let value = 0;
   for (const c of caps) if (c.atom !== i) for (const part of pcs[i]) value += Math.max(0, 1 - boxGap(part.box, c.box)) * 1e5;
@@ -10014,8 +10014,8 @@ function labelClash(mol, ctx, i, caps = []) {
     const notOwn = new Field(pad(d.label[i], 8), { polys: d.polygons.filter((_, k) => cls[k] === "bond" && !(owners[k] >= 0 && mol.bonds[owners[k]].atoms.includes(i))) });
     for (const part of pcs[i]) if (notOwn.overBox(part.ink, 1) <= 0) value += 1e6;
   }
-  const a = mol.atoms[i], own = ownSymbol(mol, pcs, atomPxOf(mol), i);
-  if (own && !a.circled && (Math.abs(a.charge ?? 0) >= 2 || a.charge && a.radical)) {
+  const own = ownSymbol(mol, pcs, atomPxOf(mol), i);
+  if (own && job.ionText.includes(i)) {
     for (const part of pcs[i]) if (part.sign && part.box[1] >= (own[1] + own[3]) / 2) value += 1e6;
   }
   return value;
@@ -10138,7 +10138,7 @@ function placeFoldedHydrogens(mol, ctx, job) {
     const cost = () => {
       const side = SIDE_DEG[hydrogenSide(mol, ctx, i) ?? ""];
       if (numbered && side === SIDE_DEG.right) return Infinity;
-      return labelClash(mol, ctx, i, caps) + (seat !== null && side === seat ? 2e5 : 0) + (dotSeat !== null && side === dotSeat ? 2e5 : 0) + foreignShort(mol, ctx, job, i) * 20 + hydrogenRoomShort(mol, ctx, i) * 2e4 + (side !== void 0 && bondDirs.some((b) => angDiff(side, b) < 45) || hydrogenOnBond(mol, ctx, i) ? 1e6 : 0) + (side !== void 0 && hbondDirs.some((b) => angDiff(side, b) < 46) ? 3e5 : 0) + (hydrogenInDoubleBondV(mol, i, side) ? 1e6 : 0);
+      return labelClash(mol, ctx, job, i, caps) + (seat !== null && side === seat ? 2e5 : 0) + (dotSeat !== null && side === dotSeat ? 2e5 : 0) + foreignShort(mol, ctx, job, i) * 20 + hydrogenRoomShort(mol, ctx, i) * 2e4 + (side !== void 0 && bondDirs.some((b) => angDiff(side, b) < 45) || hydrogenOnBond(mol, ctx, i) ? 1e6 : 0) + (side !== void 0 && hbondDirs.some((b) => angDiff(side, b) < 46) ? 3e5 : 0) + (hydrogenInDoubleBondV(mol, i, side) ? 1e6 : 0);
     };
     let best = stacked ? Infinity : cost(), chosen = mol.atoms[i].align;
     if (best < 1) continue;
@@ -10175,7 +10175,7 @@ function keepHydrogenSides(mol, ctx, job) {
       const saved = mol.atoms[i].align, short2 = foreignShort(mol, ctx, job, i, L);
       const fit = (stackable(mol, i) ? ["left", "right", "above", "below"] : ["left", "right"]).find((align) => {
         mol.atoms[i].align = align;
-        return sideOf(i) === want && labelClash(mol, ctx, i, caps) < 1 && foreignShort(mol, ctx, job, i, L) <= short2 + 1e-6;
+        return sideOf(i) === want && labelClash(mol, ctx, job, i, caps) < 1 && foreignShort(mol, ctx, job, i, L) <= short2 + 1e-6;
       });
       mol.atoms[i].align = fit ?? saved;
     }

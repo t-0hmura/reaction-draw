@@ -1084,7 +1084,7 @@ function captionBoxes(mol: any, ctx: Ctx, job: any): {box: Box; atom: number}[] 
 }
 // How badly atom i's label sits: its bonds without a visible line, and its letters on other letters, on bond ink or on
 // a caption other than its own (caps: captionBoxes).
-function labelClash(mol: any, ctx: Ctx, i: number, caps: {box: Box; atom: number}[] = []): number {
+function labelClash(mol: any, ctx: Ctx, job: any, i: number, caps: {box: Box; atom: number}[] = []): number {
   const {d, cls, pcs} = drawn(mol, ctx);
   let value = 0;
   for (const c of caps) if (c.atom !== i) for (const part of pcs[i]) value += Math.max(0, 1 - boxGap(part.box, c.box)) * 100000;
@@ -1113,10 +1113,9 @@ function labelClash(mol: any, ctx: Ctx, i: number, caps: {box: Box; atom: number
     const notOwn = new Field(pad(d.label[i], 8), {polys: d.polygons.filter((_: any, k: number) => cls[k] === 'bond' && !(owners[k] >= 0 && mol.bonds[owners[k]].atoms.includes(i)))});
     for (const part of pcs[i]) if (notOwn.overBox(part.ink, 1) <= 0) value += 1e6;
   }
-  // a charge written as text (Zn2+, a charged radical) whose sign lies wholly below the middle of the symbol reads as a
-  // subscript and fails ion_text (check_rules.py): the alignment decides which side Octet seats the sign on
-  const a = mol.atoms[i], own = ownSymbol(mol, pcs, atomPxOf(mol), i);
-  if (own && !a.circled && (Math.abs(a.charge ?? 0) >= 2 || (a.charge && a.radical)))
+  // Use the same ion_text flag as the checker. Hydrogen bonds can push a monatomic ion's sign below its symbol.
+  const own = ownSymbol(mol, pcs, atomPxOf(mol), i);
+  if (own && job.ionText.includes(i))
     for (const part of pcs[i]) if (part.sign && part.box[1] >= (own[1] + own[3]) / 2) value += 1e6;
   return value;
 }
@@ -1282,7 +1281,7 @@ function placeFoldedHydrogens(mol: any, ctx: Ctx, job: any) {
     const cost = () => {
       const side = SIDE_DEG[hydrogenSide(mol, ctx, i) ?? ''];
       if (numbered && side === SIDE_DEG.right) return Infinity;
-      return labelClash(mol, ctx, i, caps) + (seat !== null && side === seat ? 200000 : 0) + (dotSeat !== null && side === dotSeat ? 200000 : 0)
+      return labelClash(mol, ctx, job, i, caps) + (seat !== null && side === seat ? 200000 : 0) + (dotSeat !== null && side === dotSeat ? 200000 : 0)
         + foreignShort(mol, ctx, job, i) * 20
         // H written too near a bond of the molecule fail the checks as letters on a bond do
         + hydrogenRoomShort(mol, ctx, i) * 20000
@@ -1331,7 +1330,7 @@ function keepHydrogenSides(mol: any, ctx: Ctx, job: any) {
       // nor, within a bond, nearer the letters of another molecule than the side it leaves: the layout kept half a bond
       // of white beside the side the label had, and bonds still grow after this step (lengthenLabelBonds, a squeezed ring)
       const saved = mol.atoms[i].align, short = foreignShort(mol, ctx, job, i, L);
-      const fit = (stackable(mol, i) ? ['left', 'right', 'above', 'below'] : ['left', 'right']).find((align) => { mol.atoms[i].align = align; return sideOf(i) === want && labelClash(mol, ctx, i, caps) < 1 && foreignShort(mol, ctx, job, i, L) <= short + 1e-6; });
+      const fit = (stackable(mol, i) ? ['left', 'right', 'above', 'below'] : ['left', 'right']).find((align) => { mol.atoms[i].align = align; return sideOf(i) === want && labelClash(mol, ctx, job, i, caps) < 1 && foreignShort(mol, ctx, job, i, L) <= short + 1e-6; });
       mol.atoms[i].align = fit ?? saved;
     }
   }
