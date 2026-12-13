@@ -74,6 +74,16 @@ class Inputs(unittest.TestCase):
         self.assertEqual(first, specutil.resolve(a))
         self.assertEqual(a, untouched)
 
+    def test_concave_ring_substituent(self):
+        # The ring turns inward at vertex 2. Its smaller angle is outside
+        # on either side of the page and with either neighbor order.
+        adj = {1: [2, 5], 2: [1, 3], 3: [2, 4], 4: [3, 5], 5: [4, 1]}
+        for sign in (-1, 1):
+            points = {1: (-1, 0), 2: (0, sign), 3: (1, 0), 4: (1, 2 * sign), 5: (-1, 2 * sign)}
+            for k in adj:
+                for ends in (adj[k], adj[k][::-1]):
+                    self.assertEqual(specutil.concave_vertex(k, ends, adj, points.__getitem__), k == 2)
+
     def test_blocked_forming_bond(self):
         # A short fishhook ends closer to its source than to the spectator,
         # but the spectator occupies the middle of the forming bond.

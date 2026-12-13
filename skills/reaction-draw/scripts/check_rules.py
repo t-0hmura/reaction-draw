@@ -2813,6 +2813,7 @@ def _branch_size(f, ref, parent):
 
 
 def det_ring_substituents(f):
+    from specutil import concave_vertex
     ring = {frozenset(e) for e in _ring_bonds(f)}
     out = []
     for ref, nb in f.nbrs.items():
@@ -2822,7 +2823,8 @@ def det_ring_substituents(f):
             continue
         ds = sorted(angle_of(f.xy(ref), f.xy(n)) for n in rn)
         span = (ds[1] - ds[0]) % 360
-        start, gap = (ds[0], span) if span >= 180 else (ds[1], 360 - span)
+        concave = len(exo) == 1 and concave_vertex(ref, rn, f.nbrs, f.xy)
+        start, gap = (ds[0], span) if (span >= 180) != concave else (ds[1], 360 - span)
         bisector = (start + gap / 2) % 360
         snapped = round(bisector / 30) * 30 % 360
         if adiff(bisector, snapped) <= 5:

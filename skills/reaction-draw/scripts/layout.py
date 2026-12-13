@@ -1090,7 +1090,9 @@ def iupac_positions(mol, positions, kept=(), crowded=None, blocked=None):
                     move(i, exo[0], degree + 180)
         if len(ring) != 2 or len(exo) not in (1, 2):
             continue
-        start, size = max(gaps([direction(i, j) for j in ring]), key=lambda g: g[1])
+        import specutil
+        concave = len(exo) == 1 and specutil.concave_vertex(i, ring, mol.adj, pos.__getitem__)
+        start, size = (min if concave else max)(gaps([direction(i, j) for j in ring]), key=lambda g: g[1])
         bisector = (start + size / 2) % 360
         snap = round(bisector / 30) * 30 % 360
         if adiff(snap, bisector) <= 5:

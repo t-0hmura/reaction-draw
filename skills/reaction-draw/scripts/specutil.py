@@ -1302,6 +1302,32 @@ def label_text(sp, a, xy):
     return sym + hs
 
 
+def concave_vertex(center, neighbors, adj, point):
+    """At a concave vertex the smaller angle is outside the ring.
+    Compare the local turn with the winding of the shortest ring through the two neighbors."""
+    first, last = neighbors
+    previous, queue = {first: center}, [first]
+    for atom in queue:
+        if atom == last:
+            break
+        for other in adj[atom]:
+            if other != center and other not in previous:
+                previous[other] = atom
+                queue.append(other)
+    if last not in previous:
+        return False
+    x, y = point(center)
+    def cross(a, b):
+        u, v = point(a)
+        w, z = point(b)
+        return (u - x) * (z - y) - (v - y) * (w - x)
+    area, atom = 0.0, last
+    while atom != first:
+        area += cross(previous[atom], atom)
+        atom = previous[atom]
+    return area * cross(first, last) < 0
+
+
 def receiver(electrons, source, ends):
     """Only a pair forming a bond to a single new atom targets that atom."""
     outside = [r for r in ends if r not in source]
