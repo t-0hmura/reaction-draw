@@ -287,6 +287,28 @@ class Resources(unittest.TestCase):
             self.assertIn('previous output', messages[-1])
             self.assertTrue(all((out / name).read_bytes() == b'previous' for name in dr.OUTPUTS))
 
+    def test_adapter_page_load(self):
+        import octet_run
+        api = SimpleNamespace(TimeoutError=TimeoutError)
+        html = Path(__file__).resolve()
+        with mock.patch.dict(sys.modules, {'playwright.sync_api': api}):
+            for entry in ('drawFigures', 'drawFigure', 'readCdxml'):
+                for step in ('goto', 'wait_for_function'):
+                    browser, first, second = mock.Mock(), mock.Mock(), mock.Mock()
+                    browser.new_page.side_effect = [first, second]
+                    getattr(first, step).side_effect = TimeoutError()
+                    self.assertIs(octet_run._adapter_page(browser, html, entry, []), second)
+                    first.close.assert_called_once()
+                    first.evaluate.assert_not_called()
+                    second.close.assert_not_called()
+            for error, attempts in ((TimeoutError, 2), (ValueError, 1)):
+                browser = mock.Mock()
+                page = browser.new_page.return_value
+                page.goto.side_effect = error()
+                with self.assertRaises(error):
+                    octet_run._adapter_page(browser, html, 'drawFigures', [])
+                self.assertEqual(page.close.call_count, attempts)
+
     def test_bad_browser_response(self):
         for line in ('{"ok":false}', '', 'invalid'):
             key = ('test', 'test')

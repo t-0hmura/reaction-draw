@@ -141,6 +141,24 @@ def run_job(job_path, browser=None, started=None):
     return _finish(job, t0, T, *drawn)
 
 
+def _adapter_page(browser, html, entry, errors):
+    """Retry one timed-out page load before running any drawing or file operation."""
+    from playwright.sync_api import TimeoutError as PageTimeout
+    for attempt in range(2):
+        page = browser.new_page(viewport={'width': 1600, 'height': 900})
+        try:
+            page.on('pageerror', lambda e: errors.append(str(e)))
+            if entry != 'readCdxml':
+                page.on('console', lambda m: errors.append('console: ' + m.text) if m.type == 'error' else None)
+            page.goto(html.as_uri(), timeout=30000 * WAIT_SCALE)
+            page.wait_for_function('() => typeof window.%s === "function"' % entry, timeout=60000 * WAIT_SCALE)
+            return page
+        except BaseException as exc:
+            page.close()
+            if attempt or errors or not isinstance(exc, PageTimeout):
+                raise
+
+
 def _draw_in(browser, job, T):
     """The drawing of one job in a running browser: (page result, the figure.cdxml read back, page errors, compat error,
     browser version).  job['pngs'] False: figure.png and figure_small.png are not made (a candidate only checked)."""
@@ -148,12 +166,8 @@ def _draw_in(browser, job, T):
     html = Path(job['html'])
     errors, fresh_errors = [], []
     t = time.perf_counter()
-    page = browser.new_page(viewport={'width': 1600, 'height': 900})
+    page = _adapter_page(browser, html, 'drawFigure', errors)
     try:
-        page.on('pageerror', lambda e: errors.append(str(e)))
-        page.on('console', lambda m: errors.append('console: ' + m.text) if m.type == 'error' else None)
-        page.goto(html.as_uri(), timeout=30000 * WAIT_SCALE)
-        page.wait_for_function('() => typeof window.drawFigure === "function"', timeout=60000 * WAIT_SCALE)
         T['page_load'] = time.perf_counter() - t
         t = time.perf_counter()
         res = page.evaluate('async j => await drawFigure(j)', job['page'])
@@ -165,11 +179,8 @@ def _draw_in(browser, job, T):
     (out / 'figure.svg').write_text(res['svg'], encoding='utf-8')
     # the .cdxml file, read in a fresh page with Octet's CDXML reader alone, is what reload.json gives as "cdxml_only"
     t = time.perf_counter()
-    fresh = browser.new_page(viewport={'width': 1600, 'height': 900})
+    fresh = _adapter_page(browser, html, 'readCdxml', fresh_errors)
     try:
-        fresh.on('pageerror', lambda e: fresh_errors.append(str(e)))
-        fresh.goto(html.as_uri(), timeout=30000 * WAIT_SCALE)
-        fresh.wait_for_function('() => typeof window.readCdxml === "function"', timeout=60000 * WAIT_SCALE)
         meta = res.get('meta') or {}
         cdxml_file = fresh.evaluate('async q => await readCdxml(q.text, q.refs, q.numbers, q.ids, q.roles)',
                                     {'text': chemdraw_compat.restore((out / 'figure.cdxml').read_text(encoding='utf-8')), 'refs': meta.get('refs', []),
@@ -238,12 +249,8 @@ def score_jobs(browser, req):
     for candidates that are only checked."""
     t0 = time.perf_counter()
     errors = []
-    page = browser.new_page(viewport={'width': 1600, 'height': 900})
+    page = _adapter_page(browser, Path(req['html']), 'drawFigures', errors)
     try:
-        page.on('pageerror', lambda e: errors.append(str(e)))
-        page.on('console', lambda m: errors.append('console: ' + m.text) if m.type == 'error' else None)
-        page.goto(Path(req['html']).as_uri(), timeout=30000 * WAIT_SCALE)
-        page.wait_for_function('() => typeof window.drawFigures === "function"', timeout=60000 * WAIT_SCALE)
         results = page.evaluate('async js => await drawFigures(js)', req['jobs'])
     finally:
         page.close()
