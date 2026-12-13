@@ -7,7 +7,7 @@ const scripts = new URL('../skills/reaction-draw/scripts/', import.meta.url);
 const html = fs.readFileSync(new URL('octet/dist/octet-adapter.html', scripts), 'utf8');
 const source = html.match(/<script type="module">([\s\S]+)<\/script>/)[1];
 const exportsForTest = `
-export {L, unpairedTarget, frameInk, partnerGap, polysMeet, drawnShapes, stretchArrowBonds, arrowShapes, arrowPath, frameStyle, DEFAULT_STYLE};
+export {L, gapFraction, unpairedTarget, frameInk, partnerGap, polysMeet, drawnShapes, stretchArrowBonds, arrowShapes, arrowPath, frameStyle, DEFAULT_STYLE};
 export const setRules = (r) => { R = r; };
 `;
 globalThis.window = globalThis;
@@ -32,6 +32,9 @@ test('single fishhook: orientation toward the partner without changing the endpo
   const src = {kind: 'atom', atoms: [4]}, snk = {kind: 'gap', atoms: [0, 4]};
   const req = {src, snk, electrons: 1};
   assert.equal(A.unpairedTarget(req, false), 0);
+  near(A.gapFraction(snk, A.unpairedTarget(req, false)), 0.3, 'partner first');
+  near(A.gapFraction({kind: 'gap', atoms: [4, 0]}, 0), 0.7, 'partner last');
+  near(A.gapFraction(snk, A.unpairedTarget(req, true)), 0.5, 'paired heads');
   assert.equal(A.unpairedTarget({...req, snk: {...snk, atoms: [4, 0]}}, false), 0);
   assert.equal(A.unpairedTarget(req, true), undefined);
   assert.equal(A.unpairedTarget({...req, electrons: 2}, false), undefined);

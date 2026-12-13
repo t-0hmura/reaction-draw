@@ -10325,6 +10325,9 @@ function unpairedTarget(req, paired) {
   if (paired || req.electrons !== 1 || req.src.kind !== "atom" || req.snk.kind !== "gap" || !req.snk.atoms.includes(req.src.atoms[0])) return void 0;
   return req.snk.atoms.find((i) => i !== req.src.atoms[0]);
 }
+function gapFraction(end, toward) {
+  return toward === void 0 ? 0.5 : end.atoms[0] === toward ? 0.3 : 0.7;
+}
 function routeArrows(mol, ctx, job, seats = []) {
   const { f, measure } = ctx, t0 = now(), opts = job.options ?? {};
   const d0 = render2(mol, f, measure, L), cls = classify(mol, d0, ctx), px = atomPxOf(mol);
@@ -10727,6 +10730,7 @@ function routeArrows(mol, ctx, job, seats = []) {
         fusedDx = t;
         fusedDr = r;
       };
+      const toward = unpairedTarget(req, pairFirst || !!mate);
       const ends = (side, gapAtom, extras) => {
         const out = [];
         if (side.kind === "atom") {
@@ -10761,12 +10765,13 @@ function routeArrows(mol, ctx, job, seats = []) {
             }
             return out;
           }
+          const tm2 = gapFraction(side, side === req.snk ? toward : void 0);
           const fractions = req.electrons === 1 ? [0.5, 0.45, 0.55, 0.3, 0.7] : [0.5, 0.4, 0.6, 0.3, 0.7, ...repair ? [0.26, 0.35, 0.65, 0.74] : []];
           const offsets = req.electrons === 1 ? [0, 0.08 * L, -0.08 * L] : [0, 0.08 * L, -0.08 * L, 0.18 * L, -0.18 * L, ...repair ? [0.195 * L, -0.195 * L, 0.199 * L, -0.199 * L] : []];
           const meet2 = (p) => meetAt ? Math.max(0, dist(p, meetAt) - MEET * L) * 60 : 0;
           for (const t of fractions) for (const off of offsets) {
             const p = [a[0] + dx * t - dy / len3 * off, a[1] + dy * t + dx / len3 * off];
-            out.push({ p, tag: `gap:${t}:${off}`, t, tm: 0.5, ex: 0, pen: Math.abs(t - 0.5) * 60 + (pairFirst && Math.abs(t - 0.5) > 0.1 ? 1e5 : 0) + meet2(p) + aim(p, side) });
+            out.push({ p, tag: `gap:${t}:${off}`, t, tm: tm2, ex: 0, pen: Math.abs(t - tm2) * 60 + (pairFirst && Math.abs(t - 0.5) > 0.1 ? 1e5 : 0) + meet2(p) + aim(p, side) });
           }
           if (meetAt) for (const r of [0.06, 0.08, 0.1]) for (const ang of radial(16)) {
             const p = [meetAt[0] + r * L * Math.cos(ang), meetAt[1] + r * L * Math.sin(ang)];
@@ -10800,7 +10805,6 @@ function routeArrows(mol, ctx, job, seats = []) {
       const headAtPair = (i, p) => d0.electrons.some((e) => e.atom === i && (e.key?.startsWith("pair") || e.key?.startsWith("radical")) && angDiff(pageDeg(px[i], p), pageDeg(px[i], e.at)) < 50) ? 500 : 0;
       const snkPts = ends(req.snk, 0.19 * L, [0.16 * L, 0.22 * L, 0.3 * L]).filter((s) => !repair || matches(s.p, req.snk)).map((s) => s.atom === void 0 ? s : { ...s, pen: s.pen + headAtPair(s.atom, s.p) });
       const compactHook = req.electrons === 1 && req.src.kind === "atom" && req.snk.kind === "gap";
-      const toward = unpairedTarget(req, pairFirst || !!mate);
       const ownEndHook = (req.src.kind === "bond" && req.snk.kind === "atom" && req.src.atoms.includes(req.snk.atoms[0]) || req.src.kind === "atom" && req.snk.kind === "bond" && req.snk.atoms.includes(req.src.atoms[0])) && (opts.compactArrows ?? []).includes(req.id);
       const minLen = (compactHook || ownEndHook ? 0.45 : 0.62) * L, kind = req.electrons === 1 ? "fishhook" : "curved";
       const tight = req.src.kind === "bond" && req.snk.kind === "bond" && req.src.atoms.some((x) => req.snk.atoms.includes(x));

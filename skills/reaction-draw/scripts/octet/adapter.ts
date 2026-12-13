@@ -1479,6 +1479,12 @@ function unpairedTarget(req: CurvedReq, paired: boolean) {
   return req.snk.atoms.find(i => i !== req.src.atoms[0]);
 }
 
+// Paired heads meet in the middle. With no partner arrow, prefer
+// the existing in-gap candidate nearest the other atom, in either order.
+function gapFraction(end: End, toward?: number) {
+  return toward === undefined ? .5 : end.atoms[0] === toward ? .3 : .7;
+}
+
 // seats: where the atom numbers would go without arrows; a route through a seat costs more, so an arrow leaves the
 // number its place when it has another good route (the arrow still wins when it has none: numbers are placed after).
 function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
@@ -1871,6 +1877,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
       fusedDx = t; fusedDr = r;
     };
     type Cand = {p: Pt; tag: string; t: number; tm: number; ex: number; atom?: number; pen: number; fail?: number};
+    const toward = unpairedTarget(req, pairFirst || !!mate);
     const ends = (side: End, gapAtom: number, extras: number[]): Cand[] => {
       const out: Cand[] = [];
       if (side.kind === 'atom') {
@@ -1904,12 +1911,13 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
           for (const gapR of gaps) for (const ang of radial(repair ? 48 : 24)) { const p = boundary(side.receiver, ang, gapR); out.push({p, tag: `to-atom a${Math.round((ang * 180) / Math.PI)}${gapR !== gaps[0] ? ':' + (gapR / L).toFixed(2) : ''}`, t: .5, tm: .5, ex: 0, atom: side.receiver, pen: aim(p, asAtom) + misread(p, asAtom) + besideMates(side.receiver, p)}); }
           return out;
         }
+        const tm = gapFraction(side, side === req.snk ? toward : undefined);
         const fractions = req.electrons === 1 ? [.5, .45, .55, .3, .7] : [.5, .4, .6, .3, .7, ...(repair ? [.26, .35, .65, .74] : [])];
         const offsets = req.electrons === 1 ? [0, .08 * L, -.08 * L] : [0, .08 * L, -.08 * L, .18 * L, -.18 * L, ...(repair ? [.195 * L, -.195 * L, .199 * L, -.199 * L] : [])];
         const meet = (p: Pt) => (meetAt ? Math.max(0, dist(p, meetAt) - MEET * L) * 60 : 0);
         for (const t of fractions) for (const off of offsets) {
           const p: Pt = [a[0] + dx * t - dy / len * off, a[1] + dy * t + dx / len * off];
-          out.push({p, tag: `gap:${t}:${off}`, t, tm: .5, ex: 0, pen: Math.abs(t - .5) * 60 + (pairFirst && Math.abs(t - .5) > .1 ? 1e5 : 0) + meet(p) + aim(p, side)});
+          out.push({p, tag: `gap:${t}:${off}`, t, tm, ex: 0, pen: Math.abs(t - tm) * 60 + (pairFirst && Math.abs(t - .5) > .1 ? 1e5 : 0) + meet(p) + aim(p, side)});
         }
         if (meetAt) for (const r of [.06, .08, .1]) for (const ang of radial(16)) {
           const p: Pt = [meetAt[0] + r * L * Math.cos(ang), meetAt[1] + r * L * Math.sin(ang)];
@@ -1946,7 +1954,6 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
     const snkPts = ends(req.snk, 0.19 * L, [0.16 * L, 0.22 * L, 0.3 * L]).filter((s) => !repair || matches(s.p, req.snk))
       .map((s) => s.atom === undefined ? s : {...s, pen: s.pen + headAtPair(s.atom, s.p)});
     const compactHook = req.electrons === 1 && req.src.kind === 'atom' && req.snk.kind === 'gap';
-    const toward = unpairedTarget(req, pairFirst || !!mate);
     // a local arrow asked to be short (opts.compactArrows): a bond's electrons moving onto one of its own atoms, or an
     // atom's pair moving into one of its own bonds, drawn as a small hook instead of a wide arc
     const ownEndHook = ((req.src.kind === 'bond' && req.snk.kind === 'atom' && req.src.atoms.includes(req.snk.atoms[0])) ||
