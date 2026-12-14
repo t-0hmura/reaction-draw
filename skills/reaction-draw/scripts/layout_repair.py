@@ -7,7 +7,6 @@ recomputed from the original SMILES. Explicit coordinates may move at most 0.3 b
 """
 import collections
 import copy
-import hashlib
 import itertools
 import math
 
@@ -1559,18 +1558,13 @@ def _seat_key(lay, pid, sats):
     """Everything the seat step of a panel reads: its hydrogen bonds, arrows and species with their places, and the
     places in the previous panel."""
     panel = lay.panels[lay.pidx[pid]]
-    parts = [pid, repr(panel['hbonds']), repr(panel['arrows']), repr(sorted(lay.style.items())), repr(sorted(sats.items()))]
-    for q in (pid, lay.prev_panel.get(pid)):
-        if q is None:
-            continue
-        for key in lay.panels[lay.pidx[q]]['species']:
-            sid = q + '.' + key
-            if sid in lay.xy:
-                sp = lay.sp[sid]
-                parts.append((sid, repr(sp['graph']), repr(sorted(sp['residue'].items())), repr(sorted(sp['label'].items())),
-                              repr(sorted(sp['abbrev'].items())), repr(sp['show']),
-                              tuple(sorted((m, round(x, 6), round(y, 6)) for m, (x, y) in lay.xy[sid].items()))))
-    return hashlib.sha1(repr(parts).encode()).hexdigest()
+    # Include the complete species (charges, maps, labels and display options),
+    # any edits to the preceding panel, and the actual unrounded coordinates.
+    panels = [pid, lay.prev_panel.get(pid)]
+    species = [(sid, sp, lay.xy[sid]) for sid, sp in lay.sp.items()
+               if sp['panel'] in panels and sid in lay.xy]
+    return specutil.frozen((panel, lay.style, lay.spec.get('drawing'), sats, species,
+                            getattr(lay, 'number_sizes', {}), lay.text_over))
 
 
 def panel_cost(lay, pid):

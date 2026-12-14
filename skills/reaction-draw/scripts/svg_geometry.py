@@ -10,6 +10,31 @@ SVG_NS = 'http://www.w3.org/2000/svg'
 ET.register_namespace('', SVG_NS)
 ET.register_namespace('xlink', 'http://www.w3.org/1999/xlink')
 
+# Arial (= Helvetica, Liberation Sans) advance widths per 1000 em, ASCII
+_ARIAL = dict(zip(' !"#$%&\'()*+,-./', (278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278)))
+_ARIAL.update({c: 556 for c in '0123456789'})
+_ARIAL.update(dict(zip(':;<=>?@', (278, 278, 584, 584, 584, 556, 1015))))
+_ARIAL.update(dict(zip('ABCDEFGHIJKLMNOPQRSTUVWXYZ', (667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
+                                                     667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611))))
+_ARIAL.update(dict(zip('[\\]^_`', (278, 278, 278, 469, 556, 333))))
+_ARIAL.update(dict(zip('abcdefghijklmnopqrstuvwxyz', (556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556,
+                                                     556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500))))
+_ARIAL.update({'{': 334, '|': 260, '}': 334, '~': 584, '′': 191, '″': 382, '−': 584, '–': 556})
+
+
+def text_width(text, size_pt, bond_pt=14.4):
+    """Width of a plain text in Arial at size_pt, in bond lengths (digits after a letter in a label count as subscripts)."""
+    return sum(_ARIAL.get(ch, 556) for ch in text) / 1000.0 * size_pt / bond_pt
+
+
+def label_width(text, size_pt=10.0, bond_pt=14.4):
+    w = 0.0
+    for k, ch in enumerate(text):
+        small = ch.isdigit() and k > 0 and text[k - 1].isalpha() or (ch.isdigit() and k > 0 and text[k - 1].isdigit())
+        w += _ARIAL.get(ch, 556) / 1000.0 * size_pt * (0.75 if small else 1.0)
+    return w / bond_pt
+
+
 class CheckError(Exception):
     """An SVG that cannot be read."""
 
@@ -103,6 +128,21 @@ def point_in_poly(x, y, pts):
 def poly_area(pts):
     return 0.5 * sum(pts[i][0] * pts[(i + 1) % len(pts)][1] - pts[(i + 1) % len(pts)][0] * pts[i][1]
                      for i in range(len(pts)))
+
+
+def signed_box_gap(a, b):
+    """Positive clearance or negative penetration along the less overlapping axis."""
+    dx = max(a[0] - b[2], b[0] - a[2])
+    dy = max(a[1] - b[3], b[1] - a[3])
+    if dx >= 0 or dy >= 0:
+        return math.hypot(max(dx, 0.0), max(dy, 0.0))
+    return max(dx, dy)
+
+
+def crosses(p, q, r, s, tolerance=0.0):
+    """Strict crossings only. Shared endpoints and collinear segments do not cross."""
+    return (_orient(p, q, r) * _orient(p, q, s) < -tolerance
+            and _orient(r, s, p) * _orient(r, s, q) < -tolerance)
 
 
 def bbox_gap(a, b):

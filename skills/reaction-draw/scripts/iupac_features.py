@@ -4,6 +4,8 @@
 import collections
 import math
 
+from rules import Finding
+
 REACTION_KINDS = ('single', 'equilibrium', 'resonance', 'both', 'stoich', 'retro')
 METALS = set(('Li Be Na Mg Al K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn '
               'Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi '
@@ -24,8 +26,15 @@ GEOMETRIES = {
 }
 
 
+class SpecError(ValueError):
+    """The spec file is wrong; the message says where."""
+
+    def __init__(self, problems):
+        self.problems = [problems] if isinstance(problems, str) else list(problems)
+        super().__init__('\n'.join(self.problems))
+
+
 def fail(message):
-    from specutil import SpecError
     raise SpecError(message)
 
 
@@ -242,12 +251,15 @@ def electron_flow_errors(arrows, by_id=None, atoms=None, bonds=None, pair_counts
                 return ['%s:%s' % (a['sid'], mp) for a in end.get('members', [end]) for mp in [a['atom']] + ([] if a['atom2'] is None else [a['atom2']])]
             cleavage = any(set(refs(r['to'])) & set(key) for r in rows)
             if advisory and cleavage and any(r['electrons'] == 1 for r in rows) and (count != 2 or len(rows) != 2 or any(r['electrons'] != 1 for r in rows)):
-                out.append('%s: bond homolysis needs two one-electron fishhooks, one for each electron' % '-'.join(key))
+                out.append(Finding('%s: bond homolysis needs two one-electron fishhooks, one for each electron' % '-'.join(key),
+                                   kind='homolysis', warning=True, atoms=key))
             if advisory and count > 2:
-                out.append('%s: more than two electrons leave one bond in a step' % '-'.join(key))
+                out.append(Finding('%s: more than two electrons leave one bond in a step' % '-'.join(key),
+                                   kind='outgoing electrons', warning=True, atoms=key))
     for key, rows in gaps.items():
         if advisory and sum(r['electrons'] for r in rows) != 2:
-            out.append('%s: a new bond needs two electrons, supplied by two fishhooks or one full-headed arrow' % '-'.join(key))
+            out.append(Finding('%s: a new bond needs two electrons, supplied by two fishhooks or one full-headed arrow' % '-'.join(key),
+                               kind='new bond electrons', warning=True, atoms=key))
     return out
 
 

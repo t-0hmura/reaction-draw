@@ -115,23 +115,27 @@ def check_names(tmp):
     def drawn(spec, out):
         name = rr.PREFIX[spec.parent.name] + spec.stem
         return name, True, 1.0, '', dict(rr.measure(base / name), exports=1, evaluations=1, draws=0, made=0)
-    saved = sys.argv, rr.run, rr.INPUTS, rr.LAYOUT
+    saved = sys.argv, rr.run, rr.INPUTS, rr.LAYOUT, rr.SUITES
 
     def main(inputs, *args):
         sys.argv, rr.run, rr.INPUTS, rr.LAYOUT = ['run_regression.py', '--out', str(tmp / 'out')] + list(args), drawn, \
             inputs, specs[2:]
+        rr.SUITES = dict(templates=['t'], specs=['st'], layout=['c'])
         try:
             with contextlib.redirect_stdout(io.StringIO()) as said:
                 return rr.main(), said.getvalue()
         finally:
-            sys.argv, rr.run, rr.INPUTS, rr.LAYOUT = saved
+            sys.argv, rr.run, rr.INPUTS, rr.LAYOUT, rr.SUITES = saved
     assert main(specs[:2], 'no-such-input') == (1, 'no input matches: no-such-input\n')
     assert not (tmp / 'out').exists()
     for args in (('--baseline', str(base)), ('--baseline', str(base), '--layout'), ('--baseline', str(base), 't')):
         rc, said = main(specs[:2], *args)
         assert rc == 0, (args, said)
     rc, said = main(specs[1:2], '--baseline', str(base))
-    assert rc == 1 and 'template_t not drawn in this run' in ' '.join(said.split()), said
+    assert rc == 1 and 'missing' in said and 'template_t' in said, said
+    assert main(specs[1:2])[0] == 1
+    assert main(specs[:2] + specs[:1])[0] == 1
+    assert main(specs[1:2], 'st')[0] == 0
     rc, said = main(specs[:2], '--baseline', str(base), '--layout', 'c')
     assert rc == 0 and '(1 drawings in both)' in said, said
 

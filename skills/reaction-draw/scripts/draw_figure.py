@@ -13,11 +13,11 @@ Exit status (of the BEST version when several are drawn): 0 when every check pas
 """
 import argparse
 import collections
-import hashlib
 import concurrent.futures
 import copy
 import itertools
 import json
+import importlib
 import math
 import os
 import signal
@@ -76,8 +76,9 @@ def _progress(message, always=False):
         LAST_PROGRESS = now
 
 
-def _write_state(out, **parts):
-    state = check_rules.load_state(out) if (out / '.state.json').is_file() else {}
+def _write_state(out, state=None, **parts):
+    if state is None:
+        state = check_rules.load_state(out) if (out / '.state.json').is_file() else {}
     state.update(parts)
     (out / '.state.json').write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding='utf-8')
 
@@ -100,7 +101,7 @@ def _lock(path):
 
 
 def run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, browser_cmd=None,
-        draw=None, log=print, dpi=None):
+        draw=None, log=print, dpi=None, capture=None):
     """Draw and check while holding the output-directory lock."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -111,11 +112,11 @@ def run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, b
         log(message)
         return 2, {'error': message}
     with lock:
-        return _run_locked(spec_path, out, png_width, octet_dir, node_modules, browser_cmd, draw, log, dpi)
+        return _run_locked(spec_path, out, png_width, octet_dir, node_modules, browser_cmd, draw, log, dpi, capture)
 
 
 def _run_locked(spec_path, out, png_width=None, octet_dir=None, node_modules=None, browser_cmd=None,
-                draw=None, log=print, dpi=None):
+                draw=None, log=print, dpi=None, capture=None):
     try:
         _publish(out)  # finish a set interrupted between file replacements
         for orphan in out.glob('.draw-work-*'):
@@ -135,7 +136,7 @@ def _run_locked(spec_path, out, png_width=None, octet_dir=None, node_modules=Non
                         log(line)
                 else:
                     messages.append(line)
-            code, report = _run(spec_path, work, png_width, octet_dir, node_modules, browser_cmd, draw, stage, dpi)
+            code, report = _run(spec_path, work, png_width, octet_dir, node_modules, browser_cmd, draw, stage, dpi, capture)
             if code == 2 or not (work / 'figure.svg').is_file():
                 for line in messages:
                     log(line)
@@ -348,12 +349,8 @@ def _retryable(result):
     """Retry only if at least one finding can change with automatic placement (of the hydrogen-bond findings, a line
     that crosses a bond or another hydrogen bond's line, a charge circle near a dotted line, since the circle can
     move, and a curved arrow touching a dotted line, since the arrow or the molecules can move)."""
-    return any(not (name in ('arrows_steps', 'residue_codes', 'hbond_dots')
-                    or name == 'radical_marks' and 'not from radicals' in finding
-                    or name == 'arrows_ends' and finding.startswith('arrow ') and ': no route found from ' in finding
-                    or ('hbond ' in finding or 'hydrogen bond' in finding) and name not in ('overlap_charge', 'overlap_arrow_bond')
-                    and not (name == 'bond_crossing' and finding.startswith('hbond ')
-                             and (' crosses bond ' in finding or ' crosses hbond ' in finding)))
+    return any(name not in ('arrows_steps', 'residue_codes', 'hbond_dots')
+               and getattr(finding, 'kind', None) not in ('inferred radical', 'unrouted')
                for name in result['failed'] for finding in result['checks'][name]['findings'])
 
 
@@ -529,14 +526,24 @@ def _collapsed_bond(resolved):
 def _order(resolved, options=None):
     """Tie breaker for equally good new drawings, first by atom, then coordinates and mark choices."""
     return (tuple(sorted((a['ref'], a['x'], a['y']) for p in resolved['panels'] for a in p['atoms'])),
-            _job_key((resolved, options)))
+            repr(_job_key((resolved, options))))
 
 
 def _job_key(job):
     """Notes report the path to a layout, not a drawing instruction."""
     resolved, options = job
-    data = {k: v for k, v in resolved.items() if k != 'notes'}
-    return hashlib.sha256(json.dumps((data, options or {}), sort_keys=True, separators=(',', ':')).encode()).digest()
+    return specutil.frozen(({k: v for k, v in resolved.items() if k != 'notes'}, options or {}))
+
+
+def _changes(base, value):
+    """Only the edits to the seed take up space in a candidate key."""
+    if type(base) is type(value) and base == value:
+        return ()
+    if isinstance(base, dict) and isinstance(value, dict) and base.keys() == value.keys():
+        return tuple((k, _changes(base[k], v)) for k, v in value.items() if base[k] != v)
+    if isinstance(base, list) and isinstance(value, list) and len(base) == len(value):
+        return tuple((k, _changes(a, b)) for k, (a, b) in enumerate(zip(base, value)) if a != b)
+    return (None, specutil.frozen(value))
 
 
 class _Search:
@@ -548,6 +555,17 @@ class _Search:
         self.room_left = ROOM_DRAWS
         self.room = False
         self.history = []
+        self.seed = getattr(fig, 'resolved', {})
+        self.reset_counts(stats)
+
+    def key(self, job):
+        resolved, options = job
+        def instructions(r):
+            return {k: v for k, v in r.items() if k != 'notes'}
+        return _changes(instructions(self.seed), instructions(resolved)), specutil.frozen(options or {})
+
+    def reset_counts(self, stats):
+        self.stats = stats
         stats.update(generated=0, draws=0, accepted=[], duplicates=0, room_draws=0)
 
     @property
@@ -560,7 +578,7 @@ class _Search:
         keys, batch, errors = [], {}, {}
         for resolved, options in jobs:
             job = resolved, self.wrap(options)
-            key = _job_key(job)
+            key = self.key(job)
             if key in self.cache or key in batch:
                 self.stats['duplicates'] += 1
             elif (pair := _collapsed_bond(resolved)):
@@ -582,8 +600,10 @@ class _Search:
             self.stats['draws'] += len(batch)
             _progress('first layout')
             started = time.monotonic()
-            drawn = octet_draw.score(list(batch.values()), self.out, workers=PAIR_WORKERS, **self.args)
+            drawn = octet_draw.score(list(batch.values()), self.out, workers=PAIR_WORKERS,
+                                     timing=self.stats.setdefault('timings_s', {}), **self.args)
             self.stats['seconds'] = round(self.stats.get('seconds', 0) + time.monotonic() - started, 2)
+            started = time.monotonic()
             for key, data in zip(batch, drawn):
                 if isinstance(data, Exception):
                     errors[key] = (None, None, str(data))
@@ -591,7 +611,10 @@ class _Search:
                     continue
                 candidate = check_rules.scored_figure(data, self.name)
                 candidate.saved = data['reload']
+                candidate.prepared = data.get('prepared')
                 self.cache[key] = candidate, check_rules.run_checks(candidate, scoring=True), None
+            timing = self.stats['timings_s']
+            timing['checks'] = timing.get('checks', 0) + time.monotonic() - started
         errors[None] = (None, None, 'candidate limit reached')
         return [errors[key] if key in errors else self.cache[key] for key in keys]
 
@@ -603,13 +626,25 @@ class _Search:
         """Compare whole-figure alternatives, retaining every protected check."""
         jobs = list(jobs)
         found = self.score(jobs)
-        safe = [(check_rules.figure_key(ch), _warnings(ch), _order(*jobs[k]), k)
+        safe = [(_rank(ch, jobs[k]), k)
                 for k, (_, ch, _) in enumerate(found) if ch is not None
                 and _safe(result, ch) and check_rules.figure_key(ch) < check_rules.figure_key(result)]
         if not safe:
             return fig, result, job, []
         k = min(safe)[-1]
         return found[k][0], found[k][1], jobs[k], [note]
+
+
+def _rank(result, job, *preferences):
+    return check_rules.figure_key(result), _warnings(result), preferences, _order(*job)
+
+
+def _eligible(before, after, *, room=False):
+    """Additional guard for local edits: no detector may gain a finding."""
+    counts = _counts(before)
+    return (after is not None and _safe(before, after, near_too=not room)
+            and all(count <= counts.get(name, 0) for name, count in _counts(after).items())
+            and (not room or not _tighter(before, after)))
 
 
 def _safe(before, after, near_too=True):
@@ -846,12 +881,10 @@ def _coupled_layouts(spec, fig, result):
         yield specutil._assemble(spec, lay.arrange()), {}
 
 
-def optimize_layout(spec, out, fig, result, draw_args, wrap, stats):
+def optimize_layout(spec, search, fig, result, initial_job=None):
     """Choose complete jobs in memory. Only export after all proposal rounds."""
     import layout
     import layout_repair
-    import octet_draw
-    search = _Search(out, fig, draw_args, stats, wrap)
     notes = []
     routes = [s[1] for s in result.get('signals') or [] if s[0] == 'route']
     layout_failed = set(result['failed']) & set(SETTLE_CHECKS)
@@ -860,7 +893,7 @@ def optimize_layout(spec, out, fig, result, draw_args, wrap, stats):
     if not (layout_failed or routes or numbers or hooks or _crowded(fig) or _retryable(result)):
         return search, notes
     base = check_rules.run_checks(fig, scoring=True) if fig.svg_text else result
-    jobs = list(_coupled_layouts(spec, fig, result))
+    jobs = [_retain_growth(job, initial_job) for job in _coupled_layouts(spec, fig, result)]
     if jobs:
         chosen, checked, job, reasons = search.improve(jobs, fig, base, None, 'joint label, number and charge spacing')
         if checked['ok'] and job is not None:
@@ -879,11 +912,11 @@ def optimize_layout(spec, out, fig, result, draw_args, wrap, stats):
     def with_(choice=None, extra=None):          # (extra's keys are pairs of species: not keywords)
         return {'choice': {**kept['choice'], **(choice or {})}, 'extra': {**kept['extra'], **(extra or {})}}
 
-    cur_fig, cur, cur_job, cur_notes = fig, base, None, []
+    cur_fig, cur, cur_job, cur_notes = fig, base, initial_job, []
     if layout_failed or routes:
         panels = sorted({p for n in result['failed'] for x in result['checks'][n]['findings'] for p in x.panels}
                         | {panel_of[a] for a in routes if a in panel_of})
-        options = _repair_options(fig, result)
+        options = _retain_growth((fig.resolved, _repair_options(fig, result)), initial_job)[1]
         pool = []                      # (settings, resolved, note, figure, checks)
 
         def add(cands):
@@ -948,15 +981,11 @@ def optimize_layout(spec, out, fig, result, draw_args, wrap, stats):
                 except Exception as exc:
                     notes.append('first layout: %s: %s' % (type(exc).__name__, exc))
                 same = next((c for c in pool if c[0] == joined), None)
-            singles = [c for c in pool if c[4] is not None and check_rules.protected_kept(base, c[4])
-                       and not _more_signals(base, c[4], near_too=False)]
+            singles = [c for c in pool if c[4] is not None and _safe(base, c[4], near_too=False)]
             best = min(singles, key=lambda c: check_rules.figure_key(c[4]) + _panel_order(c), default=None)
-            if same is not None and same[4] is not None and check_rules.protected_kept(base, same[4]) \
-                    and not _more_signals(base, same[4], near_too=False) and (
-                    best is None or check_rules.figure_key(same[4]) <= check_rules.figure_key(best[4])):
+            if any(c is same for c in singles) and check_rules.figure_key(same[4]) == check_rules.figure_key(best[4]):
                 best = same
-            if best is not None and check_rules.figure_key(best[4]) < check_rules.figure_key(base) \
-                    and not _closer(base, best[4]):
+            if best is not None and check_rules.figure_key(best[4]) < check_rules.figure_key(base):
                 kept = best[0]
                 cur_fig, cur, cur_job, cur_notes = best[3], best[4], (best[1], options), [best[2]]
     search.remember(cur_job, cur, cur_notes)
@@ -999,8 +1028,8 @@ def optimize_layout(spec, out, fig, result, draw_args, wrap, stats):
         for i, ((r, o, note, tilt), (f, ch, _)) in enumerate(zip(jobs, found)):
             if ch is None or not _safe(cur, ch):
                 continue
-            key = check_rules.figure_key(ch) + (_warnings(ch), tilt, _order(r, o))
-            if key[:4] < check_rules.figure_key(cur) and (best is None or key < best[0]):
+            key = _rank(ch, (r, o), tilt)
+            if key[0] < check_rules.figure_key(cur) and (best is None or key < best[0]):
                 best = (key, f, ch, (r, o), note)
         if best is None:
             break
@@ -1045,21 +1074,28 @@ def optimize_layout(spec, out, fig, result, draw_args, wrap, stats):
 def _plan_layout(spec, resolved, out, args, wrap, plan):
     """Solve on type metrics and path coordinates. No output figure exists here."""
     import octet_draw
-    data = octet_draw.score([(resolved, wrap({}))], out, **args)[0]
+    timing = plan.setdefault('timings_s', {})
+    seed = resolved, wrap({})
+    data = octet_draw.score([seed], out, timing=timing, **args)[0]
     if isinstance(data, Exception):
         raise data
+    t = time.monotonic()
     fig = check_rules.scored_figure(data)
+    fig.prepared = data.get('prepared')
     start = check_rules.run_checks(fig, scoring=True)
-    search, notes = optimize_layout(spec, out, fig, start, args, wrap, plan)
+    timing['checks'] = time.monotonic() - t
+    search = _Search(out, fig, args, plan, wrap)
+    search.cache[search.key(seed)] = fig, start, None
+    search, notes = optimize_layout(spec, search, fig, start)
     plan['seed'] = _verdict(start)
     plan['evaluations'] = 1 + plan.pop('draws')
     plan['spacing_evaluations'] = plan.pop('room_draws')
     if not search.history:
-        return (resolved, {}), notes
-    job, predicted, reasons = search.history[-1]
+        return (resolved, {}), notes, search
+    job, predicted, reasons = search.history.pop()
     plan['accepted'] = reasons
     plan['predicted'] = _verdict(predicted)
-    return job, notes + reasons
+    return job, notes + reasons, search
 
 
 def _export_choice(search, original, initial, draw, notes):
@@ -1123,7 +1159,7 @@ def _local_arrows(fig, result):
     return sorted(chosen | {i for i, atoms in local.items() if any(atoms & local[j] for j in chosen)})
 
 
-ROOM_PT = 5.0           # the letters of two atoms that are not bonded, and a charge circle and another atom's letters or
+ROOM_PT = check_rules.LETTER_CLEAR_PT           # the letters of two atoms that are not bonded, and a charge circle and another atom's letters or
                         # bonds, keep this apart (check_rules.LETTER_CLEAR_PT); two bonded atoms' labels are left to the
                         # label-bond checks
 ROOM_MARK_PT = 3.0      # the other marks (numbers, lone-pair and radical dots) of two atoms of one molecule keep this apart
@@ -1321,6 +1357,17 @@ def _spacing_options(fig, result, crowd, done):
     return _room_options(fig, crowd, done)
 
 
+def _branch_side(adj, start, cut):
+    seen, stack = {start}, [start]
+    while stack:
+        x = stack.pop()
+        for y in adj[x]:
+            if not (x == start and y == cut) and y not in seen:
+                seen.add(y)
+                stack.append(y)
+    return seen
+
+
 def _room_options(fig, crowd, done):
     """Bond growths predicted to give the crowded pairs room, from the drawn ink moved as the backend's stretchBonds
     moves it: (summed shortfall now, [(predicted shortfall, growth pt, [(atom, atom, moving atom, ratio)])] best first).
@@ -1338,15 +1385,6 @@ def _room_options(fig, crowd, done):
                 adj[bd['a']].add(bd['b'])
                 adj[bd['b']].add(bd['a'])
 
-    def side(start, cut):
-        seen, stack = {start}, [start]
-        while stack:
-            x = stack.pop()
-            for y in adj[x]:
-                if not (x == start and y == cut) and y not in seen:
-                    seen.add(y)
-                    stack.append(y)
-        return seen
     def path_singles(a, b, seen, gap=ROOM_PT):
         out = []
         prev, queue = {a: None}, [a]
@@ -1365,7 +1403,7 @@ def _room_options(fig, crowd, done):
             if frozenset((u, v)) in seen:
                 continue
             seen.add(frozenset((u, v)))
-            su = side(u, v)
+            su = _branch_side(adj, u, v)
             if v in su:                                 # a ring bond keeps its length
                 continue
             whole = {r for r in fig.atoms if r.rsplit(':', 1)[0] == u.rsplit(':', 1)[0]}
@@ -1695,10 +1733,9 @@ def _number_round(search, cur_fig, cur, cur_job):
     sides = [None] + more_sides
     found = search.score(jobs)
     before = _counts(cur)
-    scored = [(check_rules.figure_key(ch), _warnings(ch), jobs[k][1].get('stretchAt', {}).get('ratio', 1),
-               _order(*jobs[k]), k)
-              for k, (_, ch, error) in enumerate(found) if error is None and ch is not None
-              and _safe(cur, ch) and all(_counts(ch).get(n, 0) <= before[n] for n in before) and any(_counts(ch)[n] < before[n] for n in failed)]
+    scored = [(_rank(ch, jobs[k], jobs[k][1].get('stretchAt', {}).get('ratio', 1)), k)
+              for k, (_, ch, error) in enumerate(found) if error is None and _eligible(cur, ch)
+              and any(_counts(ch)[n] < before[n] for n in failed)]
     if not scored:
         return cur_fig, cur, cur_job, ['number seats in the first layout (%s): no candidate gave fewer findings'
                                        % ', '.join(failed)]
@@ -1716,21 +1753,19 @@ def _added_warnings(before, after):
                for name, c in after['checks'].items())
 
 
-def _room_choose(fig, result, found):
+def _room_choose(fig, result, found, jobs=None):
     """The scored room candidate (found: [(figure, checks, error)]) with the least shortfall among those with no
     detector gaining a finding, no stereo finding, no two molecules or arrows coming closer, no route signal the kept
     drawing has not, no pair of ink coming closer below ROOM_PT, and the summed shortfall lowered as far as _room_need
     asks: its index, or None."""
     before = _room_gaps(fig, *_room_ink(fig))
-    was, counts = sum(ROOM_PT - g for g in before.values()), _counts(result)
+    was = sum(ROOM_PT - g for g in before.values())
     need = _room_need(fig, was)
     best = None
     for k, (cand, checked, error) in enumerate(found):
         if error or cand is None:
             continue
-        after = _counts(checked)
-        if any(after.get(n, 0) > counts.get(n, 0) for n in set(after) | set(counts)) or not check_rules.protected_kept(result, checked) \
-                or _closer(result, checked) or _tighter(result, checked) or _more_signals(result, checked, near_too=False):
+        if not _eligible(result, checked, room=True):
             continue
         if result['ok'] and _added_warnings(result, checked):
             continue
@@ -1739,7 +1774,7 @@ def _room_choose(fig, result, found):
             continue
         short = sum(ROOM_PT - g for g in gaps.values())
         if short <= was - need:
-            key = short, _order(cand.resolved), k
+            key = short, _rank(checked, jobs[k] if jobs else (cand.resolved, {})), k
             if best is None or key < best:
                 best = key
     return None if best is None else best[-1]
@@ -1788,7 +1823,7 @@ def _room_round(search, cur_fig, cur, cur_job):
         jobs = [_room_job(cur_fig, cur_fig.saved, grown + choice, cur) for _, _, choice in batch]
         jobs = [_retain_growth(j, cur_job) for j in jobs]
         found = search.score(jobs)
-        k = _room_choose(cur_fig, cur, found)
+        k = _room_choose(cur_fig, cur, found, jobs)
         if k is None:
             if search.left > 0:
                 continue
@@ -1820,17 +1855,8 @@ def _growth_jobs(fig, result, grown):
             if not bd.get('hbond'):
                 adj[bd['a']].add(bd['b'])
                 adj[bd['b']].add(bd['a'])
-    def side(start, cut):
-        seen, stack = {start}, [start]
-        while stack:
-            x = stack.pop()
-            for y in adj[x]:
-                if not (x == start and y == cut) and y not in seen:
-                    seen.add(y)
-                    stack.append(y)
-        return seen
     def open_bond(a, b):
-        return b in adj[a] and b not in side(a, b)
+        return b in adj[a] and b not in _branch_side(adj, a, b)
     curved = {c['id']: c for c in fig.curved}
     groups = []
     for x in result['checks'].get('arrows_ends', {}).get('findings', []):
@@ -1945,11 +1971,13 @@ def _hook_round(search, cur_fig, cur, cur_job, ids):
     def accept(checked):
         after = _counts(checked)
         fewer = len(checked['checks'].get('arrows_clear', {}).get('warnings', []))
-        return (all(after.get(n, 0) <= before.get(n, 0) for n in after) and _safe(cur, checked)
+        return (_eligible(cur, checked)
                 and (sum(after.values()) < sum(before.values()) or fewer < warned))
     usable = [error is None and checked is not None and accept(checked) for _, checked, error in found]
-    pick = next((k for k, (candidate, checked, _) in enumerate(found)
-                 if usable[k] and _crowded_arrows(checked).isdisjoint(ids) and _hooks_fit(candidate, ids)), None)
+    pick = min((k for k, (candidate, checked, _) in enumerate(found)
+                if usable[k] and _crowded_arrows(checked).isdisjoint(ids) and _hooks_fit(candidate, ids)),
+               key=lambda k: (options[k].get('stretchArrows', {}).get('ratio', 1), _rank(found[k][1], jobs[k])),
+               default=None)
     if pick is None and found and usable[0] and _hooks_fit(found[0][0], ids):    # no bond length clears them
         pick = 0
     if pick is None:
@@ -1978,8 +2006,7 @@ def _preflight(spec_path):
             lines.append('INPUT WARNING: %s: %s. Check this step against the source.' % (name, message))
     lines.extend(check_rules.step_questions(fig))
     if 'stereo' in fig.features:
-        data, _ = specutil._read_json(spec_path)
-        lines.extend(stereo.report(spec['input_sources'], data))
+        lines.extend(stereo.report(spec['input_sources'], spec['source_data']))
     return spec, result, lines
 
 
@@ -2003,7 +2030,7 @@ def check_input(path, log=print):
 
 
 def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, browser_cmd=None,
-        draw=None, log=print, dpi=None):
+        draw=None, log=print, dpi=None, capture=None):
     """The whole pipeline; returns (exit status, summary dict).  draw: the backend function (default octet_draw.draw)."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -2016,7 +2043,7 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
             if line.startswith('INPUT WARNING:'):
                 log(line)
         if preflight['ok']:
-            resolved = specutil.resolve(spec)
+            resolved = specutil.resolve(spec, capture=capture)
     except specutil.SpecError as e:
         from spec_validation import inspect_spec
         try:
@@ -2063,11 +2090,14 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
             exports += 1
             if native_backend:
                 kw['options'] = wrap(options)
+                entry = search.cache.get(search.key((resolved, kw['options'])))
+                if entry and entry[0].prepared is not None:
+                    kw['prepared'] = entry[0].prepared
             return backend(resolved, dest, **kw)
 
         options = {}
         if native_backend:
-            (resolved, options), planned = _plan_layout(spec, resolved, out, draw_args, wrap, plan)
+            (resolved, options), planned, search = _plan_layout(spec, resolved, out, draw_args, wrap, plan)
             notes.extend(planned)
             times['layout'] = time.time() - t1
             t1 = time.time()
@@ -2086,8 +2116,8 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
         # A discrepancy found by full export checks is a real retry. Keep
         # its counters independent from all pre-render measurements.
         if native_backend and not result['ok']:
-            fig.saved = check_rules.load_state(out)['reload']
-            search, notes_after = optimize_layout(spec, out, fig, result, draw_args, wrap, retry_counts['first_layout'])
+            search.reset_counts(retry_counts['first_layout'])
+            search, notes_after = optimize_layout(spec, search, fig, result, (resolved, options))
             fig, result, laid = _export_choice(search, fig, result, export, notes_after)
             notes.extend(laid)
         selected = retry_counts['first_layout'].pop('selected', None) or _verdict(result)
@@ -2104,11 +2134,7 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
     if backend_times:
         lines.append('backend (s): ' + ', '.join('%s %.1f' % (k, float(v)) for k, v in backend_times.items()
                                                  if isinstance(v, (int, float)) and not isinstance(v, bool)))
-    raw = {}
-    try:
-        raw = check_rules.load_state(out)['report']
-    except (check_rules.InputError, KeyError):
-        pass
+    raw = fig.state['report']
     for p in raw.get('problems') or []:
         lines.append('backend problem: %s' % p)
     for n in raw.get('notes') or []:
@@ -2123,11 +2149,13 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
     if not ok and not os.environ.get(VERSION_ENV):
         lines.append(LAYOUT_NEXT)
     audit = check_rules.audit_lines(fig.features)
-    _write_state(out, checks={'result': result, 'times_s': times,
+    _write_state(out, state=fig.state, checks={'result': result, 'times_s': times,
                              'backend_times_s': backend_times, 'files': files, 'retry_counts': retry_counts,
                              'layout_plan': plan, 'exports': exports,
                              'initial_drawing': initial, 'first_drawing': selected},
                  summary=lines + audit)
+    if capture is not None:
+        capture.update(figure=fig, result=result)
     for line in lines + audit:                       # the audit items are the agent's next step
         if not line.startswith('WARNING:'):          # layout warnings stay in the saved summary
             log(line)
@@ -2141,7 +2169,7 @@ def check_environment(browser_cmd=None, octet_dir=None, node_modules=None, log=p
         problems.append('Python: install Python 3.9 or newer and run this script with it')
     try:
         import rdkit
-        from rdkit.Chem import rdCIPLabeler  # noqa: F401
+        importlib.import_module('rdkit.Chem.rdCIPLabeler')
         log('RDKit: ' + rdkit.__version__)
     except ImportError:
         problems.append('RDKit: install in this Python: python -m pip install rdkit')

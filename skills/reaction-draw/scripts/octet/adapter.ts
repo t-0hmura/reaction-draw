@@ -1709,6 +1709,24 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
     const offs = b.type === 2 ? (sd ? [0, sd * f.spacing] : [-f.spacing / 2, f.spacing / 2]) : b.type === 3 ? [0, -f.spacing, f.spacing] : [0];
     return offs.map((o) => [[p[0] + dx * t0 + n[0] * o, p[1] + dy * t0 + n[1] * o], [p[0] + dx * t1 + n[0] * o, p[1] + dy * t1 + n[1] * o]] as [Pt, Pt]);
   };
+  // These lines do not change when the same endpoint tries another bend.
+  const linesAt = new Map<number, [Pt, Pt][]>();
+  const headOnBond = (atom: number, head: Pt[]) => {
+    let lines = linesAt.get(atom);
+    if (!lines) {
+      lines = mol.bonds.flatMap((b: any, bi: number) => b.type !== HBOND && b.atoms.includes(atom) ? drawnLines(bi) : []);
+      linesAt.set(atom, lines!);
+    }
+    const clear = R.HEAD_BOND_PT * ctx.pt + 0.02;
+    for (let j = 0; j < head.length; j++) {
+      const p = head[j], q = head[(j + 1) % head.length], m = Math.max(1, Math.ceil(dist(p, q)));
+      for (let k = 0; k <= m; k++) {
+        const x: Pt = [p[0] + (q[0] - p[0]) * k / m, p[1] + (q[1] - p[1]) * k / m];
+        for (const [u, v] of lines!) if (segDist(x, u, v) - f.line / 2 < clear) return true;
+      }
+    }
+    return false;
+  };
   const lineSpan = (bi: number): number => {
     const b = mol.bonds[bi], p = px[b.atoms[0]], q = px[b.atoms[1]];
     const cut = (i: number, from: Pt, to: Pt): number => {
@@ -2058,6 +2076,11 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
     // with those two ends, the bend that keeps off the seats is taken.
     let bestFree: any = null;
     const withEnds = new Map<string, any>();
+    const consider = (cand: any) => {
+      if (!bestFree || cand.cost < bestFree.cost) bestFree = cand;
+      const other = withEnds.get(cand.key);
+      if (!other || cand.cost + cand.seat < other.cost + other.seat) withEnds.set(cand.key, cand);
+    };
     for (const bends of typeof req.bend === 'number' ? [[req.bend], autoBends] : [autoBends]) {
     const bendMin = Math.min(...bends.map((b) => Math.abs(b)));
     for (const s of srcPts) for (const e of snkPts) {
@@ -2292,16 +2315,8 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
         // a head that stops short of its atom's letters and points away from them reaches no atom, own hooks included
         if (e.atom !== undefined && box && pcs[e.atom].some((q) => !q.sign) && rayBox(e.p, uHead, box) === null
             && boxDist(e.p, box) > R.HEAD_AIM_REACH_PT * ctx.pt && headDev > R.HEAD_AIM_DEG) broken.push('head points away'); // arrows_ends
-        if (e.atom !== undefined && !ownHook && headPoly) {                                               // _head_on_bond
-          const lines = mol.bonds.map((b: any, bi: number) => (b.type !== HBOND && b.atoms.includes(e.atom) ? drawnLines(bi) : [])).flat();
-          let g = 1e9;
-          const clearOwn = R.HEAD_BOND_PT * ctx.pt + 0.02;
-          for (let j = 0; j < headPoly.length && g >= clearOwn; j++) {
-            const p = headPoly[j] as Pt, q = headPoly[(j + 1) % headPoly.length] as Pt, m = Math.max(1, Math.ceil(dist(p, q)));
-            for (let k = 0; k <= m; k++) { const x: Pt = [p[0] + (q[0] - p[0]) * k / m, p[1] + (q[1] - p[1]) * k / m]; for (const [u, v] of lines) g = Math.min(g, segDist(x, u, v) - f.line / 2); }
-          }
-          if (g < clearOwn) broken.push('head on a bond of its atom');
-        }
+        if (e.atom !== undefined && !ownHook && headPoly && headOnBond(e.atom, headPoly as Pt[]))
+          broken.push('head on a bond of its atom');
         if (e.atom !== undefined) {                                                         // _reads_as_bond (hooks too)
           // the head is nearer to the middle part (0.2-0.8) of a bond than to its atom's symbol (the vertex of a bare atom),
           // unless, carried on, it meets the symbol before that bond
@@ -2330,8 +2345,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
           cost += more.length * 2e5;
         }
         const cand = {a, polys, cost, seat, worst, len, chord, s: s.tag, e: e.tag, hard, key, wrongSide: inward + outward, broken};
-        if (!bestFree || cost < bestFree.cost) bestFree = cand;
-        if (!prev || cost + seat < prev.cost + prev.seat) withEnds.set(key, cand);
+        consider(cand);
       }
     }
     // Keep a manual bend whose route keeps clear of the ink and, for a local arrow, bulges to its proper side; otherwise
@@ -2860,17 +2874,7 @@ function viewOf(m: any, refs: string[], numberReqs: NumberReq[], placedIds: stri
 };
 
 // ---------------------------------------------------------------- main ---------
-function layoutFigure(job: any, planning: boolean) {
-  if (!job.rules) throw new Error('job.rules missing: the page reads the rules the checks judge from rules.py (octet_draw.py build_job)');
-  R = job.rules;
-  const T: Record<string, number> = {}, tAll = now();
-  const mol = parse(job.doc);
-  restoreTsHydrogens(mol);
-  mol.style = {...DEFAULT_STYLE, ...(job.style ?? {})};
-  mol.arrows ??= [];
-  mol.captions ??= [];
-  const ctx = makeCtx(mol), {f, pt, measure} = ctx;
-  const refs: string[] = job.refs ?? [];
+function placeFigure(mol: any, ctx: Ctx, job: any, T: Record<string, number>) {
   const before = atomPxOf(mol);
 
   // 1. label-label bonds (after the folded hydrogens have their side: it decides how much line shows)
@@ -2931,6 +2935,31 @@ function layoutFigure(job: any, planning: boolean) {
   const names: string[] = [...(job.straightNames ?? []).slice(0, mol.arrows!.length - routed.done.length), ...routed.done.map((p) => p.req.id)];
   while (names.length < mol.arrows!.length) names.push(`arrow${names.length}`);
 
+  return {mol, before, lengthen, stretched, charges, joint, boxed, numbers, titles, names,
+          routed: {problems: routed.problems, done: routed.done.map(({req, info}) => ({req, info}))}};
+}
+
+function layoutFigure(input: any, planning: boolean) {
+  const {prepared, ...job} = input;
+  if (!job.rules) throw new Error('job.rules missing: the page reads the rules the checks judge from rules.py (octet_draw.py build_job)');
+  R = job.rules;
+  const T: Record<string, number> = {}, tAll = now();
+  const source = parse(job.doc);
+  restoreTsHydrogens(source);
+  source.style = {...DEFAULT_STYLE, ...(job.style ?? {})};
+  source.arrows ??= [];
+  source.captions ??= [];
+  const ctx = makeCtx(source), {f, pt, measure} = ctx;
+  const refs: string[] = job.refs ?? [];
+  // A snapshot is private to a measured job. A different page instruction
+  // or font metric invalidates it. No live page or DOM nodes are retained.
+  const signature = JSON.stringify([job, fontCheck(ctx)]);
+  const reuse = !planning && prepared?.signature === signature;
+  const placed: ReturnType<typeof placeFigure> = reuse
+    ? JSON.parse(prepared.data) : placeFigure(source, ctx, job, T);
+  const {mol, before, lengthen, stretched, charges, joint, boxed, numbers, titles, names, routed} = placed;
+  const snapshot = planning ? {signature, data: JSON.stringify(placed)} : undefined;
+  let t = now();
   // Only the selected layout crosses the file boundary.
   let M = mol, oct = '', cdxmlText = '', lost = {}, foreign = false;
   if (!planning) {
@@ -3055,7 +3084,7 @@ function layoutFigure(job: any, planning: boolean) {
   const reload = {...view(M), lost, foreign};
   T.total_page = now() - tAll;
   return {
-    ...(planning ? {geometry} : {oct, cdxml: cdxmlText, svg}), names, reload, meta: {refs, numbers: job.numbers ?? [], curvedIds: placedIds, captionRoles: job.captionRoles ?? []},
+    ...(planning ? {geometry, prepared: snapshot} : {oct, cdxml: cdxmlText, svg}), names, reload, meta: {refs, numbers: job.numbers ?? [], curvedIds: placedIds, captionRoles: job.captionRoles ?? []},
     report: {
       units: 'pt, the SVG frame (x right, y down)', px_per_pt: pt, svg_bounds_pt: PB(bounds),
       atoms: atomsOut, bonds: bondsOut, curved: curvedOut, numbers: numbersOut, charges: chargesOut, lone_pairs: pairsOut, radicals: radicalsOut, texts: textsOut, label_pieces: piecesOut,

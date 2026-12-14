@@ -41,3 +41,22 @@ RULES = {
     'STRETCH_MAX': 1.2,              # a bond a short local curved arrow sits on may grow to this many standard lengths
     'STRETCH_CAP': 1.4,              # the longest a crowded bond is grown to (beyond STRETCH_MAX the length checks warn)
 }
+
+
+class Finding(str):
+    """A display string with independent decision data. JSON reports keep the original string format."""
+    check = None
+    panels = ()
+
+    def __new__(cls, text, atoms=None, arrows=None, value=None, kind=None, texts=None, *,
+                warning=False, unit='pt', threshold=None, exception=None):
+        x = str.__new__(cls, text)
+        x.explicit_atoms, x.explicit_arrows = atoms is not None, arrows is not None
+        x.atoms, x.arrows, x.texts = tuple(atoms or ()), tuple(arrows or ()), tuple(texts or ())
+        x.value, x.unit, x.threshold = value, unit if value is not None else None, threshold
+        x.kind, x.warning, x.exception = kind, warning, exception
+        return x
+
+    @property
+    def identity(self):
+        return self.check, self.kind, self.atoms, self.arrows, self.texts, self.panels, self.exception

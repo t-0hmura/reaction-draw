@@ -36,6 +36,36 @@ PREFIX = {'templates': 'template_', 'layout': 'layout_', 'examples': 'example_',
 STAGES = (('initial', 'initial drawing'), ('selected', 'selected layout'), ('final', 'final drawing'))
 
 
+# The release suites have a fixed membership, independent of the files present on disk.
+SUITES = {
+    'templates': '''
+        acyl_substitution beza beza_color_element beza_color_origin cofactor_fragments hbond_active_site
+        metal_substitution plp_aldimines proton_transfer radical_homolysis ts_diels_alder
+    '''.split(),
+    'specs': '''
+        aldol_1 aldol_2 aldol_3 beza_1 beza_2 chymo_1 chymo_2 cm_1 cm_2 cmts_1 fourot_1 fourot_2 hhec_1
+        hhec_2 metal_1 metal_2 orf30_1 orf30_2 polymer_sru_1 polymer_sru_10 polymer_sru_11 polymer_sru_2
+        polymer_sru_3 polymer_sru_4 polymer_sru_5 polymer_sru_6 polymer_sru_7 polymer_sru_8
+        polymer_sru_9 radical_1 radical_2 radical_plus_1 radical_plus_2 set79_1 set79_2 set79_3
+    '''.split(),
+    'layout': '''
+        aldol_1 beza_1 chymo_1 chymo_2 chymo_3 chymo_4 cm_1 cmts_1 metal_1 metal_2 orf30_1 radical_1
+        styrene_1 styrene_2 styrene_3 styrene_4
+    '''.split(),
+    'examples': '''
+        anti_elimination benzyne bridged_ring bridging_hydroxide bridging_phosphate chair chair_ts
+        cobalamin_cluster cyclen cyclic_nitrilium enolate ethylene_complex flavin haworth heme_epoxide
+        iron_oxo metallacyclobutane molybdenum_dithiolene nickel_pincer octahedral oxaphosphetane
+        partial_charges peptide_labels phosphorane platinum_radical prenyl_diphosphate prenylated_flavin
+        ring_opening ring_substituents thdp_ylide tin_radical triplet
+    '''.split(),
+}
+
+def suite_names(examples, layout, picked):
+    groups = ['examples'] if examples else ['templates', 'specs'] + (['layout'] if layout else [])
+    return [PREFIX[k] + stem for k in groups for stem in SUITES[k] if picked(stem)]
+
+
 def run(spec, out):
     name = PREFIX[spec.parent.name] + spec.stem
     log = out / (name + '.log')
@@ -222,9 +252,16 @@ def main():
     if unmatched:
         print('no input matches: ' + ', '.join(unmatched))
         return 1
+    specs = [s for s in inputs if picked(s.stem)]
+    expected = suite_names(args.examples, args.layout, picked)
+    actual = [PREFIX[s.parent.name] + s.stem for s in specs]
+    if len(set(expected)) != len(expected) or sorted(actual) != sorted(expected):
+        print('Input mismatch: missing %s, unexpected %s, duplicates %s' % (
+            sorted(set(expected) - set(actual)), sorted(set(actual) - set(expected)),
+            sorted(n for n, count in collections.Counter(actual).items() if count > 1)))
+        return 1
     out = Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    specs = [s for s in inputs if picked(s.stem)]
     failed, rows = [], {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
         for name, ok, seconds, why, m in pool.map(lambda s: run(s, out), specs):
@@ -240,7 +277,7 @@ def main():
               sum(m['draws'] for m in ms), sum(m['made'] for m in ms), sum(len(m['signals'] or []) for m in ms)))
     if failed:
         print('failed: ' + ', '.join(failed) + ' (logs in %s)' % out)
-    holds = first_pass(rows) and len(rows) == len(specs)
+    holds = first_pass(rows) and set(rows) == set(expected)
     if args.baseline:
         in_scope = lambda name: (split(name)[0] != 'layout' or args.layout) and picked(split(name)[1])
         lines, compared = compare(rows, Path(args.baseline).resolve(), in_scope)

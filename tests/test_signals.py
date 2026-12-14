@@ -12,7 +12,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills' / 'reaction-draw' / 'scripts'))
 import check_rules  # noqa: E402
 
-OWN = 'arrow A3 crosses bond MC.ser:75-MC.ser:76 at its own atom MC.ser:76 (-0.70 pt)'
+OWN = check_rules.Finding('crossing at pivot', arrows=['A3'], warning=True, exception='own atom')
 ROUTE = ['arrow A3: no route keeps every rule (touches ink)']
 
 

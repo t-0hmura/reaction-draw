@@ -18,6 +18,8 @@ import math
 import re
 from pathlib import Path
 import iupac_features
+from iupac_features import SpecError
+import functools
 
 RESOLVED_FORMAT = 'resolved/1'
 
@@ -40,14 +42,6 @@ LABEL_CONTRAST = 4.5        # WCAG 2 contrast on white wanted for text; a colore
 LINE_CONTRAST = 3.0         # and for lines (bonds)
 
 PRIMES = ('', "'", "''", "'''")     # atom-number marks of the 1st, 2nd, 3rd, 4th molecule (ASCII apostrophes, as ChemDraw schemes)
-
-
-class SpecError(ValueError):
-    """The spec file is wrong; the message says where."""
-
-    def __init__(self, problems):
-        self.problems = [problems] if isinstance(problems, str) else list(problems)
-        super().__init__('\n'.join(self.problems))
 
 
 def drawing_options(raw=None):
@@ -95,6 +89,13 @@ def _charge(text):
 
 
 def parse_smiles(smiles):
+    """Give each caller its own atom and bond fields. Only the lexical parse is shared."""
+    parsed = _parse_smiles(smiles)
+    return {key: [row.copy() for row in rows] for key, rows in parsed.items()}
+
+
+@functools.lru_cache(maxsize=4096)
+def _parse_smiles(smiles):
     """Read a SMILES string into a graph, atoms in written order.
 
     Returns {'atoms': [{'i', 'symbol', 'charge', 'h', 'map', 'aromatic', 'dummy', 'bracket', 'chiral'}], 'bonds': [{'a', 'b', 'order'}]}.
@@ -177,6 +178,7 @@ def parse_smiles(smiles):
     return {'atoms': atoms, 'bonds': bonds}
 
 
+@functools.lru_cache(maxsize=4096)
 def kekulize_smiles(smiles):
     """Aromatic SMILES -> Kekule SMILES with the atom maps kept (needs RDKit; raises SpecError otherwise)."""
     try:
@@ -448,6 +450,7 @@ def load_spec(path):
     spec = _separate_partners(spec, path)
     # expected_stereo names the input species, before layout splits them.
     spec['input_sources'] = sources
+    spec['source_data'] = data
     spec['drawing'] = drawing_options(data.get('drawing'))
     return spec
 
@@ -1298,7 +1301,7 @@ def atom_kind(sp, a):
     return 'atom'
 
 
-def label_text(sp, a, xy):
+def label_text(sp, a, xy, mol=None):
     """The text an atom shows, or None for a skeletal carbon.  xy: {map: (x, y)} of the species (y down) to decide on
     which side the hydrogens go (left when the bonds come from the right, and H3N for an ammonium whose bond is not on
     its left, so that the circled + sits next to the N)."""
@@ -1314,12 +1317,19 @@ def label_text(sp, a, xy):
     if mp in sp['label']:
         return sp['label'][mp]
     sym, h = a['symbol'], a.get('display_h', a['h']) or 0
-    nbrs = [b['b'] if b['a'] == a['i'] else b['a'] for b in sp['graph']['bonds'] if a['i'] in (b['a'], b['b'])]
+    if mol is None:
+        edges = [b for b in sp['graph']['bonds'] if a['i'] in (b['a'], b['b'])]
+        nbrs = [b['b'] if b['a'] == a['i'] else b['a'] for b in edges]
+        double = len(nbrs) == 2 and all(b['order'] == 2 for b in edges)
+    else:
+        nbrs = mol.adj[a['i']]
+        double = mol.two_double[a['i']]
     alone = not nbrs
     one_bond_carbon = (len(nbrs) == 1 and sym == 'C' and sp['graph']['atoms'][nbrs[0]]['symbol'] == 'C'
-                       and sum(nbrs[0] in (b['a'], b['b']) for b in sp['graph']['bonds']) == 1)
+                       and (len(mol.adj[nbrs[0]]) if mol is not None else
+                            sum(nbrs[0] in (b['a'], b['b']) for b in sp['graph']['bonds'])) == 1)
     linear_carbon = False
-    if len(nbrs) == 2 and all(b['order'] == 2 for b in sp['graph']['bonds'] if a['i'] in (b['a'], b['b'])):
+    if double:
         p = xy[mp]
         v = [(xy[sp['graph']['atoms'][j]['map']][0] - p[0], xy[sp['graph']['atoms'][j]['map']][1] - p[1]) for j in nbrs]
         linear_carbon = v[0][0] * v[1][0] + v[0][1] * v[1][1] < -math.cos(math.radians(2)) * math.hypot(*v[0]) * math.hypot(*v[1])
@@ -1330,7 +1340,6 @@ def label_text(sp, a, xy):
         return sym
     if alone:
         return (hs + sym) if sym in ('O', 'S') else (sym + hs)          # H2O, H2S, NH3, CH4
-    nbrs = [b['b'] if b['a'] == a['i'] else b['a'] for b in sp['graph']['bonds'] if a['i'] in (b['a'], b['b'])]
     nbrs = [j for j in nbrs if not sp['graph']['atoms'][j].get('hidden_h')]
     if not nbrs:
         return (hs + sym) if sym in ('O', 'S') else (sym + hs)
@@ -1417,6 +1426,17 @@ def order_forming_ends(spec):
             ar['to'] = dict(ms[-1], members=ms, receiver=target is not None)
 
 
+def frozen(value):
+    """Hashable snapshot of structured input without rounding or string conversion."""
+    if isinstance(value, dict):
+        return (dict, tuple((k, frozen(v)) for k, v in value.items()))
+    if isinstance(value, (list, tuple)):
+        return (type(value), tuple(map(frozen, value)))
+    if isinstance(value, set):
+        return frozenset(map(frozen, value))
+    return value
+
+
 class _Prepared(dict):
     """A private normalized input shared read-only by the candidate generators."""
 
@@ -1450,11 +1470,15 @@ def input_graph(spec):
         'reaction_arrows': spec['reaction_arrows'], 'move': {}})
 
 
-def resolve(spec):
+def resolve(spec, capture=None):
     """Resolve a path or a loaded spec in bond lengths with x right and y down."""
     import layout
     spec = prepare(spec)
-    return _assemble(spec, layout.compute(spec))
+    lay = layout.Layout(spec)
+    resolved = _assemble(spec, lay.run())
+    if capture is not None:
+        capture['layout'] = lay
+    return resolved
 
 
 def _number_space(spec, panels):

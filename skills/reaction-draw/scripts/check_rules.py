@@ -30,7 +30,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import svg_geometry as co  # noqa: E402
-from rules import RULES  # noqa: E402  (the limits below that the drawing page aims at too)
+from rules import RULES, Finding  # noqa: E402  (the limits below that the drawing page aims at too)
 import stereochemistry as stereo  # noqa: E402
 sys.path.insert(1, str(Path(__file__).resolve().parent / "octet"))
 from octet_draw import delocalized_ring, ring_side  # noqa: E402  (the backend's ring choice for 1.5 bonds)
@@ -179,37 +179,7 @@ def audit_lines(features):
     return rows
 
 
-def warning_finding(name, message):
-    if name in ('ring_substituents', 'radical_direction', 'plus_place', 'arrows_clear'):
-        return True
-    if name == 'chain_angles':
-        return 'linear center angle' not in message
-    if name == 'four_bond':
-        return 'axis-aligned four-bond stereocenter' not in message
-    if name == 'overlap_arrow_bond':
-        return ' at its own atom ' in message
-    if name == 'number_place':
-        return 'margin under' in message or 'between two labels' in message
-    if name == 'number_clear':
-        return 'overlaps' not in message
-    if name == 'arrows_lone_pair':
-        return 'tail is not at a drawn lone pair' in message
-    if name == 'lone_pair_geometry':
-        return 'does not face the target' in message or 'not above/below/left/right' in message
-    if name == 'stereo_display':
-        return any(s in message for s in ('vertical opposite', 'not adjacent at 60', 'three or more stereobonds', 'two same-type wedges',
-                                         'ring-fusion stereobond', 'move the stereobond away'))
-    if name in ('label_bonds', 'one_label_bonds', 'bond_lengths'):
-        return 'pt long' in message
-    if name == 'hbond_dots':
-        return 'twice the label height' in message
-    if name == 'metal_geometry':
-        return 'angles do not match' in message and 'linear' not in message
-    if name == 'electron_flow':
-        return any(s in message for s in ('homolysis needs', 'a new bond needs', 'more than two electrons leave'))
-    if name == 'radical_marks':
-        return any(s in message for s in ('before or inside', 'radical-ion charge must follow'))
-    return False
+ADVISORY = {'ring_substituents', 'radical_direction', 'plus_place', 'arrows_clear'}
 
 
 SINGLE_KINDS = ('single', 'reaction')    # a "single" reaction arrow of the resolved figure is Octet's "reaction" arrow
@@ -220,13 +190,7 @@ class InputError(Exception):
 
 
 # ------------------------------------------------------------------------------------------ small geometry
-def box_gap(a, b):
-    """Signed gap between two boxes (x1, y1, x2, y2): > 0 apart, < 0 overlapping (depth of the smaller overlap)."""
-    dx = max(a[0] - b[2], b[0] - a[2])
-    dy = max(a[1] - b[3], b[1] - a[3])
-    if dx >= 0 or dy >= 0:
-        return math.hypot(max(dx, 0.0), max(dy, 0.0))
-    return max(dx, dy)
+box_gap = co.signed_box_gap
 
 
 def pt_box_gap(p, b):
@@ -705,9 +669,10 @@ def det_overlap_text_text(f):
             continue
         if a['text'] != b['text'] and 0 <= g < TEXT_APART_BONDS * f.bond_pt and (a['text'], b['text']) not in seen:
             seen.add((a['text'], b['text']))          # once per pair of names, as in its first panel
-            out.append('names %r%s and %r%s stand %.1f pt apart, closer than %.1f pt: which name labels which group '
+            out.append(Finding('names %r%s and %r%s stand %.1f pt apart, closer than %.1f pt: which name labels which group '
                        'is unclear' % (a['text'], ' (%s)' % oa if oa else '', b['text'], ' (%s)' % ob if ob else '', g,
-                                       TEXT_APART_BONDS * f.bond_pt))
+                                       TEXT_APART_BONDS * f.bond_pt), kind='names', texts=[a['text'], b['text']],
+                               atoms=[r for r in (oa, ob) if r], value=g, threshold=TEXT_APART_BONDS * f.bond_pt))
     boxes = _boxes([box for _, _, _, box in items])
     for i, cands in enumerate(_near_pairs(boxes, boxes, 0.0)):      # boxes that overlap (box_gap < 0) are among these
         for j in (j for j in cands if j > i):
@@ -718,7 +683,7 @@ def det_overlap_text_text(f):
             if g < 0:
                 out.append(Finding('%s %r%s and %s %r%s overlap by %.2f pt' % (
                     ka, ta, ' (' + oa + ')' if oa else '', kb, tb, ' (' + ob + ')' if ob else '', -g),
-                    texts=[t for k, t in ((ka, ta), (kb, tb)) if k == 'text'], value=_shown(-g, 2), kind='overlap'))
+                    texts=[t for k, t in ((ka, ta), (kb, tb)) if k == 'text'], value=-g, kind='overlap'))
     # the letters of two atoms of one panel that are neither bonded to each other nor bonded to one atom (the two O of a
     # carboxylate, whose gap the bond angle sets): LETTER_CLEAR_PT apart
     bonded = {frozenset((b['a'], b['b'])) for b in f.bonds}
@@ -738,7 +703,7 @@ def det_overlap_text_text(f):
                 key = tuple(sorted((oa, ob)))
                 if g < near.get(key, (LETTER_CLEAR_PT, ''))[0]:
                     near[key] = (g, Finding('labels %r (%s) and %r (%s) stand %.2f pt apart, closer than %.1f pt' % (
-                        ta, oa, tb, ob, g, LETTER_CLEAR_PT), atoms=(oa, ob), value=_shown(g, 2), kind='letters near'))
+                        ta, oa, tb, ob, g, LETTER_CLEAR_PT), atoms=(oa, ob), value=g, threshold=LETTER_CLEAR_PT, kind='letters near'))
     out += [m for _, m in sorted(near.values())]
     return out
 
@@ -777,7 +742,7 @@ def det_overlap_text_bond(f):
             c = shape_clear(tb, s)
             if c <= 0.0:
                 out.append(Finding('%s %r%s touches %s (%.2f pt)' % (kind, text, ' (' + owner + ')' if owner else '', _ink_name(s), c),
-                                   texts=[text] if kind == 'text' else [], value=_shown(c, 2), kind='touch'))
+                                   texts=[text] if kind == 'text' else [], value=c, kind='touch'))
     # an atom's letters and a bond of its molecule that ends neither at the atom nor at an atom bonded to it:
     # LETTER_CLEAR_PT apart (a charge sign is not a letter; a transition state, drawn in perspective, is exempt as in
     # det_bond_crossing)
@@ -800,7 +765,7 @@ def det_overlap_text_bond(f):
             c = shape_clear(tb, s)
             if 0.0 < c < LETTER_CLEAR_PT and c < near.get((owner, a, b), (LETTER_CLEAR_PT, ''))[0]:
                 near[(owner, a, b)] = (c, Finding('label %r (%s) stands %.2f pt from bond %s-%s, closer than %.1f pt' % (
-                    text, owner, c, a, b, LETTER_CLEAR_PT), atoms=(owner, a, b), value=_shown(c, 2), kind='letters near'))
+                    text, owner, c, a, b, LETTER_CLEAR_PT), atoms=(owner, a, b), value=c, threshold=LETTER_CLEAR_PT, kind='letters near'))
     out += [m for _, m in sorted(near.values())]
     for ref, atom in f.atoms.items():
         if not atom.get('radical') or atom.get('ts'):
@@ -835,7 +800,7 @@ def det_overlap_arrow_text(f):
             c = min(shape_clear(s, tb, overlap_only=True) for s in shapes)
             if c <= 0.0:
                 out.append(Finding('arrow %s touches %s %r (%.2f pt)' % (aid, kind, text, c), arrows=[aid],
-                                   texts=[text] if kind == 'text' else [], value=_shown(c, 2), kind=kind))
+                                   texts=[text] if kind == 'text' else [], value=c, kind=kind))
     return out
 
 
@@ -995,9 +960,10 @@ def det_overlap_arrow_bond(f):
                 if pivot and s.owner and s.owner[0] == 'bond' and pivot in s.owner[1]:
                     # a local arrow keeps its concave side to its atom; when another bond of that atom lies in the way,
                     # no route on that side clears it (a warning)
-                    out.append('arrow %s crosses %s at its own atom %s (%.2f pt)' % (aid, _ink_name(s), pivot, c))
+                    out.append(Finding('arrow %s crosses %s at its own atom %s (%.2f pt)' % (aid, _ink_name(s), pivot, c),
+                                       kind='own crossing', warning=True, arrows=[aid], value=c, exception='own atom'))
                 else:
-                    out.append(Finding('arrow %s touches %s (%.2f pt)' % (aid, _ink_name(s), c), arrows=[aid], value=_shown(c, 2),
+                    out.append(Finding('arrow %s touches %s (%.2f pt)' % (aid, _ink_name(s), c), arrows=[aid], value=c,
                                        kind=s.owner[0] if s.owner else 'ink'))
         # a hashed bond is read as its whole outline: an arrow that slips between its strokes still runs over the bond
         arrow = next((x for x in f.curved if x['id'] == aid), None)
@@ -1008,9 +974,10 @@ def det_overlap_arrow_bond(f):
             c = min([shape_clear(a, hull, overlap_only=True) for a in shapes if not _far(a.bbox, hull.bbox, SLACK)] or [99.0])
             if c <= 0.0:
                 if pivot and pivot in key:
-                    out.append('arrow %s crosses %s at its own atom %s (%.2f pt)' % (aid, _ink_name(hull), pivot, c))
+                    out.append(Finding('arrow %s crosses %s at its own atom %s (%.2f pt)' % (aid, _ink_name(hull), pivot, c),
+                                       kind='own crossing', warning=True, arrows=[aid], value=c, exception='own atom'))
                 else:
-                    out.append(Finding('arrow %s touches %s (%.2f pt)' % (aid, _ink_name(hull), c), arrows=[aid], value=_shown(c, 2),
+                    out.append(Finding('arrow %s touches %s (%.2f pt)' % (aid, _ink_name(hull), c), arrows=[aid], value=c,
                                        kind=hull.owner[0] if hull.owner else 'ink'))
         # an arrow that runs close beside a line, nearly parallel to it, reads as a second line of that bond
         for s, run in _runs_along(f, aid, shapes):
@@ -1061,7 +1028,7 @@ def det_overlap_arrow_arrow(f):
             c = min(shape_clear(a, b, overlap_only=True) for a in arrows[i][1] for b in arrows[j][1])
             if c <= 0.0:
                 out.append(Finding('arrows %s and %s touch (%.2f pt)' % (arrows[i][0], arrows[j][0], c),
-                                   arrows=[arrows[i][0], arrows[j][0]], value=_shown(c, 2), kind='touch'))
+                                   arrows=[arrows[i][0], arrows[j][0]], value=c, kind='touch'))
     return out
 
 
@@ -1085,13 +1052,13 @@ def det_overlap_charge(f):
             g = shape_clear(disk, s, overlap_only=True)
             if g < need:
                 bond = s.owner and s.owner[0] == 'bond'
-                out.append(Finding('circle of %s is %.2f pt from %s' % (c['ref'], g, _ink_name(s)), value=_shown(g, 2),
+                out.append(Finding('circle of %s is %.2f pt from %s' % (c['ref'], g, _ink_name(s)), value=g,
                                    atoms=[c['ref']] + (list(s.owner[1]) if bond else []), kind='circle-bond' if bond else 'circle'))
         for aid, shapes in sc['arrows']:
             g = _min_clear(disk, shapes, CHARGE_CLEAR_PT)
             if g < CHARGE_CLEAR_PT:
                 out.append(Finding('circle of %s is %.2f pt from arrow %s' % (c['ref'], g, aid), atoms=[c['ref']], arrows=[aid],
-                                   value=_shown(g, 2), kind='circle'))
+                                   value=g, kind='circle'))
         for owner, kind, text, box in (texts[i] for i in _near(text_boxes, disk.bbox, LETTER_CLEAR_PT)):
             if owner == c['ref'] and kind == 'label':
                 g = shape_clear(disk, box_shape(box), overlap_only=True)
@@ -1100,7 +1067,7 @@ def det_overlap_charge(f):
                 continue
             g = shape_clear(disk, box_shape(box), overlap_only=True)
             if g < (LETTER_CLEAR_PT if kind == 'label' else CHARGE_CLEAR_PT):
-                out.append(Finding('circle of %s is %.2f pt from %s %r' % (c['ref'], g, kind, text), atoms=[c['ref']], value=_shown(g, 2),
+                out.append(Finding('circle of %s is %.2f pt from %s %r' % (c['ref'], g, kind, text), atoms=[c['ref']], value=g,
                                    kind='circle'))
         for d in circles:
             if d is not c and d['ref'] > c['ref']:
@@ -1273,7 +1240,7 @@ def det_labels_drawn(f):
             hs = ('H' + (str(h) if h > 1 else '')) if h else ''
             want = {hs + a['el'], a['el'] + hs}
         if drawn not in want:
-            out.append('%s: label %r is drawn as %r' % (ref, a['label'], drawn))
+            out.append(Finding('%s: label %r is drawn as %r' % (ref, a['label'], drawn), atoms=[ref], kind='label mismatch'))
     return out
 
 
@@ -1529,8 +1496,9 @@ def det_arrows_ends(f):
         r = by_id.get(c['id'])
         if r is None:
             if c['id'] in f.unrouted:
-                out.append('arrow %s: no route found from %s to %s' % (
-                    c['id'], ', '.join(c['from']['refs']), ', '.join(c['to']['refs'])))
+                out.append(Finding('arrow %s: no route found from %s to %s' % (
+                    c['id'], ', '.join(c['from']['refs']), ', '.join(c['to']['refs'])),
+                                   kind='unrouted', arrows=[c['id']]))
             else:
                 out.append('curved arrow %s is not in the report' % c['id'])
             continue
@@ -1590,7 +1558,7 @@ def det_arrows_ends(f):
                     t = ((pt[0] - ax) * (bx - ax) + (pt[1] - ay) * (by - ay)) / l2 if l2 > 1e-9 else .5
                     if abs(t - .5) > BOND_END_OFF:
                         out.append(Finding('%s %s: %.0f %% along the drawn line of bond %s, not near its middle' % (c['id'], side, 100 * t, '-'.join(want)),
-                                           arrows=[c['id']], atoms=want, value=_shown(100 * t, 0), kind=side + ' off middle'))
+                                           arrows=[c['id']], atoms=want, value=100 * t, unit='%', kind=side + ' off middle'))
                 elif side == 'end' and want_end['kind'] == 'atom':
                     if c['from']['kind'] == 'bond' and want[0] in c['from']['refs']:
                         # a bond's electrons onto its own atom reach it from the bond's side, not round past it
@@ -1600,7 +1568,7 @@ def det_arrows_ends(f):
                         if dev > HOOK_DEV_MAX:
                             out.append(Finding('%s end: head reaches %s %.0f degrees round from its bond to %s (at most %d): it reads as passing the atom'
                                                % (c['id'], want[0], dev, other, HOOK_DEV_MAX), arrows=[c['id']], atoms=[want[0], other],
-                                               value=_shown(dev, 0), kind='head past atom'))
+                                               value=dev, unit='deg', kind='head past atom'))
                     reach = _reach(f, pt, want[0])
                     if reach > (HEAD_REACH_PT if f.labeled(want[0]) else BARE_HEAD_REACH * f.bond_pt):
                         out.append('%s end: head stops %.1f pt from the symbol of %s' % (c['id'], reach, want[0]))
@@ -1623,7 +1591,8 @@ def det_arrows_lone_pair(f):
         if not pairs or (tail is None and arrow['id'] not in f.unrouted):
             out.append('%s: atom %s has no measured drawn lone pair or arrow tail' % (arrow['id'], ref))
         elif tail is not None and min(math.dist(tail, p['center']) for p in pairs) > f.pair_tail_max:
-            out.append('%s: tail is not at a drawn lone pair of %s (at most %.1f pt from its midpoint)' % (arrow['id'], ref, f.pair_tail_max))
+            out.append(Finding('%s: tail is not at a drawn lone pair of %s (at most %.1f pt from its midpoint)' % (arrow['id'], ref, f.pair_tail_max),
+                               kind='lone pair tail', warning=True, arrows=[arrow['id']], atoms=[ref]))
         for when, saved in (('after reload', f.reload), ('CDXML alone', f.reload.get('cdxml'))):
             if saved is not None and saved['atoms'].get(ref, {}).get('pairs', 0) != f.lone_pairs.count(ref):
                 out.append('%s: %s drawn lone-pair count of %s differs from lone_pairs' % (arrow['id'], when, ref))
@@ -1737,7 +1706,8 @@ def det_chain_angles(f, report_all=False):
             dev = abs(a - 180.0)
             rows.append((ref, [a], dev))
             if dev > ANGLE_TOL and f.exceptions.get(ref) is None:
-                out.append('%s: linear center angle %.0f deviates %.1f degrees from 180' % (ref, a, dev))
+                out.append(Finding('%s: linear center angle %.0f deviates %.1f degrees from 180' % (ref, a, dev),
+                                   kind='linear angle', value=dev, threshold=ANGLE_TOL, unit='deg', atoms=[ref]))
             continue
         if ref in ring or len(nb) not in (2, 3) or _linear(f, ref) or f.atoms[ref].get('kind') == 'residue':
             continue
@@ -1753,7 +1723,8 @@ def det_chain_angles(f, report_all=False):
             angles = [a]
             rows.append((ref, angles, max(devs)))
             if max(devs) > ANGLE_TOL and f.exceptions.get(ref) is None:
-                out.append('%s: angles %s deviate %.1f degrees from 120' % (ref, '/'.join('%.0f' % x for x in angles), max(devs)))
+                out.append(Finding('%s: angles %s deviate %.1f degrees from 120' % (ref, '/'.join('%.0f' % x for x in angles), max(devs)),
+                                   kind='chain angle', warning=True, value=max(devs), threshold=ANGLE_TOL, unit='deg', atoms=[ref]))
             continue
         dirs = sorted(angle_of(p, f.xy(n)) for n in nb)
         if len(nb) == 2:
@@ -1767,7 +1738,8 @@ def det_chain_angles(f, report_all=False):
         if max(devs) > ANGLE_TOL:
             why = f.exceptions.get(ref)
             if why is None:
-                out.append('%s: angles %s deviate %.1f degrees from 120' % (ref, '/'.join('%.0f' % a for a in angles), max(devs)))
+                out.append(Finding('%s: angles %s deviate %.1f degrees from 120' % (ref, '/'.join('%.0f' % a for a in angles), max(devs)),
+                                   kind='chain angle', warning=True, value=max(devs), threshold=ANGLE_TOL, unit='deg', atoms=[ref]))
     return (out, rows) if report_all else out
 
 
@@ -1799,7 +1771,8 @@ def det_four_bond(f):
             ds = sorted(angle_of(f.xy(ref), f.xy(n)) for n in nb)
             spans = [(ds[(k + 1) % len(ds)] - ds[k]) % 360 for k in range(len(ds))]
             if max(abs(d - 360 / len(ds)) for d in spans) > ANGLE_TOL or min(adiff(d, 90) for d in ds) > 2:
-                out.append('%s: more than four bonds need equal angles and one vertical bond unless a configuration is specified' % ref)
+                out.append(Finding('%s: more than four bonds need equal angles and one vertical bond unless a configuration is specified' % ref,
+                                   kind='valence angles', warning=True, atoms=[ref]))
             continue
         if len(nb) != 4 or ref in ring:
             continue
@@ -1811,13 +1784,17 @@ def det_four_bond(f):
                   or not terminal and all(len(f.nbrs[n]) >= 3 for n in nb))
         wanted = [90, 90, 90, 90] if square else [60, 60, 120, 120] if len(terminal) in (1, 3) else [60, 90, 90, 120]
         if max(abs(a - b) for a, b in zip(actual, wanted)) > ANGLE_TOL:
-            out.append('%s: four-bond angles %s; required %s' % (ref, '/'.join('%.0f' % a for a in actual), '/'.join(map(str, wanted))))
+            out.append(Finding('%s: four-bond angles %s; required %s' % (ref, '/'.join('%.0f' % a for a in actual), '/'.join(map(str, wanted))),
+                               kind='four angles', warning=True, atoms=[ref]))
         if square and len(doubles) == 2 and abs(adiff(angle_of(f.xy(ref), f.xy(doubles[0])), angle_of(f.xy(ref), f.xy(doubles[1]))) - 180) > ANGLE_TOL:
-            out.append('%s: its two double bonds must be opposite' % ref)
+            out.append(Finding('%s: its two double bonds must be opposite' % ref,
+                               kind='opposite doubles', warning=True, atoms=[ref]))
         if ref in stereo_centers and all(min(adiff(d, a) for a in (0, 90, 180, 270)) < 2 for d in dirs):
-            out.append('%s: axis-aligned four-bond stereocenter' % ref)
+            out.append(Finding('%s: axis-aligned four-bond stereocenter' % ref,
+                               kind='axis aligned', atoms=[ref]))
         if not square and len(terminal) in (1, 3) and not any(min(adiff(angle_of(f.xy(ref), f.xy(n)), a) for a in (0, 90, 180, 270)) <= ANGLE_TOL for n in terminal):
-            out.append('%s: the small terminal substituent must have a horizontal/vertical bond when free' % ref)
+            out.append(Finding('%s: the small terminal substituent must have a horizontal/vertical bond when free' % ref,
+                               kind='terminal axis', warning=True, atoms=[ref]))
     return out
 
 
@@ -1914,7 +1891,8 @@ def det_ion_text(f):
             sym = f.symbol_box(ref) if a.get('label') else None
             for c in by.get(ref, []):
                 if c['kind'] == 'text' and sym is not None and c.get('box') and c['box'][1] >= (sym[1] + sym[3]) / 2.0:
-                    out.append('%s: the charge %s sits below the middle of the symbol and reads as a subscript' % (ref, c.get('text') or '%+d' % a['charge']))
+                    out.append(Finding('%s: the charge %s sits below the middle of the symbol and reads as a subscript' % (
+                        ref, c.get('text') or '%+d' % a['charge']), atoms=[ref], kind='subscript charge'))
     return out
 
 
@@ -1954,7 +1932,6 @@ def det_number_on_h(f):
 def det_number_place(f, rows=None):
     out = []
     numbers = [n for n in f.report['numbers'] if n['box'] and n['ref'] in f.atoms]
-    circles = _circles(f)
     for n in numbers:
         ref, box = n['ref'], n['box']
         cx = (box[0] + box[2]) / 2.0
@@ -2002,12 +1979,14 @@ def det_number_place(f, rows=None):
             out.append('number %r of %s is past its symbol, on the side of its hydrogens (%r)' % (n['text'], ref, f.atoms[ref]['label']))
         if margin < 0:
             out.append(Finding('number %r of %s is nearer %s (%.1f pt) than its own atom (%.1f pt)' % (n['text'], ref, ow, og, own),
-                               value=_shown(og, 1), kind='number nearer atom' if ow.startswith('atom ') else 'number nearer'))
+                               value=og, kind='number nearer atom' if ow.startswith('atom ') else 'number nearer'))
         elif margin < NUMBER_OWN_MARGIN_PT:
-            out.append('number %r of %s: %s is %.1f pt away, its own atom %.1f pt (margin under %.1f pt)' % (
-                n['text'], ref, ow, og, own, NUMBER_OWN_MARGIN_PT))
+            out.append(Finding('number %r of %s: %s is %.1f pt away, its own atom %.1f pt (margin under %.1f pt)' % (
+                n['text'], ref, ow, og, own, NUMBER_OWN_MARGIN_PT),
+                               kind='number margin', warning=True, value=margin, threshold=NUMBER_OWN_MARGIN_PT, atoms=[ref]))
         if letters < NUMBER_LETTER_CLEAR_PT:
-            out.append('number %r of %s is %.1f pt from another atom\'s letters (between two labels)' % (n['text'], ref, letters))
+            out.append(Finding('number %r of %s is %.1f pt from another atom\'s letters (between two labels)' % (n['text'], ref, letters),
+                               kind='number letters', warning=True, value=letters, threshold=NUMBER_LETTER_CLEAR_PT, atoms=[ref]))
         if own_h < NUMBER_LETTER_CLEAR_PT:
             out.append('number %r of %s is %.1f pt from the H written with its atom (reads as the H\'s count)' % (n['text'], ref, own_h))
     return out
@@ -2038,7 +2017,8 @@ def det_number_clear(f):
         if worst[0] < 0:
             out.append('number %r of %s overlaps %s by %.2f pt' % (n['text'], n['ref'], worst[1], -worst[0]))
         elif worst[0] < NUMBER_CLEAR_PT:
-            out.append('number %r of %s is %.2f pt from %s (needs %.1f)' % (n['text'], n['ref'], worst[0], worst[1], NUMBER_CLEAR_PT))
+            out.append(Finding('number %r of %s is %.2f pt from %s (needs %.1f)' % (n['text'], n['ref'], worst[0], worst[1], NUMBER_CLEAR_PT),
+                               kind='number clearance', warning=True, atoms=[n['ref']], value=worst[0], threshold=NUMBER_CLEAR_PT))
     return out
 
 
@@ -2086,7 +2066,8 @@ def det_label_bonds(f):
         # longer than standard only as far as needed to show LINE_SHOW of line (a dot-like line, or a bond a curved arrow uses)
         if abs(r['length'] - f.bond_pt) > LENGTH_TOL_PT and r['visible'] > LINE_SHOW * f.bond_pt + LENGTH_TOL_PT \
                 and not _stretch_ok(f, b, r):
-            out.append('%s (two labels): %.2f pt long; standard is %.1f pt' % (name, r['length'], f.bond_pt))
+            out.append(Finding('%s (two labels): %.2f pt long; standard is %.1f pt' % (name, r['length'], f.bond_pt),
+                               kind='bond length', warning=True, value=r['length'], threshold=f.bond_pt))
         if r['visible'] < LINE_DOT * f.bond_pt - LENGTH_TOL_PT and tuple(sorted((b['a'], b['b']))) not in _ring_bonds(f):
             out.append('%s (two labels): its line shows only %.1f pt and reads as a dot' % (name, r['visible']))
     return out
@@ -2104,8 +2085,9 @@ def det_one_label_bonds(f):
             out.append('%s-%s (one label): no readable visible bond line' % (b['a'], b['b']))
         name = '%s-%s' % (b['a'], b['b'])
         if (r['lengthened'] or (r['length'] is not None and abs(r['length'] - f.bond_pt) > LENGTH_TOL_PT)) and not _stretch_ok(f, b, r):
-            out.append('%s (label at one end): %.2f pt long%s; it keeps the standard %.1f pt' % (
-                name, r['length'] or float('nan'), ', marked lengthened' if r['lengthened'] else '', f.bond_pt))
+            out.append(Finding('%s (label at one end): %.2f pt long%s; it keeps the standard %.1f pt' % (
+                name, r['length'] or float('nan'), ', marked lengthened' if r['lengthened'] else '', f.bond_pt),
+                               kind='bond length', warning=True, value=r['length'], threshold=f.bond_pt))
         # a label with H (NH2, OH) meets its bond with the heavy atom: the H written toward the bond read as bonded
         for ref, other in ((b['a'], b['b']), (b['b'], b['a'])):
             a = f.atoms[ref]
@@ -2133,7 +2115,8 @@ def det_bond_lengths(f):
         if _bond_kind(f, b) != 0 or r['length'] is None:
             continue
         if abs(r['length'] - f.bond_pt) > LENGTH_TOL_PT and not _stretch_ok(f, b, r):
-            out.append('%s-%s: %.2f pt long, the standard is %.1f pt' % (b['a'], b['b'], r['length'], f.bond_pt))
+            out.append(Finding('%s-%s: %.2f pt long, the standard is %.1f pt' % (b['a'], b['b'], r['length'], f.bond_pt),
+                               kind='bond length', warning=True, value=r['length'], threshold=f.bond_pt))
     return out
 
 
@@ -2782,7 +2765,8 @@ def det_lone_pair_geometry(f):
         if min(adiff(degree, d) for d in (0, 90, 180, 270)) > 1 and any(
                 _seat_free(_seat_disks(f, f.xy(ref), math.dist(f.xy(ref), center), d, radius), pair['dots'], radius, *seat_obstacles)
                 for d in (0, 90, 180, 270)):
-            out.append('%s: lone pair at %.1f degrees, not above/below/left/right' % (ref, degree))
+            out.append(Finding('%s: lone pair at %.1f degrees, not above/below/left/right' % (ref, degree),
+                               kind='lone pair axis', warning=True, atoms=[ref]))
         if len(pair['dots']) != 2:
             out.append('%s: lone pair does not have two visible dots' % ref)
         for dot in pair['dots']:
@@ -2820,7 +2804,8 @@ def det_lone_pair_geometry(f):
                 continue
             if _seat_free(_seat_disks(f, point, distance, degree, radius), [dot for own in pairs for dot in own['dots']],
                           radius, *seat_obstacles):
-                out.append('%s: reacting lone pair does not face the target although the %.0f-degree axial seat is free' % (ref, degree))
+                out.append(Finding('%s: reacting lone pair does not face the target although the %.0f-degree axial seat is free' % (ref, degree),
+                                   kind='lone pair direction', warning=True, atoms=[ref]))
                 break
     return out
 
@@ -2914,7 +2899,8 @@ def det_stereo_display(f):
             if not exo and f.atoms[ref].get('h', 0):
                 out.append('%s: make H explicit at the ring fusion and wedge that exocyclic bond' % ref)
             if exo and not any(b in directed for b in exo):
-                out.append('%s: put the ring-fusion stereobond on its exocyclic substituent' % ref)
+                out.append(Finding('%s: put the ring-fusion stereobond on its exocyclic substituent' % ref,
+                                   kind='ring fusion', warning=True, atoms=[ref]))
             for edge in junctions:
                 far = next(r for r in edge if r != ref)
                 degree = angle_of(f.xy(ref), f.xy(far))
@@ -2922,19 +2908,23 @@ def det_stereo_display(f):
                     for b in exo:
                         end = b['b'] if b['a'] == ref else b['a']
                         if len(f.nbrs[end]) == 1 and adiff(angle_of(f.xy(ref), f.xy(end)), degree + 180) > 6:
-                            out.append('%s: the small substituent must be vertical opposite the vertical fusion bond' % ref)
+                            out.append(Finding('%s: the small substituent must be vertical opposite the vertical fusion bond' % ref,
+                                               kind='vertical substituent', warning=True, atoms=[ref]))
         if any(b.get('style') in ('bold', 'hashed') for b in edges):
             out.append('%s: bold/unwedged hash is not a stereobond' % ref)
         if len(directed) >= 3:
-            out.append('%s: three or more stereobonds at one center' % ref)
+            out.append(Finding('%s: three or more stereobonds at one center' % ref,
+                               kind='stereobond count', warning=True, atoms=[ref]))
         if len(directed) == 2:
             if directed[0]['style'] == directed[1]['style'] and len(edges) == 3:
-                out.append('%s: a three-bond center has two same-type wedges' % ref)
+                out.append(Finding('%s: a three-bond center has two same-type wedges' % ref,
+                                   kind='wedge type', warning=True, atoms=[ref]))
             if directed[0]['style'] == directed[1]['style'] and len(edges) == 4:
                 out.append('%s: adjacent stereobonds must be one solid and one hashed wedge' % ref)
             degree = adiff(*(angle_of(f.xy(ref), f.xy(b['b'])) for b in directed))
             if len(edges) == 4 and abs(degree - 60) > 10 and abs(degree - 90) > 10:
-                out.append('%s: its wedge/hash pair is not adjacent at 60 degrees (90 acceptable)' % ref)
+                out.append(Finding('%s: its wedge/hash pair is not adjacent at 60 degrees (90 acceptable)' % ref,
+                                   kind='wedge pair', warning=True, atoms=[ref]))
         if len(edges) == 4 and len(directed) == 1 and ref not in ring_atoms:
             plain = [angle_of(f.xy(ref), f.xy(b['b'] if b['a'] == ref else b['a'])) for b in edges if b not in directed]
             plain.sort()
@@ -2944,7 +2934,8 @@ def det_stereo_display(f):
         for b in directed:
             far = b['b']
             if far in centers and any(n not in centers and tuple(sorted((ref, n))) not in ring_edges for n in f.nbrs[ref]):
-                out.append('%s: move the stereobond away from the adjacent stereocenter' % ref)
+                out.append(Finding('%s: move the stereobond away from the adjacent stereocenter' % ref,
+                                   kind='neighbor stereo', warning=True, atoms=[ref]))
             if far in centers and f.atoms[ref].get('h', 0) and not any(f.atoms[n]['el'] == 'H' for n in f.nbrs[ref]):
                 out.append('%s: H must be explicit when a stereobond joins another stereocenter' % ref)
             if f.atoms[ref].get('h', 0) and len(f.nbrs[ref]) == 3:
@@ -2974,7 +2965,8 @@ def det_hbond_dots(f):
         bad = _dash_findings(f, rows, 'dotted')
         visible = max((r[1] for r in rows), default=0) - min((r[0] for r in rows), default=0)
         if visible < 2 * CAP * f.size - LENGTH_TOL_PT:
-            bad.append('visible dotted span %.2f pt is less than twice the label height %.2f pt' % (visible, 2 * CAP * f.size))
+            bad.append(Finding('visible dotted span %.2f pt is less than twice the label height %.2f pt' % (visible, 2 * CAP * f.size),
+                               kind='dotted span', warning=True, value=visible, threshold=2 * CAP * f.size))
         # an H written with the label of the end that takes the bond from a drawn H, toward the bond, reads as H...H (the
         # cosine of one_label_bonds); an end that gives its own written H keeps them toward the bond (N-H...O)
         for ref, other in (pair, pair[::-1]):
@@ -2991,13 +2983,16 @@ def det_hbond_dots(f):
             vx, vy = x1 - x0, y1 - y0
             if math.hypot(ux, uy) > 1e-6 and math.hypot(vx, vy) > 1e-6 and (ux * vx + uy * vy) / math.hypot(ux, uy) / math.hypot(vx, vy) > 0.7:
                 bad.append('it meets the H written with label %s at %s, which reads as H...H' % (a['label'], ref))
-        out += ['hbond %s-%s: %s' % (pair[0], pair[1], msg) for msg in bad]
+        out += [Finding('hbond %s-%s: %s' % (pair[0], pair[1], msg), atoms=pair, kind='hbond dots',
+                        warning=getattr(msg, 'warning', False), value=getattr(msg, 'value', None),
+                        threshold=getattr(msg, 'threshold', None)) for msg in bad]
     return out
 
 
 # IUPAC chemical-feature detectors share one block to keep geometry changes independent.
 def inferred_radicals(f):
-    return ['%s: %d unpaired electron(s) come from the bracket H count, charge and bonds, not from radicals' % (ref, a['radical'])
+    return [Finding('%s: %d unpaired electron(s) come from the bracket H count, charge and bonds, not from radicals' % (ref, a['radical']),
+                    atoms=[ref], kind='inferred radical')
             for ref, a in f.atoms.items() if a.get('radical') and a.get('radical_inferred')]
 
 
@@ -3016,7 +3011,8 @@ def det_radical_marks(f):
         for mark in marks:
             pt = mark.get('center_pt')
             if pt and box and box[0] + .5 < pt[0] < box[2] - .5 and box[1] + .5 < pt[1] < box[3] - .5:
-                out.append('%s: unpaired-electron dot is before or inside its label' % ref)
+                out.append(Finding('%s: unpaired-electron dot is before or inside its label' % ref,
+                                   kind='radical position', warning=True, atoms=[ref]))
         # a dot reads as on the nearest letter: it must be nearer its own atom's symbol (or point) than any other atom
         # and than the other pieces of its own label (a written H, a count)
         sym = f.symbol_box(ref)
@@ -3041,7 +3037,8 @@ def det_radical_marks(f):
             dots = [p for p in pieces if '•' in p['text']]
             signs = [p for p in pieces if p['text'] in ('+', '–', '−', '-') or re.fullmatch(r'\d+[+–−-]', p['text'])]
             if dots and signs and min(p['box'][0] for p in signs) < max(p['box'][2] for p in dots) - .5:
-                out.append('%s: radical-ion charge must follow the dot' % ref)
+                out.append(Finding('%s: radical-ion charge must follow the dot' % ref,
+                                   kind='radical order', warning=True, atoms=[ref]))
     return out
 
 
@@ -3300,7 +3297,7 @@ def det_arrows_clear(f):
                 near = look(s, 'arrow %s' % other, 'arrow', other)
         if near[0] <= limit:
             out.append(Finding('arrow %s: %.2f pt from %s, which reads as touching it' % (aid, near[0], near[1]),
-                               arrows=[aid] + ([near[3]] if near[3] else []), value=_shown(near[0], 2), kind=near[2]))
+                               arrows=[aid] + ([near[3]] if near[3] else []), value=near[0], threshold=limit, kind=near[2]))
     return out
 
 
@@ -3398,7 +3395,8 @@ def det_metal_geometry(f):
             for i in range(len(directions)):
                 for j in range(i):
                     if abs(adiff(directions[i], directions[j]) - adiff(expected[i], expected[j])) > 2:
-                        out.append('%s: angles do not match %s' % (g['center'], g['kind']))
+                        out.append(Finding('%s: angles do not match %s' % (g['center'], g['kind']),
+                                           kind='metal angles', warning=g['kind'] != 'linear'))
                         break
     return list(dict.fromkeys(out))
 
@@ -3508,8 +3506,8 @@ def det_residue_codes(f):
         seen.add((label, ref.split('.', 1)[-1]))
         piece = _side_chain_piece(f, ref)
         if len(piece) >= 2 and _side_chain_ok(f, m.group(1), piece) is False:
-            out.append('residue %s at %s: the atoms drawn beyond it are not %s\'s side chain (%s)' % (
-                label, ref, m.group(1), SIDE_CHAIN_NAMES[m.group(1)]))
+            out.append(Finding('residue %s at %s: the atoms drawn beyond it are not %s\'s side chain (%s)' % (
+                label, ref, m.group(1), SIDE_CHAIN_NAMES[m.group(1)]), atoms=[ref], kind='side chain'))
     if len(styles) > 1:
         out.insert(0, 'mixed one-letter and three-letter residue codes in one figure')
     return out
@@ -3684,7 +3682,7 @@ def det_species_gap(f):
                                 gap, pair = g, (ra, rb)
                 if pair:
                     out.append(Finding('%s and %s are %.1f pt apart (under half a bond, %.1f pt)' % (pair[0], pair[1], gap, limit),
-                                       atoms=pair, value=_shown(gap, 1), kind='species gap'))
+                                       atoms=pair, value=gap, threshold=limit, kind='species gap'))
     # a residue name written on the line of another molecule's letters reads as one label with them (Cl- Ser132): the
     # two keep half a bond apart along the line
     found = {frozenset((group[a], group[b])) for x in out for a, b in [x.atoms]}
@@ -3709,7 +3707,7 @@ def det_species_gap(f):
             if frozenset((sa, sb)) not in found:
                 found.add(frozenset((sa, sb)))
                 out.append(Finding('%s and %s are %.1f pt apart on one line (under half a bond, %.1f pt)' % (owner, ref, gap, limit),
-                                   atoms=(owner, ref), value=_shown(gap, 1), kind='species gap'))
+                                   atoms=(owner, ref), value=gap, threshold=limit, kind='species gap'))
     return out
 
 
@@ -3762,12 +3760,12 @@ def det_bond_crossing(f):
         for c in (bonds[k] for k in cands):
             if panel(c['a']) == panel(h[0]) and not set(h) & {c['a'], c['b']} and \
                     co.dist_seg_seg(f.xy(h[0]), f.xy(h[1]), f.xy(c['a']), f.xy(c['b'])) < 0.5:
-                out.append(Finding('hbond %s-%s crosses bond %s-%s' % (h[0], h[1], c['a'], c['b']), kind='hbond crosses'))
+                out.append(Finding('hbond %s-%s crosses bond %s-%s' % (h[0], h[1], c['a'], c['b']), kind='hbond crosses', atoms=(*h, c['a'], c['b'])))
     for i, h in enumerate(lines):
         for g in lines[i + 1:]:
             if panel(g[0]) == panel(h[0]) and not set(h) & set(g) and \
                     co.dist_seg_seg(f.xy(h[0]), f.xy(h[1]), f.xy(g[0]), f.xy(g[1])) < 0.5:
-                out.append(Finding('hbond %s-%s crosses hbond %s-%s' % (h[0], h[1], g[0], g[1]), kind='hbond crosses'))
+                out.append(Finding('hbond %s-%s crosses hbond %s-%s' % (h[0], h[1], g[0], g[1]), kind='hbond crosses', atoms=(*h, *g), exception='two hbonds'))
     bonded = {frozenset((b['a'], b['b'])) for b in f.bonds}
     refs = [r for r in f.atoms if free(r)]
     limit = ATOM_CLEAR * f.bond_pt
@@ -3806,12 +3804,11 @@ def _spec_edit(f, refs):
 
 def _arrow_in_own_species(f, finding):
     """True when an arrow-bond overlap lies inside one species: the arrow's atoms and the bond all belong to it."""
-    m = re.match(r'arrow (\S+) touches bond (\S+)-(\S+) ', finding)
-    if not m:
+    if finding.kind != 'bond' or len(finding.atoms) != 2 or not finding.arrows:
         return False
-    bond = [m.group(2), m.group(3)]
+    bond = list(finding.atoms)
     panel = bond[0].split('.', 1)[0] + '.'
-    arrow = next((c for c in f.curved if c['id'] == m.group(1)
+    arrow = next((c for c in f.curved if c['id'] == finding.arrows[0]
                   and any(r.startswith(panel) for k in ('from', 'to') for r in c[k]['refs'])), None)
     if arrow is None:
         return False
@@ -3905,8 +3902,7 @@ def repair_hints(f, name, findings):
     }
     hints = []
     for finding in findings:
-        refs = [r for r in f.atoms if re.search(r'(?<![\w.])' + re.escape(r) + r'(?!\d)', finding)]
-        refs.sort(key=finding.index)
+        refs = list(dict.fromkeys(finding.atoms))
         places, named = [], []
         for ref in refs:
             sid, mp = ref.rsplit(':', 1)
@@ -3915,39 +3911,39 @@ def repair_hints(f, name, findings):
             places.append('panel %s, species %s, atom %s (%s)' % (panel, key, mp, f.atoms[ref]['el']))
         for panel in f.resolved['panels']:
             for arrow in panel['curved']:
-                if re.search(r'(?<![\w-])' + re.escape(arrow['id']) + r'(?![\w-])', finding):
+                if arrow['id'] in finding.arrows:
                     places.append('panel %s, arrow %s' % (panel['id'], arrow['id']))
                     named += arrow['from']['refs'] + arrow['to']['refs']
             for i, text in enumerate(panel.get('texts', [])):
-                if repr(text['text'].replace('\n', '')) in finding:     # a drawn text reads its lines run together
+                if text['text'].replace('\n', '') in finding.texts:     # a drawn text reads its lines run together
                     places.append('panel %s, texts[%d]' % (panel['id'], i))
             title = panel.get('title')
-            if title and repr(title['text']) in finding:
+            if title and title['text'] in finding.texts:
                 places.append('panel %s, title' % panel['id'])
         if not places:
             places = ['panels %s (figure-wide %s)' % (', '.join(p['id'] for p in f.resolved['panels']), name)]
-        if name == 'arrows_ends' and 'no route found' in finding:
+        if name == 'arrows_ends' and finding.kind == 'unrouted':
             places = [place for place in places if ', arrow ' in place]
         action = ('remove this arrow\'s manual bend and any plus along its path; bring its ends closer with near between species, '
-                  'or move the receiving branch with xy within one species' if name == 'arrows_ends' and 'no route found' in finding else
+                  'or move the receiving branch with xy within one species' if name == 'arrows_ends' and finding.kind == 'unrouted' else
                   'pair each H with the acceptor on its own side (swap the two acceptors when they are equivalent, such as the '
                   'two O of a carboxylate), or turn the donor group with xy so that the lines do not cross'
-                  if ' crosses hbond ' in finding else
+                  if finding.exception == 'two hbonds' else
                   'run `python scripts/fix_hbonds.py INPUT --out NEW_DIR` once; if the line still overlaps, follow the hydrogen-bond '
-                  'note under "Hand placement" in scripts/README.md' if 'hbond ' in finding else
+                  'note under "Hand placement" in scripts/README.md' if finding.kind in ('hbond crosses', 'hbond dots', 'hbond') else
                   'first add the missing H to the bracket atom in the SMILES; only when the source draws an unpaired electron on '
-                  'this atom, list it in the species\' radicals' if 'not from radicals' in finding else
+                  'this atom, list it in the species\' radicals' if finding.kind == 'inferred radical' else
                   'the arrow and the bond are in one species, so turning that species keeps the overlap: change this arrow\'s '
                   '"bend" (the opposite sign, or a larger value up to 1.6); if it still touches, move the bond\'s branch with xy, '
                   'abbreviate a non-reacting group beside these atoms, or split the step into two panels'
                   if name == 'overlap_arrow_bond' and _arrow_in_own_species(f, finding) else
                   'give the named text a "near" direction away from the other name, or move the molecule of a residue '
-                  'name with offset' if name == 'overlap_text_text' and finding.startswith('names ') else
+                  'name with offset' if finding.kind == 'names' else
                   'draw the side chain the residue name stands for in the SMILES between the name and the reacting '
-                  'atom' if name == 'residue_codes' and 'side chain' in finding else
+                  'atom' if finding.kind == 'side chain' else
                   'draw the atom this abbreviation attaches through in the SMILES and abbreviate only the rest (an S '
-                  'atom with the abbreviation CoA for SCoA)' if name == 'labels_drawn' and ' is drawn as ' in finding else
-                  NO_FIX if name == 'ion_text' and 'reads as a subscript' in finding else
+                  'atom with the abbreviation CoA for SCoA)' if finding.kind == 'label mismatch' else
+                  NO_FIX if finding.kind == 'subscript charge' else
                   actions.get(name, no_fix))
         action = action.replace('{move}', _spec_edit(f, refs or named))
         hints.append('%s: %s; %s. Action: %s.' % (name, '; '.join(dict.fromkeys(places)), finding, action))
@@ -3955,35 +3951,6 @@ def repair_hints(f, name, findings):
 
 
 INPUT_CHECKS = ('arrows_steps', 'residue_codes', 'residue_once', 'radical_marks', 'electron_flow')
-
-
-class Finding(str):
-    """A finding: its text, unchanged, and what it names.  atoms (refs) and arrows (ids) in the order the text gives them,
-    texts (the free texts it names), value (pt or degrees) and kind (what the finding is about, where a reader needs
-    it) as its detector sets them; run_checks
-    fills check, the atoms and arrows a detector left unset, and panels (those of its atoms, the species it names and
-    its arrows' starts).  It is a str: compared, joined and written out as its text."""
-    atoms = arrows = panels = texts = ()
-    value = kind = check = None
-
-    def __new__(cls, text, atoms=None, arrows=None, value=None, kind=None, texts=None):
-        x = str.__new__(cls, text)
-        if texts is not None:
-            x.texts = tuple(texts)
-        if atoms is not None:
-            x.atoms = tuple(atoms)
-        if arrows is not None:
-            x.arrows = tuple(arrows)
-        if value is not None:
-            x.value = value
-        if kind is not None:
-            x.kind = kind
-        return x
-
-
-def _shown(x, digits):
-    """x as the finding's text shows it (to digits decimals), for a Finding's value."""
-    return float('%.*f' % (digits, x))
 
 
 _SPECIES_REF = re.compile(r'\b([A-Za-z][A-Za-z0-9]*)\.[A-Za-z_]\w*:(?:\d+|(?=\s))')     # an atom, or a species ("TS.sub: ...")
@@ -4003,10 +3970,15 @@ def _named(f, check, x):
     """x (a finding's text) as a Finding of check, with the atoms, arrows and panels it names."""
     x = x if isinstance(x, Finding) else Finding(x)
     x.check = check
+    x.warning |= check in ADVISORY
+    if not x.texts and "'" in x:
+        x.texts = tuple(t['text'].replace('\n', '') for p in f.resolved['panels']
+                        for t in p.get('texts', []) + ([p['title']] if p.get('title') else [])
+                        if repr(t['text'].replace('\n', '')) in x)
     refs, ids = _name_patterns(f)
-    if not x.atoms:
+    if not x.atoms and not x.explicit_atoms:
         x.atoms = tuple(refs.findall(x))
-    if not x.arrows:
+    if not x.arrows and not x.explicit_arrows:
         x.arrows = tuple(ids.findall(x))
     starts = {c['id']: c['from']['refs'][0] for c in f.curved if c['from'].get('refs')}
     x.panels = tuple(sorted({r.split('.', 1)[0] for r in x.atoms} | set(_SPECIES_REF.findall(x))
@@ -4047,12 +4019,17 @@ def run_checks(f, input_only=False, scoring=False):
         applicable = [n for n in applicable if n in INPUT_CHECKS]
     if scoring:
         applicable = [n for n in applicable if n != 'cdxml' and (n != 'frame' or f.svg_text)]
+    angles_rows, num_rows = [], []
     for name in DETECTORS:
         if name not in applicable:
             res[name] = {'ok': True, 'findings': [], 'warnings': [], 'applicable': False}
             continue
         try:
-            if input_only and name == 'radical_marks':
+            if name == 'chain_angles':
+                found, angles_rows = det_chain_angles(f, report_all=True)
+            elif name == 'number_place':
+                found = det_number_place(f, num_rows)
+            elif input_only and name == 'radical_marks':
                 found = inferred_radicals(f)
             elif input_only and name == 'electron_flow':
                 from iupac_features import electron_flow_errors
@@ -4063,15 +4040,11 @@ def run_checks(f, input_only=False, scoring=False):
         except (KeyError, TypeError, ValueError, ZeroDivisionError) as e:
             found = ['the check could not run: %s: %s' % (type(e).__name__, e)]
         found = [_named(f, name, x) for x in found]
-        warnings = [x for x in found if warning_finding(name, x)]
-        found = [x for x in found if not warning_finding(name, x)]
+        warnings = [x for x in found if x.warning]
+        found = [x for x in found if not x.warning]
         res[name] = {'ok': not found, 'findings': found, 'warnings': warnings, 'applicable': True}
         if found:
             res[name]['repairs'] = repair_hints(f, name, found)
-    angles_rows = det_chain_angles(f, report_all=True)[1] if 'chain_angles' in applicable else []
-    num_rows = []
-    if 'number_place' in applicable:
-        det_number_place(f, num_rows)
     ring = _ring_bonds(f)
     tables = {
         'angles_over_tolerance': [{'ref': r, 'angles': [round(a, 1) for a in ang], 'max_deviation': round(d, 1),
@@ -4128,7 +4101,8 @@ def protected_kept(before, after, pid=None):
     """True when after adds no finding to PROTECTED_CHECKS that before did not have (of the findings that name panel pid
     or no panel, when pid is given)."""
     def kept(r, n):
-        return {str(x) for x in r['checks'][n]['findings'] if not (n == 'bond_crossing' and x.startswith('hbond '))
+        return {x.identity if isinstance(x, Finding) else x for x in r['checks'][n]['findings']
+                if getattr(x, 'kind', None) != 'hbond crosses'
                 and (pid is None or not getattr(x, 'panels', ()) or pid in x.panels)}
     return all(kept(after, n) <= kept(before, n) for n in PROTECTED_CHECKS if n in after['checks'])
 
@@ -4148,15 +4122,14 @@ def layout_signals(f, res, angles_rows=()):
     from iupac_features import METALS
     out = []
     for w in res.get('arrows_clear', {}).get('warnings', []):
-        m = re.match(r'arrow (\S+): ([0-9.]+) pt from ', w)
-        if m:
-            out.append(('arrows_clear', m[1], float(m[2])))
-    own = ' '.join(w for w in res.get('overlap_arrow_bond', {}).get('warnings', []) if ' at its own atom ' in w)
+        out.append(('arrows_clear', w.arrows[0], w.value))
+    own = {a for w in res.get('overlap_arrow_bond', {}).get('warnings', [])
+           if w.exception == 'own atom' for a in w.arrows}
     failed = {a for n in ('overlap_arrow_text', 'overlap_arrow_bond', 'overlap_arrow_arrow')
               for x in res.get(n, {}).get('findings', []) for a in getattr(x, 'arrows', None) or ()}
     for p in getattr(f, 'problems', []):
         m = re.fullmatch(r'arrow (\S+): (?:no route keeps every rule \(.*\)|no route found)', p)
-        if m and (m[1] in failed or not re.search(r'(?<![\w.:-])%s(?![\w.-])' % re.escape(m[1]), own)):
+        if m and (m[1] in failed or m[1] not in own):
             out.append(('route', m[1], 1.0))
     poly = {end.rsplit(':', 1)[0] for end in _polymer_crossing_refs(f)}
     for ref, _, dev in angles_rows:
@@ -4193,7 +4166,10 @@ def load_figure(outdir):
         res, rep, rl = state['resolved'], state['report'], state.get('reload', {})
     except KeyError as e:
         raise InputError('%s/.state.json is missing %s' % (d, e))
-    return Figure(res, rep, rl, svg, name=str(d), cdxml_text=cdxml)
+    fig = Figure(res, rep, rl, svg, name=str(d), cdxml_text=cdxml)
+    fig.state = state
+    fig.saved = rl
+    return fig
 
 
 def summary_lines(result, layout_actions=False):

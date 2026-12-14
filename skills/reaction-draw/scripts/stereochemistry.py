@@ -9,6 +9,7 @@ the abbreviations in ABBREV_SMILES; a stub of unknown structure is ranked lowest
 label that changes between the two depends on it.  CIP labels are computed with rdCIPLabeler, not
 legacy mapped-SMILES _CIPCode values.
 """
+import functools
 import math
 
 
@@ -31,6 +32,7 @@ def wide_end(ref, far, nbrs, el, ring_atoms):
     return len(heavy) > 2 and not tert_butyl and not simple_ring
 
 
+@functools.lru_cache(maxsize=1)
 def _rdkit():
     try:
         from rdkit import Chem
@@ -57,16 +59,28 @@ def _labels(mol, refs):
     return atoms, bonds
 
 
+@functools.lru_cache(maxsize=512)
+def _reference(smiles, sanitize):
+    """An unmodified reference only. Never cache a graph rebuilt from the exported drawing."""
+    Chem, _ = _rdkit()
+    params = Chem.SmilesParserParams()
+    params.removeHs, params.sanitize = False, sanitize
+    return Chem.MolFromSmiles(smiles, params)
+
+
+def _reference_copy(smiles, sanitize):
+    Chem, _ = _rdkit()
+    mol = _reference(smiles, sanitize)
+    return Chem.Mol(mol) if mol is not None else None
+
+
 def expected(sid, smiles, relaxed=False):
     """The specified CIP labels and correspondence, with explicit H atoms preserved."""
     Chem, _ = _rdkit()
     from iupac_features import METALS
     import re
     relaxed = relaxed or '->' in smiles or '<-' in smiles or any(e in METALS for e in re.findall(r'\[\d*([A-Z][a-z]?)', smiles))
-    params = Chem.SmilesParserParams()
-    params.removeHs = False
-    params.sanitize = not relaxed
-    mol = Chem.MolFromSmiles(smiles, params)
+    mol = _reference_copy(smiles, not relaxed)
     if mol is None:
         raise ValueError('%s: RDKit cannot read the reference SMILES' % sid)
     if relaxed:
@@ -88,9 +102,7 @@ def potential_centers(sid, smiles, relaxed=False, names=None):
     """Tetrahedral stereogenic atoms, including unspecified centers; maps only identify atoms.  With names (stub_names),
     the stubs in ABBREV_SMILES are expanded first, as chemical() does."""
     Chem, _ = _rdkit()
-    params = Chem.SmilesParserParams()
-    params.removeHs, params.sanitize = False, not relaxed and names is None
-    mol = Chem.MolFromSmiles(smiles, params)
+    mol = _reference_copy(smiles, not relaxed and names is None)
     if mol is None:
         raise ValueError('%s: cannot read stereogenic-atom reference' % sid)
     refs = ['%s:%d' % (sid, a.GetAtomMapNum()) for a in mol.GetAtoms()]
@@ -442,11 +454,12 @@ def compare(resolved, atoms, bonds, when):
     species = {a['species'] for p in resolved['panels'] for a in p['atoms'] if a.get('kind') != 'center'}
     if species != set(sources):
         return [when + ': SMILES stereo references do not cover exactly the figure species']
+    owners = {a['ref']: a['species'] for p in resolved['panels'] for a in p['atoms']}
+    relaxed = {a.get('species') for p in resolved['panels'] for a in p['atoms'] if a.get('ts') or a.get('preserve_h')}
     for sid, smiles in sources.items():
         try:
-            is_ts = any((a.get('ts') or a.get('preserve_h')) and a.get('species') == sid for p in resolved['panels'] for a in p['atoms'])
+            is_ts = sid in relaxed
             (want_a, want_b), refs, stubs = expected(sid, smiles, relaxed=is_ts)
-            owners = {a['ref']: a['species'] for p in resolved['panels'] for a in p['atoms']}
             have_refs = {ref for ref in atoms if owners.get(ref) == sid}
             if set(refs) != have_refs:
                 raise ValueError('saved atom correspondence differs from the SMILES')

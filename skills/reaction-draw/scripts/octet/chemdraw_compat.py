@@ -9,6 +9,8 @@ adapt() rewrites what ChemDraw 26 draws differently from the figure (measured on
     a 1.5 bond on the side the figure draws it;
   - coordination bonds as dative bonds from the ligand to the metal;
   - one-line captions with room enough not to wrap.
+The adapter writes partial bonds and polymer bracketed groups. This layer adjusts only
+the dash spacing and side of partial bonds. Polymer membership is checked on read-back.
 Every element changed, removed or added is recorded in an annotation; restore() puts the file back as Octet wrote it,
 so the read-back check (Octet's CDXML reader) sees the same document, except the marks: they stay where the figure draws
 them (marks_only=True gives that document), since Octet's reader gives a lone pair to the nearest atom and the place

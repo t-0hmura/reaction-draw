@@ -12,6 +12,7 @@ what it drew and what it could not do ("problems").  Exit status: 0 drawn, 2 bad
 """
 import argparse
 import atexit
+import functools
 import collections
 import hashlib
 import json
@@ -30,6 +31,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 if str(HERE.parent) not in sys.path:
     sys.path.insert(1, str(HERE.parent))
+from svg_geometry import text_width
 from rules import RULES  # noqa: E402  (handed to the page as job.rules)
 RUNNER = HERE / 'octet_run.py'
 PINNED = '934719abf213e0a8c9725256338bcbc0f305cab6'
@@ -134,12 +136,6 @@ def h_side(me, nbrs):
     rtl, steep = auto_reading(me, nbrs)
     own = ('above' if sum(q[1] - me[1] for q in nbrs) > 0 else 'below') if steep and len(nbrs) >= 2 else 'left' if rtl else 'right'
     return best, own, room
-
-
-def text_width(text, size_pt, bond_pt):
-    """Width of a plain text in Arial at size_pt, in bond lengths (layout.text_width)."""
-    from layout import text_width as width
-    return width(text, size_pt, bond_pt)
 
 
 def number_after_seat(me, bonds, half, width, cap_h):
@@ -260,6 +256,7 @@ def label_readings(text):
     return {text, ''.join(reversed(pieces))} if formula else {text}
 
 
+@functools.lru_cache(maxsize=4096)
 def reversed_badly(text):
     """True for a label that Octet garbles when it reads it right to left (align 'right'): it then writes the units of
     the label in reverse order (render.ts), and its units cut a word in lower case into letters, a word that starts
@@ -402,45 +399,9 @@ def folded_h_off_pair_seats(panels, atoms, index, pos, shown, pairs):
     return moved
 
 
-def build_job(resolved, options=None):
-    """Resolved figure -> (page job for adapter.ts, notes).  Raises OctetError on bad input."""
-    if not isinstance(resolved, dict) or resolved.get('format') != FORMAT:
-        raise OctetError('not a resolved figure (format %r expected)' % FORMAT)
-    style = resolved.get('style') or {}
-    number_pt = float(style.get('number_size_pt', 8))
-    number_font = style.get('number_font')
-    doc_style = {}
-    for k, (v, scale) in STYLE_KEYS.items():
-        if style.get(k) is not None:
-            doc_style[v] = round(float(style[k]) * scale, 4)
-    if 'labelSize' in doc_style:
-        doc_style['captionSize'] = doc_style['labelSize']
-    if style.get('font'):
-        doc_style['labelFont'] = doc_style['captionFont'] = style['font']
-    label_pt = doc_style.get('labelSize', 10.0)
-    bond_pt = doc_style.get('bond', BOND_PT)
-    title_pt = float(style.get('title_size_pt') or label_pt)
-    cap_h = CAP_HEIGHT * label_pt / bond_pt
-
-    def baseline(y, size_pt, lines=1):
-        """A text's (x, y) in the resolved figure is the middle of its capital letters (y down; of a text in several
-        lines, the middle from the capitals of the first line to the baseline of the last); Octet's is the baseline of
-        its first line (y up)."""
-        return -(float(y) - (lines - 1) * TEXT_LINE * float(size_pt) / bond_pt / 2.0
-                 + CAP_HEIGHT * float(size_pt) / bond_pt / 2.0)
-
-    atoms, captions, arrows, shapes = [], [], [], []
-    refs, roles, attached, numbers, titles, curved, fixed_angles, notes = [], [], [], [], [], [], [], []
-    index = {}
-    panels = resolved.get('panels') or []
-    if not panels:
-        raise OctetError('the figure has no panels')
-
-    def cap(c, role):
-        captions.append(c)
-        roles.append(role)
-        return len(captions) - 1
-
+def _structure(panels, doc_style, bond_pt, notes):
+    """Resolve connectivity and drawn orders before placing any marks or captions."""
+    refs, index, atoms = [], {}, []
     # atoms (all panels first: bonds and arrows name atoms by ref)
     for p in panels:
         for a in p.get('atoms', []):
@@ -494,6 +455,48 @@ def build_job(resolved, options=None):
     if n15:
         notes.append('%d bonds of order 1.5 drawn %s (give Kekule orders in the resolved figure)' % (
             n15, 'as a Kekule structure' if kek_ok else 'as double bonds with a dashed second line: no Kekule structure was found'))
+    return refs, index, atoms, bond_rows, drawn_order, used, shown, nbrs, pos, lines_at, kek_ok
+
+
+def build_job(resolved, options=None):
+    """Resolved figure -> (page job for adapter.ts, notes).  Raises OctetError on bad input."""
+    if not isinstance(resolved, dict) or resolved.get('format') != FORMAT:
+        raise OctetError('not a resolved figure (format %r expected)' % FORMAT)
+    style = resolved.get('style') or {}
+    number_pt = float(style.get('number_size_pt', 8))
+    number_font = style.get('number_font')
+    doc_style = {}
+    for k, (v, scale) in STYLE_KEYS.items():
+        if style.get(k) is not None:
+            doc_style[v] = round(float(style[k]) * scale, 4)
+    if 'labelSize' in doc_style:
+        doc_style['captionSize'] = doc_style['labelSize']
+    if style.get('font'):
+        doc_style['labelFont'] = doc_style['captionFont'] = style['font']
+    label_pt = doc_style.get('labelSize', 10.0)
+    bond_pt = doc_style.get('bond', BOND_PT)
+    title_pt = float(style.get('title_size_pt') or label_pt)
+    cap_h = CAP_HEIGHT * label_pt / bond_pt
+
+    def baseline(y, size_pt, lines=1):
+        """A text's (x, y) in the resolved figure is the middle of its capital letters (y down; of a text in several
+        lines, the middle from the capitals of the first line to the baseline of the last); Octet's is the baseline of
+        its first line (y up)."""
+        return -(float(y) - (lines - 1) * TEXT_LINE * float(size_pt) / bond_pt / 2.0
+                 + CAP_HEIGHT * float(size_pt) / bond_pt / 2.0)
+
+    captions, arrows, shapes = [], [], []
+    roles, attached, numbers, titles, curved, fixed_angles, notes = [], [], [], [], [], [], []
+    panels = resolved.get('panels') or []
+    if not panels:
+        raise OctetError('the figure has no panels')
+
+    def cap(c, role):
+        captions.append(c)
+        roles.append(role)
+        return len(captions) - 1
+
+    refs, index, atoms, bond_rows, drawn_order, used, shown, nbrs, pos, lines_at, kek_ok = _structure(panels, doc_style, bond_pt, notes)
     pairs = {}
     for p in panels:
         for ref in p.get('lone_pairs', []):
@@ -1114,9 +1117,8 @@ def _close_sessions():
 
 
 def draw(resolved, out_dir, png_width=None, octet_dir=None, node_modules=None, browser_cmd=None, small_dpi=150,
-         browser='auto', cache_dir=None, node='node', options=None, dpi=None, pngs=True):
-    """Keep browser exchange files temporary; retain four figure files and one state file.  pngs False: no PNG files
-    (a candidate that is only checked; make_pngs makes them if it is kept)."""
+         browser='auto', cache_dir=None, node='node', options=None, dpi=None, prepared=None):
+    """Keep browser exchange files temporary; retain four figure files and one state file."""
     out = Path(out_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
     if isinstance(resolved, (str, Path)):
@@ -1124,7 +1126,7 @@ def draw(resolved, out_dir, png_width=None, octet_dir=None, node_modules=None, b
     with tempfile.TemporaryDirectory(prefix='.octet-', dir=str(out)) as scratch:
         dest = Path(scratch)
         report = _draw(resolved, dest, png_width, octet_dir, node_modules, browser_cmd, small_dpi,
-                       browser, cache_dir, node, options, dpi, pngs)
+                       browser, cache_dir, node, options, dpi, prepared)
         reload = json.loads((dest / 'reload.json').read_text(encoding='utf-8')) if (dest / 'reload.json').is_file() else {}
         for name in ('figure.cdxml', 'figure.svg', 'figure.png', 'figure_small.png'):
             if (dest / name).is_file():
@@ -1135,10 +1137,15 @@ def draw(resolved, out_dir, png_width=None, octet_dir=None, node_modules=None, b
 
 
 def score(jobs, where, octet_dir=None, node_modules=None, browser_cmd=None, browser='auto', cache_dir=None, node='node',
-          workers=4, **_):
+          workers=4, timing=None, **_):
     """Measure layout jobs in batches. Each returns polygons, label metrics and the live model, or an exception."""
     import concurrent.futures
+    timing = {} if timing is None else timing
+    def record(stage, seconds):
+        timing[stage] = timing.get(stage, 0) + seconds
+    t0 = time.monotonic()
     built = [build_job(resolved, options) for resolved, options in jobs]
+    record('document', time.monotonic() - t0)
     octet_dir = octet_dir or os.environ.get('OCTET_DRAW_CHECKOUT')
     if octet_dir:
         html, _ = bundle(octet_dir, node_modules or os.environ.get('OCTET_DRAW_NODE_MODULES'), cache_dir, node)
@@ -1149,16 +1156,20 @@ def score(jobs, where, octet_dir=None, node_modules=None, browser_cmd=None, brow
     shares = [list(range(k * len(jobs) // n, (k + 1) * len(jobs) // n)) for k in range(n)]
 
     def run(share):
+        start = time.monotonic()
         fd, req_path = tempfile.mkstemp(prefix='.octet-score-', suffix='.json', dir=str(where))
         out_path = req_path[:-5] + '.out.json'
         try:
             with os.fdopen(fd, 'w', encoding='utf-8') as fh:
                 json.dump({'html': str(html), 'out': out_path, 'jobs': [built[i][0] for i in share]}, fh, ensure_ascii=False)
+            sent = time.monotonic()
             _ask(browser_cmd, browser, {'score': req_path})
+            received = time.monotonic()
             deadline = time.time() + 15         # (a network file system can show another machine's new file late)
             while True:
                 try:
-                    return json.loads(Path(out_path).read_text(encoding='utf-8'))
+                    result = json.loads(Path(out_path).read_text(encoding='utf-8'))
+                    return result, sent - start + (time.monotonic() - received), received - sent
                 except (OSError, ValueError):
                     if time.time() > deadline:
                         raise OctetError('the scores of the browser step did not appear in %s' % where)
@@ -1174,7 +1185,11 @@ def score(jobs, where, octet_dir=None, node_modules=None, browser_cmd=None, brow
     with concurrent.futures.ThreadPoolExecutor(n) as pool:
         for share, fut in zip(shares, [pool.submit(run, s) for s in shares]):
             try:
-                drawn = fut.result()
+                drawn, io_s, ipc_s = fut.result()
+                # Per-worker totals include concurrent work. Page time is part of IPC time.
+                record('file_io_worker_sum', io_s)
+                record('ipc_worker_sum', ipc_s)
+                record('page_sum', sum(d['report']['timings_s']['page_total_page'] for d in drawn))
             except Exception as exc:
                 for i in share:
                     out[i] = exc
@@ -1185,28 +1200,15 @@ def score(jobs, where, octet_dir=None, node_modules=None, browser_cmd=None, brow
     return out
 
 
-def make_pngs(out_dir, resolved, png_width=None, browser_cmd=None, small_dpi=150, browser='auto', dpi=None, **_):
-    """figure.png and figure_small.png of out_dir/figure.svg, drawn from resolved with pngs=False (a candidate kept)."""
-    out = Path(out_dir).resolve()
-    dpi = dpi or resolved.get('drawing', {}).get('dpi', 600)
-    job = {'out_dir': str(out), 'dpi': dpi, 'png_width': png_width, 'small_dpi': small_dpi or 0}
-    fd, job_path = tempfile.mkstemp(prefix='.octet-png-', suffix='.json', dir=str(out))
-    with os.fdopen(fd, 'w', encoding='utf-8') as fh:
-        json.dump(job, fh)
-    try:
-        browser_cmd = browser_cmd if browser_cmd is not None else os.environ.get('OCTET_DRAW_BROWSER_CMD')
-        _ask(browser_cmd, browser, {'pngs': job_path})
-    finally:
-        os.unlink(job_path)
-
-
 def _draw(resolved, out_dir, png_width=None, octet_dir=None, node_modules=None, browser_cmd=None, small_dpi=150,
-          browser='auto', cache_dir=None, node='node', options=None, dpi=None, pngs=True):
+          browser='auto', cache_dir=None, node='node', options=None, dpi=None, prepared=None):
     """Draw a resolved figure with Octet into out_dir and return the report (dict); options: the repository's docs/backend.md."""
     t0 = time.perf_counter()
     timings = {}
     out = Path(out_dir).resolve()
     page, notes = build_job(resolved, options)
+    if prepared is not None:
+        page['prepared'] = prepared
     timings['document'] = time.perf_counter() - t0
     t = time.perf_counter()
     octet_dir = octet_dir or os.environ.get('OCTET_DRAW_CHECKOUT')
@@ -1222,7 +1224,7 @@ def _draw(resolved, out_dir, png_width=None, octet_dir=None, node_modules=None, 
     browser_cmd = browser_cmd if browser_cmd is not None else os.environ.get('OCTET_DRAW_BROWSER_CMD')
     dpi = dpi or resolved.get('drawing', {}).get('dpi', 600)
     job = {'html': str(html), 'out_dir': str(out), 'dpi': dpi, 'png_width': png_width, 'small_dpi': small_dpi or 0, 'browser': browser,
-           'page': page, 'pngs': pngs}
+           'page': page}
     fd, job_path = tempfile.mkstemp(prefix='.octet-job-', suffix='.json', dir=str(out))
     with os.fdopen(fd, 'w', encoding='utf-8') as fh:
         json.dump(job, fh, ensure_ascii=False)

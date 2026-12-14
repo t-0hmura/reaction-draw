@@ -201,29 +201,28 @@ def repair(spec_path, out, png_width=None, browser_cmd=None, log=print):
     spec_path, out = Path(spec_path), Path(out)
     # the layout below shows each hydrogen-bond donor's H as its own mapped atom ([NH:4] -> [N:4]([H:n])); candidates
     # written from that layout must carry the same SMILES, or their new H maps are unknown to the input
-    raw = specutil.hbond_hydrogens(json.loads(spec_path.read_text(encoding='utf-8')))
     if out.exists() and any(out.iterdir()):
         raise ValueError('--out must be a new or empty directory')
     out.mkdir(parents=True, exist_ok=True)
     with draw_figure._lock(out / '.draw.lock'):
-        return _repair_locked(spec_path, out, raw, started, png_width, browser_cmd, log)
+        return _repair_locked(spec_path, out, started, png_width, browser_cmd, log)
 
 
-def _repair_locked(spec_path, out, raw, started, png_width, browser_cmd, log):
-    status, _ = draw_figure._run_locked(spec_path, out, png_width=png_width, browser_cmd=browser_cmd, log=lambda s: None)
-    state = rules.load_state(out)
-    if status == 2:
-        raise ValueError('\n'.join(state['summary']))
-    fig = rules.load_figure(out)
-    result = rules.run_checks(fig)
+def _repair_locked(spec_path, out, started, png_width, browser_cmd, log):
+    capture = {}
+    _, summary = draw_figure._run_locked(spec_path, out, png_width=png_width, browser_cmd=browser_cmd,
+                                              log=lambda s: None, capture=capture)
+    if 'figure' not in capture:
+        raise ValueError(summary.get('error') or 'input checks failed: ' + ', '.join(summary.get('failed', ())))
+    fig, result = capture['figure'], capture['result']
+    state = fig.state
     initial = copy.deepcopy(result)
     log('HBONDS: before %d findings; %d failed checks' % (len(findings(result)), len(result['failed'])))
     chosen, accepted = None, []
     attempts = 0
     if findings(result):
-        spec = specutil.prepare(spec_path)
-        lay = layout.Layout(spec)
-        lay.run()
+        lay = capture['layout']
+        raw = specutil.hbond_hydrogens(lay.spec['source_data'])
         hand = copy.deepcopy(lay.xy)
         # Start from the checked baseline's pre-backend layout, including any
         # ordinary bounded repairs; undo each panel's page translation.
@@ -252,13 +251,13 @@ def _repair_locked(spec_path, out, raw, started, png_width, browser_cmd, log):
                 candidate_path = scratch / 'candidate.json'
                 candidate_path.write_text(json.dumps(data, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
                 # No structural retries: only the explicit hbond plan may move atoms.
-                code, _ = draw_figure.run(candidate_path, scratch / 'draw', png_width=png_width,
-                                         browser_cmd=browser_cmd, draw=draw_figure._backend(), log=lambda s: None)
-                if code == 2:
+                candidate = {}
+                draw_figure.run(candidate_path, scratch / 'draw', png_width=png_width,
+                                browser_cmd=browser_cmd, draw=draw_figure._backend(), log=lambda s: None, capture=candidate)
+                if 'figure' not in candidate:
                     log('HBONDS: candidate %d could not draw; kept baseline' % attempts)
                     continue
-                candidate_fig = rules.load_figure(scratch / 'draw')
-                checked = rules.run_checks(candidate_fig)
+                checked = candidate['result']
                 better = improves(result, checked)
                 log('HBONDS: candidate %d %s; findings %d -> %d; failed checks %d -> %d; remaining: %s' % (
                     attempts, 'accepted' if better else 'rejected', len(findings(result)), len(findings(checked)),
@@ -266,9 +265,10 @@ def _repair_locked(spec_path, out, raw, started, png_width, browser_cmd, log):
                 if better:
                     staged = scratch / 'draw'
                     (staged / '.draw.lock').unlink()
-                    checks = rules.load_state(staged)['checks']
+                    state = candidate['figure'].state
+                    checks = state['checks']
                     checks['result']['figure'] = str(out)
-                    draw_figure._write_state(staged, checks=checks)
+                    draw_figure._write_state(staged, state=state)
                     draw_figure._commit_set(staged, out)
                     result, chosen, accepted = checked, data, changes
                     if result['ok']:
@@ -298,7 +298,7 @@ def _repair_locked(spec_path, out, raw, started, png_width, browser_cmd, log):
     message = 'HBONDS: %d -> %d findings, %d candidates, %.2f s; %s' % (
         report['before'], report['after'], attempts, elapsed,
         'saved ' + str(saved) if saved else 'no improving candidate; input unchanged')
-    draw_figure._write_state(out, hbond_repair=report, summary=rules.load_state(out)['summary'] + [message])
+    draw_figure._write_state(out, state=state, hbond_repair=report, summary=state['summary'] + [message])
     log(message)
     ok = result['ok']
     log('RESULT: ' + ('all checks pass' if ok else 'CHECKS FAILED; see summary and manual hbond guidance'))

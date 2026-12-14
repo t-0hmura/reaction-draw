@@ -943,13 +943,6 @@ def _moves(lay, pid, sids, seats_now):
     return moves
 
 
-def _key(lay, pid):
-    panel = lay.panels[lay.pidx[pid]]
-    sids = ['%s.%s' % (pid, k) for k in panel['species'] if '%s.%s' % (pid, k) in lay.xy]
-    return (lr._seat_key(lay, pid, {}), lay.spec.get('drawing', {}).get('charge_circles', True),
-            tuple((s, tuple(sorted((m, round(x, 6), round(y, 6)) for m, (x, y) in lay.xy[s].items()))) for s in sids))
-
-
 def _sig(xy):
     return tuple(sorted((m, round(x, 4), round(y, 4)) for m, (x, y) in xy.items()))
 
@@ -1276,10 +1269,10 @@ def _settle_panel(lay, p, ctx):
         return
     extra = lay.spec.get('_extra', {})
     choice = lay.spec.get('_choice', {})
-    base = _key(lay, pid) + (tuple(sorted((tuple(sorted(k)), v) for k, v in extra.items() if set(k) <= set(sids))),)
+    base = (lr._seat_key(lay, pid, {}),) + (tuple(sorted((tuple(sorted(k)), v) for k, v in extra.items() if set(k) <= set(sids))),)
     # the orientation term reads the earlier panels' places
     base += ((lay.orient and pid not in lay.orient_off),
-             tuple(_sig(lay.xy[r]) for r in (lay.earlier(s) for s in sids) if r) if lay.orient else ())
+             tuple((r, tuple(lay.xy[r].items())) for r in (lay.earlier(s) for s in sids) if r) if lay.orient else ())
     key = (base, choice.get(pid))
     if key in _SETTLED and (pid not in choice or base in _FOUND):
         if pid in choice:
@@ -1311,8 +1304,8 @@ def _settle_panel(lay, p, ctx):
         # seats are fitted to where the partners stand: a shift of the molecule itself does not change them
         xy = lay.xy[sid]
         x0, y0 = next(iter(xy.values()))
-        shape = _sig({m: (x - x0, y - y0) for m, (x, y) in xy.items()})
-        k = (sid, shape, tuple(_sig(lay.xy[o]) for o in sorted({o for _, o, _ in hb})))
+        shape = tuple((m, x - x0, y - y0) for m, (x, y) in xy.items())
+        k = (sid, shape, tuple(tuple(lay.xy[o].items()) for o in sorted({o for _, o, _ in hb})))
         if k not in seat_cache:
             seat_cache[k] = [place for _, place, i in lr._seat_options(lay, pid, sid, hb)[:SEATS] if i]
         return seat_cache[k]

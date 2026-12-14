@@ -161,7 +161,7 @@ def _adapter_page(browser, html, entry, errors):
 
 def _draw_in(browser, job, T):
     """The drawing of one job in a running browser: (page result, the figure.cdxml read back, page errors, compat error,
-    browser version).  job['pngs'] False: figure.png and figure_small.png are not made (a candidate only checked)."""
+    browser version)."""
     out = Path(job['out_dir'])
     html = Path(job['html'])
     errors, fresh_errors = [], []
@@ -189,8 +189,7 @@ def _draw_in(browser, job, T):
     finally:
         fresh.close()
     T['read_cdxml'] = time.perf_counter() - t
-    if job.get('pngs', True):
-        _pngs(browser, job, res['svg'], T)
+    _pngs(browser, job, res['svg'], T)
     return res, cdxml_file, errors + fresh_errors, compat_error, browser.version
 
 
@@ -260,15 +259,14 @@ def score_jobs(browser, req):
         report['page_errors'] = list(errors)
         report['browser'] = browser.version
         report['timings_s'] = {'page_' + k: round(v / 1000.0, 3) for k, v in report.pop('timings_ms', {}).items()}
-        out.append({'geometry': res['geometry'], 'report': report, 'reload': res['reload']})
+        out.append({'geometry': res['geometry'], 'report': report, 'reload': res['reload'], 'prepared': res['prepared']})
     Path(req['out']).write_text(json.dumps(out, ensure_ascii=False), encoding='utf-8')
     return {'ok': True, 'drawn': len(out), 'runner_s': round(time.perf_counter() - t0, 3)}
 
 
 def serve(browser_name):
     """One browser for a session of jobs: each line of stdin is a request, answered by one JSON line on stdout.
-    {"job": JOB.json} draws a job (run_job); {"pngs": JOB.json} makes only the PNGs of the job's figure.svg (a checked
-    candidate kept as the figure); {"score": SCORE.json} draws several page jobs to be checked only (score_jobs).  A failed request answers {"ok": false, "error": ...} and the session goes on;
+    {"job": JOB.json} draws a job (run_job). {"score": SCORE.json} draws several page jobs to be checked only (score_jobs).  A failed request answers {"ok": false, "error": ...} and the session goes on;
     stdin closed ends it."""
     sync_playwright = _playwright()
     with tempfile.TemporaryDirectory(prefix='octet-chrome-') as scratch:
@@ -285,10 +283,6 @@ def serve(browser_name):
                         req = json.loads(line)
                         if 'score' in req:
                             st = score_jobs(browser, json.loads(Path(req['score']).read_text(encoding='utf-8')))
-                        elif 'pngs' in req:
-                            job, T = json.loads(Path(req['pngs']).read_text(encoding='utf-8')), {}
-                            _pngs(browser, job, (Path(job['out_dir']) / 'figure.svg').read_text(encoding='utf-8'), T)
-                            st = {'ok': True, 'timings_s': {k: round(v, 3) for k, v in T.items()}}
                         else:
                             st = run_job(req['job'], browser, started)
                             started = None

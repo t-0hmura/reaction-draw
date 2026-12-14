@@ -444,6 +444,90 @@ class Inputs(unittest.TestCase):
 
 
 class Search(unittest.TestCase):
+    def test_geometry_boundaries(self):
+        import svg_geometry as geom
+        from draw_figure import _branch_side
+        self.assertEqual(geom.signed_box_gap((0, 0, 2, 2), (1, 1, 4, 4)), -1)
+        self.assertEqual(geom.signed_box_gap((0, 0, 1, 1), (1, 0, 4, 1)), 0)
+        self.assertEqual(geom.signed_box_gap((0, 0, 1, 1), (4, 5, 6, 6)), 5)
+        self.assertTrue(geom.crosses((0, 0), (2, 2), (0, 2), (2, 0)))
+        self.assertFalse(geom.crosses((0, 0), (1, 1), (0, 2), (1, 1)))
+        self.assertFalse(geom.crosses((0, 0), (1, 0), (.5, -1e-6), (.5, 1e-6), 1e-9))
+        self.assertEqual(_branch_side([[1], [0, 2], [1]], 1, 0), {1, 2})
+        self.assertEqual(_branch_side([[1, 2], [0, 2], [0, 1]], 1, 0), {0, 1, 2})
+
+    def test_input_cache_isolation(self):
+        import stereochemistry
+        smiles = '[CH3:1][OH:2]'
+        parsed = specutil.parse_smiles(smiles)
+        parsed['atoms'][0]['map'] = 8
+        parsed['bonds'].clear()
+        self.assertEqual(specutil.parse_smiles(smiles)['atoms'][0]['map'], 1)
+        self.assertEqual(len(specutil.parse_smiles(smiles)['bonds']), 1)
+        stereochemistry._reference_copy(smiles, True).GetAtomWithIdx(0).SetAtomMapNum(8)
+        self.assertEqual(stereochemistry.expected('R.a', smiles)[1], ['R.a:1', 'R.a:2'])
+
+    def test_panel_dependencies(self):
+        import layout_repair
+        mol = dict(id='sub', smiles='[CH3:1][OH:2]')
+        raw = load([dict(id=p, species=[mol]) for p in ['R', 'P']])
+        lay = layout.Layout(specutil.prepare(raw))
+        lay.run()
+        def key():
+            return layout_repair._seat_key(lay, 'P', {})
+        start = key()
+        for sid in ['R.sub', 'P.sub']:
+            x, y = lay.xy[sid][1]
+            lay.xy[sid][1] = (x + 1e-8, y)
+            self.assertNotEqual(start, key())
+            lay.xy[sid][1] = (x, y)
+        lay.number_sizes = {'P': [('P.sub:1', .1, .2)]}
+        self.assertNotEqual(start, key())
+        lay.number_sizes = {}
+        self.assertEqual(start, key())
+        lay.sp['P.sub']['graph']['atoms'][0]['charge'] = 1
+        self.assertNotEqual(start, key())
+
+    def test_finding_identity(self):
+        def result(text, atom, kind='label mismatch'):
+            hit = dr.check_rules.Finding(text, atoms=[atom], kind=kind, value=1.049, threshold=1.05)
+            self.assertLess(hit.value, hit.threshold)
+            return {'checks': {'labels_drawn': {'findings': [hit]}}}
+        before = result('old', 'P.a:1')
+        self.assertTrue(dr.check_rules.protected_kept(before, result('new', 'P.a:1')))
+        self.assertFalse(dr.check_rules.protected_kept(before, result('old', 'P.a:2')))
+        self.assertFalse(dr.check_rules.protected_kept(before, result('old', 'P.a:1', 'missing')))
+
+    def test_equal_rank_and_reversed_proposals(self):
+        current = dict(failed=['labels_drawn'], checks={'labels_drawn': dict(findings=['missing'])})
+        ok = dict(failed=[], checks={'labels_drawn': dict(findings=[])})
+        search = dr._Search(None, SimpleNamespace(name='x'), {}, {}, lambda o: o)
+        jobs = [({'panels': [{'atoms': [dict(ref='P.a:1', x=x, y=0)]}]}, {}) for x in (1, 2, 3)]
+        def all_measured(batch):
+            return [(r, ok, None) for r, opt in batch]
+        with mock.patch.object(search, 'score', side_effect=all_measured):
+            for order in (jobs, list(reversed(jobs))):
+                best = search.improve(order, None, current, None, 'test')
+                self.assertEqual(best[2], jobs[0])
+                tie = search.improve(order, None, ok, jobs[-1], 'test')
+                self.assertEqual(tie[2], jobs[-1])
+
+    def test_seed_and_limits_survive_readback(self):
+        r = {'panels': [], 'notes': ['original']}
+        fig = SimpleNamespace(name='test', resolved=r)
+        search = dr._Search(None, fig, {}, {}, lambda o: o)
+        cached = fig, {}, None
+        key = search.key((r, {}))
+        search.cache[key] = cached
+        search.remaining, search.room_left = 1, 0
+        search.remember((r, {'repairCharges': True}), {}, ['alternate'])
+        search.reset_counts({})
+        self.assertIs(search.score([(dict(r, notes=[]), {})])[0], cached)
+        self.assertEqual((search.left, search.room_left), (1, 0))
+        self.assertTrue(search.history[0][0][1]['repairCharges'])
+        self.assertNotEqual(key, search.key((r, {'repairCharges': True})))
+        self.assertNotEqual(key, search.key((dict(r, style={'font': 'Arial'}), {})))
+
     def test_coupled_spacing_preserves_graph_and_explicit_poses(self):
         species = dict(id='s', smiles='[CH3:1][CH2:2][CH2:3][CH3:4]', show=[1, 2, 3, 4])
         def jobs(extra):
@@ -681,8 +765,7 @@ class Search(unittest.TestCase):
                 for name in dr.OUTPUTS:
                     (dest / name).write_text('rejected', encoding='utf-8')
             with mock.patch.object(dr.check_rules, 'load_figure', return_value=SimpleNamespace()), \
-                    mock.patch.object(dr.check_rules, 'run_checks', return_value=bad), \
-                    mock.patch.object(octet_draw, 'make_pngs'):
+                    mock.patch.object(dr.check_rules, 'run_checks', return_value=bad):
                 fig, checked, notes = dr._export_choice(search, old, good, draw, [])
             self.assertIs(fig, old)
             self.assertIs(checked, good)
@@ -725,9 +808,9 @@ class Resources(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'returned a drawing'):
                     octet_run.score_jobs(browser, req)
                 self.assertFalse(path.exists())
-            page.evaluate.return_value = [dict(geometry=[], report={}, reload={})]
+            page.evaluate.return_value = [dict(geometry=[], report={}, reload={}, prepared={})]
             octet_run.score_jobs(browser, req)
-            self.assertEqual(set(json.loads(path.read_bytes())[0]), {'geometry', 'report', 'reload'})
+            self.assertEqual(set(json.loads(path.read_bytes())[0]), {'geometry', 'report', 'reload', 'prepared'})
             self.assertEqual(open_page.call_args[0][2], 'measureLayouts')
 
     def test_adapter_page_load(self):
