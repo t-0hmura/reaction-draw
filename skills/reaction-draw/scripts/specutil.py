@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Shared helpers of the drawing scripts: spec loading, resolve(spec) -> the resolved figure, a small SMILES reader and
-colors.
+"""Input and layout entry points. Re-export the spec_data helpers used by callers.
 
   load_spec(path)    read and check a spec file
   resolve(spec)      spec (path or loaded dict) -> the resolved figure ("format": "resolved/1"): every atom, bond, curved

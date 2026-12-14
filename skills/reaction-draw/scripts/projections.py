@@ -89,8 +89,7 @@ def place(sp, pos):
 
 def reserve_ink(sp, pos, style):
     """A common scale for a clipped TS view keeps all bond angles and relative depths."""
-    from rules import RULES
-    from octet_draw import NUMBERED
+    from rules import NUMBERED, RULES
     atoms = {a['map']: a for a in sp['graph']['atoms']}
     named = {m for m, a in atoms.items() if m in sp['show'] or m in sp['label'] or a['symbol'] != 'C'}
     marked = [pair for pair, st in sp['bond_style'].items() if st == '1.5']

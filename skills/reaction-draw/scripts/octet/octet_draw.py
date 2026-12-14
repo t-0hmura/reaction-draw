@@ -32,7 +32,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE.parent) not in sys.path:
     sys.path.insert(1, str(HERE.parent))
 from svg_geometry import text_width
-from rules import RULES  # noqa: E402  (handed to the page as job.rules)
+from rules import NUMBERED, RULES  # noqa: E402  (handed to the page as job.rules)
 RUNNER = HERE / 'octet_run.py'
 PINNED = '934719abf213e0a8c9725256338bcbc0f305cab6'
 DIST_PAGE = HERE / 'dist' / 'octet-adapter.html'      # the prebuilt adapter page (build.mjs --record writes the .json)
@@ -48,7 +48,6 @@ ARROW_KINDS = {'single': 'reaction', 'reaction': 'reaction', 'equilibrium': 'equ
 VALENCE = {'C': 4, 'Si': 4, 'N': 3, 'P': 3, 'As': 3, 'B': 3, 'Al': 3, 'O': 2, 'S': 2, 'Se': 2, 'Te': 2, 'F': 1, 'Cl': 1, 'Br': 1, 'I': 1}
 H_FIRST = {'O', 'F', 'S', 'Cl', 'Se', 'Br', 'Te', 'I'}
 ELEMENT = re.compile(r'^[A-Z][a-z]?$')
-NUMBERED = re.compile(r'''^([A-Z][a-z]?)(\d+)(['"\u2032\u2033]*)$''')    # an atom's own element and its number (O3, N1')
 # resolved style keys -> Octet DocStyle (pt; spacing in % of the bond length); the rest is Octet's "ACS Document 1996".
 # font_size_pt sets the labels and the captions (texts, conditions); title_size_pt the titles; number_* the numbers.
 STYLE_KEYS = {'bond_length_pt': ('bond', 1.0), 'line_width_pt': ('line', 1.0), 'bold_width_pt': ('bold', 1.0),
@@ -412,7 +411,6 @@ def _structure(panels, doc_style, bond_pt, notes):
             refs.append(ref)
             atoms.append(a)
     pos = {ref: (atoms[k]['x'], atoms[k]['y']) for ref, k in index.items()}
-    nbrs = {ref: [] for ref in index}
     shown = {ref: [] for ref in index}         # neighbors drawn as bonds (not a folded H): they decide a label's side
     used = {ref: 0.0 for ref in index}
     bond_rows = []
@@ -424,8 +422,6 @@ def _structure(panels, doc_style, bond_pt, notes):
             order = b.get('order', 1)
             if order not in (1, 2, 3, 1.5):
                 raise OctetError('panel %s: bond order %r' % (p.get('id'), order))
-            nbrs[b['a']].append(pos[b['b']])
-            nbrs[b['b']].append(pos[b['a']])
             for me, other in ((b['a'], b['b']), (b['b'], b['a'])):
                 if not atoms[index[other]].get('hidden_h'):
                     shown[me].append(pos[other])
@@ -455,7 +451,7 @@ def _structure(panels, doc_style, bond_pt, notes):
     if n15:
         notes.append('%d bonds of order 1.5 drawn %s (give Kekule orders in the resolved figure)' % (
             n15, 'as a Kekule structure' if kek_ok else 'as double bonds with a dashed second line: no Kekule structure was found'))
-    return refs, index, atoms, bond_rows, drawn_order, used, shown, nbrs, pos, lines_at, kek_ok
+    return refs, index, atoms, bond_rows, drawn_order, used, shown, pos, lines_at, kek_ok
 
 
 def build_job(resolved, options=None):
@@ -496,7 +492,8 @@ def build_job(resolved, options=None):
         roles.append(role)
         return len(captions) - 1
 
-    refs, index, atoms, bond_rows, drawn_order, used, shown, nbrs, pos, lines_at, kek_ok = _structure(panels, doc_style, bond_pt, notes)
+    refs, index, atoms, bond_rows, drawn_order, used, shown, pos, lines_at, kek_ok = _structure(panels, doc_style, bond_pt, notes)
+
     def atom_labels():
         pairs = {}
         for p in panels:

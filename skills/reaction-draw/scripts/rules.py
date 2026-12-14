@@ -4,6 +4,10 @@ and octet_draw.py hands the same table to the page (job.rules), so that adapter.
 lines the checks draw.  Lengths are in pt, in bond lengths (_BONDS) or as fractions of a bond (along, off); angles in
 degrees."""
 
+import re
+
+NUMBERED = re.compile(r'''^([A-Z][a-z]?)(\d+)(['"\u2032\u2033]*)$''')    # an atom's own element and its number (O3, N1')
+
 RULES = {
     # circled charges
     'CHARGE_CLEAR_PT': 0.5,          # a circle keeps this much from other ink, arrows and other atoms' text
