@@ -887,6 +887,13 @@ def _coupled_layouts(spec, fig, result):
         yield specutil._assemble(spec, lay.arrange()), {}
 
 
+def _affected_panels(*results):
+    # A full layout regenerated from the input must also retain panels whose
+    # problems an intermediate candidate solved. Its coordinates are not inherited.
+    return sorted({pid for r in results for name in r['failed']
+                   for finding in r['checks'][name]['findings'] for pid in finding.panels})
+
+
 def optimize_layout(spec, search, fig, result, initial_job=None):
     """Choose complete jobs in memory. Only export after all proposal rounds."""
     import layout
@@ -920,7 +927,7 @@ def optimize_layout(spec, search, fig, result, initial_job=None):
 
     cur_fig, cur, cur_job, cur_notes = fig, base, initial_job, []
     if layout_failed or routes:
-        panels = sorted({p for n in result['failed'] for x in result['checks'][n]['findings'] for p in x.panels}
+        panels = sorted(set(_affected_panels(result))
                         | {panel_of[a] for a in routes if a in panel_of})
         options = _retain_growth((fig.resolved, _repair_options(fig, result)), initial_job)[1]
         pool = []                      # (settings, resolved, note, figure, checks)
@@ -1001,7 +1008,7 @@ def optimize_layout(spec, search, fig, result, initial_job=None):
         cur_notes += added
         search.remember(cur_job, cur, cur_notes)
     if spec['number_of'] and set(cur['failed']) & {'overlap_arrow_bond', 'arrows_ends', 'overlap_arrow_text'}:
-        affected = sorted({pid for name in cur['failed'] for x in cur['checks'][name]['findings'] for pid in x.panels})
+        affected = _affected_panels(base, cur)
         try:
             roomy = specutil.resolve_candidates(spec, affected, FIRST_RANKS[0], reserve_numbers=True)
         except (layout.LayoutError, ValueError) as exc:
@@ -1759,7 +1766,7 @@ def _added_warnings(before, after):
                for name, c in after['checks'].items())
 
 
-def _room_choose(fig, result, found, jobs=None):
+def _room_choose(fig, result, found, jobs=None, proposals=None):
     """The scored room candidate (found: [(figure, checks, error)]) with the least shortfall among those with no
     detector gaining a finding, no stereo finding, no two molecules or arrows coming closer, no route signal the kept
     drawing has not, no pair of ink coming closer below ROOM_PT, and the summed shortfall lowered as far as _room_need
@@ -1780,7 +1787,10 @@ def _room_choose(fig, result, found, jobs=None):
             continue
         short = sum(ROOM_PT - g for g in gaps.values())
         if short <= was - need:
-            key = short, _rank(checked, jobs[k] if jobs else (cand.resolved, {})), k
+            # For equal remaining shortfalls, prefer the prediction with less
+            # growth, then the smaller edit. Keep input order out of the ranking.
+            cost = (round(proposals[k][0], 2), proposals[k][1], len(proposals[k][2])) if proposals else ()
+            key = short, _rank(checked, jobs[k] if jobs else (cand.resolved, {}), *cost), k
             if best is None or key < best:
                 best = key
     return None if best is None else best[-1]
@@ -1829,7 +1839,7 @@ def _room_round(search, cur_fig, cur, cur_job):
         jobs = [_room_job(cur_fig, cur_fig.saved, grown + choice, cur) for _, _, choice in batch]
         jobs = [_retain_growth(j, cur_job) for j in jobs]
         found = search.score(jobs)
-        k = _room_choose(cur_fig, cur, found, jobs)
+        k = _room_choose(cur_fig, cur, found, jobs, batch)
         if k is None:
             if search.left > 0:
                 continue

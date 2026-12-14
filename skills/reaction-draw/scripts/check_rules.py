@@ -4122,7 +4122,10 @@ def layout_signals(f, res, angles_rows=()):
     from iupac_features import METALS
     out = []
     for w in res.get('arrows_clear', {}).get('warnings', []):
-        out.append(('arrows_clear', w.arrows[0], w.value))
+        # Negative clearance already fails the overlap check. Only count
+        # non-overlapping near misses as additional spacing signals.
+        if w.value >= 0:
+            out.append(('arrows_clear', w.arrows[0], round(w.value, 2)))
     own = {a for w in res.get('overlap_arrow_bond', {}).get('warnings', [])
            if w.exception == 'own atom' for a in w.arrows}
     failed = {a for n in ('overlap_arrow_text', 'overlap_arrow_bond', 'overlap_arrow_arrow')

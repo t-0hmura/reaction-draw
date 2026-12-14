@@ -444,6 +444,15 @@ class Inputs(unittest.TestCase):
 
 
 class Search(unittest.TestCase):
+    def test_number_layout_keeps_previously_resolved_panels(self):
+        def check(name, panels):
+            item = SimpleNamespace(panels=panels)
+            return dict(failed=[name], checks={name: dict(findings=[item])})
+        gap = check('species_gap', ['Q'])
+        arrow = check('overlap_arrow_bond', ['E'])
+        for results in [(gap, arrow), (arrow, gap), (gap, arrow, gap)]:
+            self.assertEqual(dr._affected_panels(*results), ['E', 'Q'])
+
     def test_geometry_boundaries(self):
         import svg_geometry as geom
         from draw_figure import _branch_side

@@ -27,7 +27,10 @@ def main():
     both = {'overlap_arrow_bond': {'warnings': [OWN], 'findings': [touch]}}
     assert check_rules.layout_signals(figure(ROUTE), both) == [('route', 'A3', 1.0)], 'a failed arrow keeps its signal'
     assert check_rules.layout_signals(figure(ROUTE), {}) == [('route', 'A3', 1.0)]
-    print('signals: 3 cases')
+    for gap, expected in [(-0.01, []), (0, [('arrows_clear', 'A3', 0)]), (0.423, [('arrows_clear', 'A3', 0.42)])]:
+        warning = check_rules.Finding('reworded', arrows=['A3'], value=gap, warning=True)
+        assert check_rules.layout_signals(figure([]), {'arrows_clear': {'warnings': [warning]}}) == expected
+    print('signals: 6 cases')
 
 
 if __name__ == '__main__':
