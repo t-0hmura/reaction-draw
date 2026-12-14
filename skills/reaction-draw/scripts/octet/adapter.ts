@@ -1622,6 +1622,21 @@ function routeChecks(bondAxes: {atoms: number[]; p: Pt; q: Pt; box: Box}[],
   };
 }
 
+type RouteScore = {broken: string[]; cost: number; seat: number};
+
+// Minimize broken rules first. A geometric preference cannot buy a violation.
+function betterRoute(a: RouteScore, b: RouteScore | null, seats = false) {
+  if (!b || a.broken.length !== b.broken.length) return !b || a.broken.length < b.broken.length;
+  return a.cost + (seats ? a.seat : 0) < b.cost + (seats ? b.seat : 0);
+}
+
+// A partial route can only accumulate more violations. Bound its cost
+// only for equal counts, reserving the largest possible seat penalty.
+function routeLimit(count: number, best: RouteScore | null, seats: boolean) {
+  if (!best || count < best.broken.length) return Infinity;
+  return count > best.broken.length ? -Infinity : best.cost + (seats ? 100 : 0);
+}
+
 // seats: where the atom numbers would go without arrows; a route through a seat costs more, so an arrow leaves the
 // number its place when it has another good route (the arrow still wins when it has none: numbers are placed after).
 function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
@@ -2063,6 +2078,9 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
       angDiff(pageDeg(px[i], p), pageDeg(px[i], e.at)) < 50) ? 500 : 0;
     const snkPts = ends(req.snk, 0.19 * L, [0.16 * L, 0.22 * L, 0.3 * L]).filter((s) => !repair || matches(s.p, req.snk))
       .map((s) => s.atom === undefined ? s : {...s, pen: s.pen + headAtPair(s.atom, s.p)});
+    // Endpoint ownership is independent of the bend and of the opposite end.
+    const badStarts = new Set(srcPts.filter(s => !repair && !(req.electrons === 1 && req.src.kind === 'atom') && !matches(s.p, req.src)));
+    const badEnds = new Set(snkPts.filter(e => !repair && !matches(e.p, req.snk)));
     const compactHook = req.electrons === 1 && req.src.kind === 'atom' && req.snk.kind === 'gap';
     // a local arrow asked to be short (opts.compactArrows): a bond's electrons moving onto one of its own atoms, or an
     // atom's pair moving into one of its own bonds, drawn as a small hook instead of a wide arc
@@ -2081,9 +2099,9 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
     let bestFree: any = null;
     const withEnds = new Map<string, any>();
     const consider = (cand: any) => {
-      if (!bestFree || cand.cost < bestFree.cost) bestFree = cand;
+      if (betterRoute(cand, bestFree)) bestFree = cand;
       const other = withEnds.get(cand.key);
-      if (!other || cand.cost + cand.seat < other.cost + other.seat) withEnds.set(cand.key, cand);
+      if (betterRoute(cand, other, true)) withEnds.set(cand.key, cand);
     };
     for (const bends of typeof req.bend === 'number' ? [[req.bend], autoBends] : [autoBends]) {
     const bendMin = Math.min(...bends.map((b) => Math.abs(b)));
@@ -2100,22 +2118,21 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
       // are never taken and are not traced (the bound of the centerline test below).
       const nFrom = native(s.p), nTo = native(e.p), endGap = Math.min(at([nFrom[0] * L, -nFrom[1] * L]), at([nTo[0] * L, -nTo[1] * L]));
       // a bond's electrons onto one of its own atoms: past 70 degrees from the bond it breaks a rule, past HOOK_DEV it costs
-      let hookPre = 0;
-      if (req.src.kind === 'bond' && e.atom !== undefined && req.src.atoms.includes(e.atom)) {
-        const j = req.src.atoms.find((x) => x !== e.atom)!;
-        if (angleBetween(norm(sub2(px[j], px[e.atom])), norm(sub2(e.p, px[e.atom]))) > R.HOOK_DEV_MAX) hookPre += 2e5;
-      }
-      if (req.src.kind === 'bond' && req.snk.kind === 'atom' && req.src.atoms.includes(req.snk.atoms[0])) {
-        const i = req.snk.atoms[0], j = req.src.atoms.find((x) => x !== i)!;
-        const dev = angleBetween(norm(sub2(px[j], px[i])), norm(sub2(e.p, px[i])));
-        if (dev > HOOK_DEV) hookPre += (dev - HOOK_DEV) * 30;
-      }
-      const pre = (endGap < 5.5 ? (5.5 - endGap) * 1e4 : 0) + hookPre + amb + s.pen + e.pen + Math.max(0, wishChord - chord) * 2.5;
+      const ownHook = req.src.kind === 'bond' && e.atom !== undefined && req.src.atoms.includes(e.atom);
+      const hookAngle = ownHook ? angleBetween(norm(sub2(px[req.src.atoms.find(x => x !== e.atom)!], px[e.atom!])),
+                                                norm(sub2(e.p, px[e.atom!]))) : 0;
+      const badHook = hookAngle > R.HOOK_DEV_MAX;
+      const around = Math.max(0, hookAngle - HOOK_DEV) * 30;
+      const misread = badStarts.has(s) || badEnds.has(e);
+      const apart = !!meetAt && dist(e.p, meetAt) > R.MEET_BONDS * L;
+      const offCenter = !!(s.fail || e.fail);
+      const endCount = Number(misread) + Number(apart) + Number(offCenter) + Number(badHook);
+      const pre = (endGap < 5.5 ? (5.5 - endGap) * 1e4 : 0) + around + amb + s.pen + e.pen + Math.max(0, wishChord - chord) * 2.5;
       const preEx = (s.ex + e.ex) * 1.2, preT = (Math.abs(s.t - s.tm) + Math.abs(e.t - e.tm)) * T_OFF;
       const known = (b: number) => pre + b * 18 + preEx + preT;
-      if (bestFree && known(bendMin) > bestFree.cost + (seatField ? 100 : 0)) continue;
+      if (known(bendMin) > routeLimit(endCount, bestFree, !!seatField)) continue;
       for (const bend of bends) {
-        if (bestFree && known(Math.abs(bend)) > bestFree.cost + (seatField ? 100 : 0)) continue;
+        if (known(Math.abs(bend)) > routeLimit(endCount, bestFree, !!seatField)) continue;
         const a: any = {id: 900 + done.length, kind, from: native(s.p), to: native(e.p), bend, colour: '#000000'};
         if (kind === 'curved') { a.start = 'none'; a.end = 'full'; }
         const path = arrowPath(a, L) as Pt[];
@@ -2127,8 +2144,11 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
         const pivotW = tight ? px[req.src.atoms.find((x) => req.snk.atoms.includes(x))!] : null;
         const sideW = (q: Pt) => (e.p[0] - s.p[0]) * (q[1] - s.p[1]) - (e.p[1] - s.p[1]) * (q[0] - s.p[0]);
         const wrongW = (pivotW && (midW[0] - halfW[0]) * (pivotW[0] - halfW[0]) + (midW[1] - halfW[1]) * (pivotW[1] - halfW[1]) > 0 ? 1e6 : 0)
-          + (localBond && sideW(midW) * sideW(localBond) > 0 ? 1e6 : 0) + (len > R.ARC_RATIO_MAX * chord ? 2e5 : 0);
-        if (bestFree && hookPre + wrongW > bestFree.cost + (seatField ? 100 : 0)) continue;
+          + (localBond && sideW(midW) * sideW(localBond) > 0 ? 1e6 : 0);
+        const isLoop = len > R.ARC_RATIO_MAX * chord;
+        const count = endCount + Number(isLoop);
+        const lim = routeLimit(count, bestFree, !!seatField);
+        if (around + wrongW > lim) continue;
         const polys = drawnShapes(a, f, L);
         // the head is measured along its edges (a corner-only sample misses an edge lying on a bond)
         const headPoly = polys.find((q) => q.length >= 3 && q.some((v) => dist(v as Pt, e.p) < 0.1));
@@ -2170,7 +2190,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
         // Sample the centerline first; surviving candidates keep the original order of all cost additions.
         if (bestFree && path.some((p) => {
           const dd = boundAt(p), hard = dd < 5.5 ? (5.5 - dd) * 1e4 : 0;
-          return hard > bestFree.cost + (seatField ? 100 : 0);
+          return hard > lim;
         })) continue;
         // the deliberate gaps at both ends (within 0.17 bond length of the end points) are not penalized again
         const exempt = (p: Pt) => dist(p, s.p) < 0.17 * L || dist(p, e.p) < 0.17 * L;
@@ -2181,19 +2201,18 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
         if (bestFree) {
           let lineWorst = 1e9, lineSoft = 0;
           for (const p of path) { const pd = at(p), dd = boundAtPd(p, pd); if (dd < lineWorst) lineWorst = dd; if (pd < 8 && !exempt(p)) lineSoft += (8 - pd) * 0.5; }
-          if (hookPre + wrongW + (lineWorst < 5.5 ? (5.5 - lineWorst) * 1e4 : 0) + amb + loop + s.pen + e.pen + lineSoft * 20 + len * 0.04 + Math.max(0, wishLen - len) * 1.5
-            + Math.max(0, wishChord - chord) * 2.5 + Math.abs(bend) * 18 + (s.ex + e.ex) * 1.2 + (Math.abs(s.t - s.tm) + Math.abs(e.t - e.tm)) * T_OFF > bestFree.cost + (seatField ? 100 : 0)) continue;
+          if (around + wrongW + (lineWorst < 5.5 ? (5.5 - lineWorst) * 1e4 : 0) + amb + loop + s.pen + e.pen + lineSoft * 20 + len * 0.04 + Math.max(0, wishLen - len) * 1.5
+            + Math.max(0, wishChord - chord) * 2.5 + Math.abs(bend) * 18 + (s.ex + e.ex) * 1.2 + (Math.abs(s.t - s.tm) + Math.abs(e.t - e.tm)) * T_OFF > lim) continue;
         }
         // the head's clearance is its own term: a head on a bond (check_rules.py _head_on_bond) costs even where another
         // part of the arrow is already tight
         let worst = 1e9, headWorst = 1e9, soft = 0, worstExact = 1e9, headExact = 1e9;
         // every term of the cost is >= 0: the terms known before sampling, with the gaps and softness measured so far, are a
         // lower bound of it, and a route already past the best one (with a seat's full cost) is left as soon as it shows
-        const lim = bestFree ? bestFree.cost + (seatField ? 100 : 0) : Infinity;
-        const known0 = crossCost + wrongW + hookPre + amb + loop + s.pen + e.pen + len * 0.04 + Math.max(0, wishLen - len) * 1.5
+        const known0 = crossCost + wrongW + around + amb + loop + s.pen + e.pen + len * 0.04 + Math.max(0, wishLen - len) * 1.5
           + Math.max(0, wishChord - chord) * 2.5 + Math.abs(bend) * 18 + (s.ex + e.ex) * 1.2 + (Math.abs(s.t - s.tm) + Math.abs(e.t - e.tm)) * T_OFF;
         const past = () => known0 + (worst < 5.5 ? (5.5 - worst) * 1e4 : 0) + (headWorst < 5.5 ? (5.5 - headWorst) * 1e4 : 0)
-          + (Math.min(worstExact, headExact) < 1 ? 2e5 : 0) + soft * 20 > lim;
+          + soft * 20 > (Math.min(worstExact, headExact) < 1 ? routeLimit(count + 1, bestFree, !!seatField) : lim);
         for (const poly of polys) for (let j = 0; j < poly.length; j++) {
           const p = poly[j] as Pt, q = poly[(j + 1) % poly.length] as Pt;
           // every edge every 2 px (1 px on the head): a corner-only sample misses a hydrogen bond's dot under an edge
@@ -2287,34 +2306,15 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
             const sl = raySeg(e.p, uHead, px[b.atoms[0]], px[b.atoms[1]]);
             if (sl !== null && sl <= L) { atBond = 700; break; }
           }
-        const pivot = tight ? px[req.src.atoms.find((x) => req.snk.atoms.includes(x))!] : null, mid = path[Math.floor(n / 2)], half: Pt = [(s.p[0] + e.p[0]) / 2, (s.p[1] + e.p[1]) / 2];
-        // the side of a local arrow comes before its clearance: it bulges away from its atom (or bond) even when it must
-        // cross another bond of that atom to do so
-        const inward = pivot && (mid[0] - half[0]) * (pivot[0] - half[0]) + (mid[1] - half[1]) * (pivot[1] - half[1]) > 0 ? 1e6 : 0;
-        // a local arrow (a bond onto one of its own atoms, or a pair into one of its own bonds) bulges away from that bond:
-        // its concave side faces the bond and the atom
-        const side = (q: Pt) => (e.p[0] - s.p[0]) * (q[1] - s.p[1]) - (e.p[1] - s.p[1]) * (q[0] - s.p[0]);
-        const outward = localBond && side(mid) * side(localBond) > 0 ? 1e6 : 0;
         // a short arrow (ends within 1.2 bonds) reads as a curve only with a clear bulge: at least 0.3 of its chord
         const shallow = !compactHook && !ownEndHook && chord < 1.2 * L && Math.abs(bend) < 0.3 ? (0.3 - Math.abs(bend)) * 400 : 0;
-        // a bond's electrons moving onto one of its own atoms: the head reaches that atom from the bond's side, within
-        // HOOK_DEV degrees of the bond, not round past the atom
-        let around = 0;
-        if (req.src.kind === 'bond' && req.snk.kind === 'atom' && req.src.atoms.includes(req.snk.atoms[0])) {
-          const i = req.snk.atoms[0], j = req.src.atoms.find((x) => x !== i)!;
-          const dev = angleBetween(norm(sub2(px[j], px[i])), norm(sub2(e.p, px[i])));
-          if (dev > HOOK_DEV) around = (dev - HOOK_DEV) * 30;
-        }
-        // the rules the checks judge, measured as they measure them: each broken one ranks the route below every
-        // route that breaks fewer, whatever the weights below; the weights only order routes that break as many
-        const ownHook = req.src.kind === 'bond' && e.atom !== undefined && req.src.atoms.includes(e.atom);
         const broken: string[] = [];
         if (Math.min(worstExact, headExact) < 1) broken.push('touches ink');                              // overlap_arrow_*
         if (gapToMate && mateGap === 0) broken.push('touches its partner');
-        if (!(req.electrons === 1 && req.src.kind === 'atom') && !matches(s.p, req.src) || !matches(e.p, req.snk))
+        if (misread)
           broken.push('end reads as another atom or bond');                                                 // arrows_ends
-        if (meetAt && dist(e.p, meetAt) > R.MEET_BONDS * L) broken.push('fishhook heads apart');            // electron_flow
-        if (s.fail || e.fail) broken.push('end off the middle of its bond');                              // arrows_ends
+        if (apart) broken.push('fishhook heads apart');            // electron_flow
+        if (offCenter) broken.push('end off the middle of its bond');                              // arrows_ends
         if (e.atom !== undefined && !ownHook && headDev > R.HEAD_BESIDE_DEG) broken.push('head beside its atom'); // _head_beside
         // a head that stops short of its atom's letters and points away from them reaches no atom, own hooks included
         if (e.atom !== undefined && box && pcs[e.atom].some((q) => !q.sign) && rayBox(e.p, uHead, box) === null
@@ -2337,18 +2337,12 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
             if (!(sb !== null && (sl === null || sb < sl))) broken.push('head reads as pointing at a bond');
           } else if (atBond) broken.push('head points at a bond of its atom');
         }
-        if (ownHook) {                                                                                    // HOOK_DEV_MAX
-          const j = req.src.atoms.find((x) => x !== e.atom)!;
-          if (angleBetween(norm(sub2(px[j], px[e.atom!])), norm(sub2(e.p, px[e.atom!]))) > R.HOOK_DEV_MAX) broken.push('hook past its atom');
-        }
-        if (len > R.ARC_RATIO_MAX * chord) broken.push('a loop');                                                    // arrows_shape
-        let cost = broken.length * 2e5 + crossCost + inward + outward + hard + touchMate + facing + shallow + around + amb + aimDir + atBond + loop + s.pen + e.pen + soft * 20 + len * 0.04 + Math.max(0, wishLen - len) * 1.5 + Math.max(0, wishChord - chord) * 2.5 + Math.abs(bend) * 18 + (s.ex + e.ex) * 1.2 + (Math.abs(s.t - s.tm) + Math.abs(e.t - e.tm)) * T_OFF;
-        if (!bestFree || cost < bestFree.cost || !prev || cost + seat < prev.cost + prev.seat) {
-          const more = moreBroken(req, polys as Pt[][], headPoly as Pt[] | undefined, e.p, broken.includes('touches ink'));
-          broken.push(...more);
-          cost += more.length * 2e5;
-        }
-        const cand = {a, polys, cost, seat, worst, len, chord, s: s.tag, e: e.tag, hard, key, wrongSide: inward + outward, broken};
+        if (badHook) broken.push('hook past its atom');
+        if (isLoop) broken.push('a loop');
+        const cost = crossCost + wrongW + hard + touchMate + facing + shallow + around + amb + aimDir + atBond + loop + s.pen + e.pen + soft * 20 + len * 0.04 + Math.max(0, wishLen - len) * 1.5 + Math.max(0, wishChord - chord) * 2.5 + Math.abs(bend) * 18 + (s.ex + e.ex) * 1.2 + (Math.abs(s.t - s.tm) + Math.abs(e.t - e.tm)) * T_OFF;
+        const cand = {a, polys, cost, seat, worst, len, chord, s: s.tag, e: e.tag, hard, key, wrongSide: wrongW, broken};
+        if (!betterRoute(cand, bestFree) && !betterRoute(cand, prev, true)) continue;
+        broken.push(...moreBroken(req, polys as Pt[][], headPoly as Pt[] | undefined, e.p, broken.includes('touches ink')));
         consider(cand);
       }
     }
@@ -2358,11 +2352,11 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
     }
     let best = bestFree ? withEnds.get(bestFree.key) : null;
     if (best && best.broken.length && !repair) { fallback = best; continue; }
-    if (fallback && (!best || fallback.cost + fallback.seat < best.cost + best.seat)) best = fallback;
+    if (fallback && betterRoute(fallback, best, true)) best = fallback;
     if (!best) { if (repair) problems.push(`arrow ${req.id}: no route found`); continue; }
     if (best.hard > 0) problems.push(`arrow ${req.id}: best route comes within ${r2(best.worst)} px of other ink`);
     if (best.broken.length) problems.push(`arrow ${req.id}: no route keeps every rule (${best.broken.join(', ')})`);
-    done.push({req, arrow: best.a, polys: best.polys, info: {start: best.s, end: best.e, bend: best.a.bend, length_bonds: r2(best.len / L, 1000), chord_bonds: r2(best.chord / L, 1000), min_gap_px: r2(best.worst), cost: r2(best.cost, 10), seat_cost: r2(best.seat, 10), bend_without_seats: bestFree.a.bend}});
+    done.push({req, arrow: best.a, polys: best.polys, info: {start: best.s, end: best.e, bend: best.a.bend, length_bonds: r2(best.len / L, 1000), chord_bonds: r2(best.chord / L, 1000), min_gap_px: r2(best.worst), cost: r2(best.cost, 10), seat_cost: r2(best.seat, 10), bend_without_seats: bestFree?.a.bend ?? best.a.bend}});
     break;
     }
   }

@@ -647,6 +647,44 @@ class Search(unittest.TestCase):
             hit.kind = 'names'
             self.assertFalse(dr._text_hits(result))
 
+    def test_panel_neighbors_against_all_pairs(self):
+        import itertools
+        def trial(a, b):
+            return (dict(choice={'A': a, 'B': b}, extra={}),)
+        one, two = trial(1, 1), trial(2, 2)
+        chosen = {'A': one, 'B': two}
+        tried = [one[0], two[0], dr._panel_settings(chosen)]
+        ranked = {'A': [one, two], 'B': [two, one]}
+        # Both individual swaps have been tried. The fourth combination is
+        # the only one solving the interaction in this synthetic example.
+        missing = list(dr._panel_neighbors(chosen, ranked, ['B', 'A'], tried))
+        self.assertEqual(missing, [trial(2, 1)[0]])
+        self.assertFalse(list(dr._panel_neighbors(chosen, ranked, ['A'], tried)))
+        self.assertFalse(list(dr._panel_neighbors(chosen, ranked, ['B', 'A'], tried + missing)))
+        all_pairs = [trial(a, b)[0] for a, b in itertools.product((1, 2), repeat=2)]
+        self.assertCountEqual(tried + missing, all_pairs)
+        self.assertEqual(len(tried + missing), 4)
+
+        current = dict(ok=False, failed=['labels_drawn'], checks={'labels_drawn': dict(findings=['missing'])})
+        ok = dict(ok=True, failed=[], checks={'labels_drawn': dict(findings=[])})
+        fig = SimpleNamespace(name='x')
+        search = dr._Search(None, fig, {}, {}, lambda o: o)
+        search.remaining = 1
+        deferred = [(s, {}) for s in missing + [trial(3, 2)[0]]]
+        def resolve(spec):
+            return dict(panels=[], which=spec['_choice'])
+        def score(batch):
+            self.assertEqual(len(batch), 1)
+            return [(fig, ok if r['which'] == {'A': 2, 'B': 1} else current, None) for r, opt in batch]
+        with mock.patch.object(specutil, 'resolve', side_effect=resolve) as build, mock.patch.object(search, 'score', side_effect=score):
+            def check(result):
+                return dr._alternate_panels({}, search, deferred, fig, result, None, [])
+            self.assertIsNone(check(ok))
+            self.assertTrue(check(current)[1]['ok'])
+            search.remaining = 0
+            self.assertIsNone(check(current))
+            build.assert_called_once()
+
     def test_equal_rank_and_reversed_proposals(self):
         current = dict(failed=['labels_drawn'], checks={'labels_drawn': dict(findings=['missing'])})
         ok = dict(failed=[], checks={'labels_drawn': dict(findings=[])})

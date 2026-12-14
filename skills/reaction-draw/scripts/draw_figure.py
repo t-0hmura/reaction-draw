@@ -905,7 +905,61 @@ def _affected_panels(*results):
                    for finding in r['checks'][name]['findings'] for pid in finding.panels})
 
 
-def _panel_proposals(spec, search, fig, result, base, initial_job, routes, notes):
+def _panel_settings(picks):
+    """Extract only the chosen panel from each full-figure trial."""
+    choice, extra = {}, {}
+    for pid, candidate in picks.items():
+        settings = candidate[0]
+        if pid in settings['choice']:
+            choice[pid] = settings['choice'][pid]
+        extra.update({pair: v for pair, v in settings['extra'].items() if _pair_panel(pair) == pid})
+    return dict(choice=choice, extra=extra)
+
+
+def _panel_neighbors(chosen, ranked, affected, tried):
+    """Try one runner-up per affected panel, then the pair if both changed."""
+    joined = _panel_settings(chosen)
+    runners = {}
+    for pid in sorted(affected):
+        for candidate in ranked.get(pid, ()):
+            trial = dict(chosen)
+            trial[pid] = candidate
+            settings = _panel_settings(trial)
+            if settings == joined:
+                continue
+            runners.setdefault(pid, candidate)
+            if settings not in tried:
+                yield settings
+                break
+    # When the two individual swaps reproduce the same-rank trials,
+    # swapping both covers the one remaining corner of the 2 x 2 grid.
+    if len(runners) == 2:
+        other = _panel_settings({**chosen, **runners})
+        if other not in tried:
+            yield other
+
+
+def _alternate_panels(spec, search, deferred, fig, current, job, notes):
+    """Use only leftover evaluations. Accept only a passing alternative."""
+    if current['ok'] or not search.left:
+        return
+    jobs = []
+    for settings, options in deferred:
+        try:
+            r = specutil.resolve(specutil._Prepared(spec, _choice=settings['choice'], _extra=settings['extra']))
+        except (specutil.SpecError, ValueError) as exc:
+            notes.append('panel combination: %s' % exc)
+            continue
+        jobs.append(_retain_growth((r, options), job))
+        if len(jobs) == search.left:
+            break
+    if jobs:
+        selected = search.improve(jobs, fig, current, job, 'alternate panel combination')
+        if selected[1]['ok']:
+            return selected
+
+
+def _panel_proposals(spec, search, fig, result, base, initial_job, routes, notes, deferred):
     """Use local scores to combine panel edits, then compare complete layouts."""
     import layout
     arrows_in = {p['id']: {c['id'] for c in p['curved']} for p in fig.resolved['panels']}
@@ -949,6 +1003,8 @@ def _panel_proposals(spec, search, fig, result, base, initial_job, routes, notes
     def order(c):
         return _warnings(c[4]), _panel_cost(c[0]), _order(c[1])
 
+    ranked = {p: [] for p in panels}
+
     def pick(found):
         for p in panels:
             for c in found:
@@ -958,6 +1014,7 @@ def _panel_proposals(spec, search, fig, result, base, initial_job, routes, notes
                         or _more_signals(base, ch, arrows_in.get(p, ()), near_too=False):
                     continue
                 key = check_rules.figure_key(ch, p, arrows_in.get(p, ()))
+                ranked[p].append((key, c))
                 previous, prior = picks[p]
                 if key < previous or (prior and key == previous and order(c) < order(prior)):
                     picks[p] = (key, c)
@@ -967,13 +1024,7 @@ def _panel_proposals(spec, search, fig, result, base, initial_job, routes, notes
         pick(add(ranks(still, FIRST_RANKS[0] + 1, FIRST_RANKS[1])))
     chosen = {p: c for p, (_, c) in picks.items() if c is not None}
     if chosen:
-        choice, extra = {}, {}
-        for p, c in chosen.items():
-            s = c[0]
-            if p in s['choice']:
-                choice[p] = s['choice'][p]
-            extra.update({pair: v for pair, v in s['extra'].items() if _pair_panel(pair) == p})
-        joined = dict(choice=choice, extra=extra)
+        joined = _panel_settings(chosen)
         note = 'first layout of panel %s: ' % ', '.join(sorted(chosen)) + '; '.join(dict.fromkeys(c[2] for c in chosen.values()))
         if not any(c[0] == joined for c in pool):
             try:
@@ -983,6 +1034,14 @@ def _panel_proposals(spec, search, fig, result, base, initial_job, routes, notes
         jobs = [(c[1], options) for c in pool]
         found = [(c[3], c[4], None) for c in pool]
         combined = next((i for i, c in enumerate(pool) if c[0] == joined), None)
+        if len(panels) > 1 and combined is not None and (check := pool[combined][4]) and not check['ok']:
+            affected = set(_affected_panels(check)) & set(panels)
+            alternatives = {p: [c for key, c in sorted(ranked[p], key=lambda v: (v[0], order(v[1])))]
+                            for p in affected}
+            # Delay resolution until all regular moves have failed. No extra
+            # evaluation budget and no changes to an already passing layout.
+            for setting in _panel_neighbors(chosen, alternatives, affected, [c[0] for c in pool]):
+                deferred.append((setting, options))
         k = _choose(base, found, jobs, joined=combined, preference=lambda i: _panel_cost(pool[i][0]))
         if k is not None:
             settings, _, reason, candidate, checked = pool[k]
@@ -1023,8 +1082,9 @@ def optimize_layout(spec, search, fig, result, initial_job=None):
         if cur['failed'] == ['species_gap']:
             improve(_separate_products(cur_fig, cur, cur_job), 'molecular groups moved apart')
 
+    deferred = []
     if layout_failed or routes:
-        proposal = _panel_proposals(spec, search, fig, result, base, initial_job, routes, notes)
+        proposal = _panel_proposals(spec, search, fig, result, base, initial_job, routes, notes, deferred)
         if proposal:
             selected, settings = proposal
             keep(selected)
@@ -1079,6 +1139,10 @@ def optimize_layout(spec, search, fig, result, initial_job=None):
         if short:
             keep((f, ch, job, [_hook_note(short)]))
     separate()
+    if deferred:
+        alternative = _alternate_panels(spec, search, deferred, cur_fig, cur, cur_job, notes)
+        if alternative and check_rules.protected_kept(base, alternative[1]):
+            keep(alternative)
     return search, notes
 
 

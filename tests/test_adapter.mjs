@@ -7,7 +7,7 @@ const scripts = new URL('../skills/reaction-draw/scripts/', import.meta.url);
 const html = fs.readFileSync(new URL('octet/dist/octet-adapter.html', scripts), 'utf8');
 const source = html.match(/<script type="module">([\s\S]+)<\/script>/)[1];
 const exportsForTest = `
-export {L, routeChecks, restorePlacement, terminalLigands, pairDots, pairInRange, frameBottom, gapFraction, unpairedTarget, frameInk, partnerGap, polysMeet, drawnShapes, stretchArrowBonds, arrowShapes, arrowPath, frameStyle, DEFAULT_STYLE};
+export {L, betterRoute, routeLimit, routeChecks, restorePlacement, terminalLigands, pairDots, pairInRange, frameBottom, gapFraction, unpairedTarget, frameInk, partnerGap, polysMeet, drawnShapes, stretchArrowBonds, arrowShapes, arrowPath, frameStyle, DEFAULT_STYLE};
 export const setRules = (r) => { R = r; };
 `;
 globalThis.window = globalThis;
@@ -31,6 +31,20 @@ if (process.argv[2] === '--route-cases') {
 const cases = [];
 const test = (name, fn) => cases.push([name, fn]);
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != ${b}`);
+
+test('route priority and bounds: a clear route wins on either side', () => {
+  const clear = {broken: [], cost: 1e6, seat: 100};
+  const blocked = {broken: ['touches ink'], cost: 0, seat: 0};
+  for (const seats of [false, true]) {
+    assert.ok(A.betterRoute(clear, blocked, seats));
+    assert.ok(!A.betterRoute(blocked, clear, seats));
+    assert.equal(A.routeLimit(0, blocked, seats), Infinity);
+    assert.equal(A.routeLimit(1, clear, seats), -Infinity);
+    assert.equal(A.routeLimit(0, clear, seats), clear.cost + (seats ? 100 : 0));
+    assert.ok(!A.betterRoute(clear, clear, seats));
+    assert.equal(A.betterRoute({...clear, cost: clear.cost + 1, seat: 0}, clear, seats), seats);
+  }
+});
 
 test('export: derived metrics follow the selected style only for a matching job', () => {
   const style = {...A.DEFAULT_STYLE, hash: 0.8};
