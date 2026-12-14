@@ -264,22 +264,39 @@ function dt1d(f: Float64Array, n: number, d: Float64Array, v: Int32Array, z: Flo
   k = 0;
   for (let q = 0; q < n; q++) { while (z[k + 1] < q) k++; d[q] = (q - v[k]) * (q - v[k]) + f[v[k]]; }
 }
-function edt(mask: Uint8Array, w: number, h: number): Float32Array {
-  const INF = 1e12, n = Math.max(w, h), f = new Float64Array(n), d = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1);
-  const g = new Float64Array(w * h), last = new Int32Array(w).fill(-1);
-  // columns: the squared distance to the nearest ink in the same column (INF in a column without any), by one scan down
-  // and one up; on a 0/INF column dt1d gives these same integers
-  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) { if (mask[i]) last[x] = y; g[i] = last[x] < 0 ? INF : (y - last[x]) * (y - last[x]); }
-  last.fill(-1);
-  for (let y = h - 1; y >= 0; y--) for (let x = 0, i = y * w; x < w; x++, i++) { if (mask[i]) last[x] = y; if (last[x] >= 0) { const e = (last[x] - y) * (last[x] - y); if (e < g[i]) g[i] = e; } }
-  for (let y = 0; y < h; y++) { for (let x = 0; x < w; x++) f[x] = g[y * w + x]; dt1d(f, w, d, v, z); for (let x = 0; x < w; x++) g[y * w + x] = d[x]; }
-  const out = new Float32Array(w * h);
-  for (let i = 0; i < w * h; i++) out[i] = Math.sqrt(g[i]);
-  return out;
+// Vertical pass: keep the sorted ink positions, so unqueried rows never
+// need a distance transform. The nearest pixel can be in any other row.
+function inkRows(rgba: Uint8ClampedArray, w: number, h: number) {
+  const columns: number[][] = new Array(w);
+  for (let y = 0, i = 0; y < h; y++) {
+    for (let x = 0; x < w; x++, i += 4) if (rgba[i] > 127) (columns[x] ??= []).push(y);
+  }
+  const f = new Float64Array(w).fill(1e12), d = new Float64Array(w);
+  const v = new Int32Array(w), z = new Float64Array(w + 1);
+  return (y: number) => {
+    for (let x = 0; x < w; x++) {
+      const ys = columns[x];
+      if (!ys) continue;
+      let lo = 0, hi = ys.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (ys[mid] < y) lo = mid + 1; else hi = mid;
+      }
+      const dy = Math.min(lo ? y - ys[lo - 1] : Infinity, lo < ys.length ? ys[lo] - y : Infinity);
+      f[x] = dy * dy;
+    }
+    dt1d(f, w, d, v, z);
+    const row = new Float32Array(w);
+    for (let x = 0; x < w; x++) row[x] = Math.sqrt(d[x]);
+    return row;
+  };
 }
+
 // Distance (px) from any point to the nearest drawn polygon or box.
 class Field {
-  x0: number; y0: number; w: number; h: number; dt: Float32Array;
+  x0: number; y0: number; w: number; h: number;
+  private rows: Float32Array[];
+  private computeRow: (y: number) => Float32Array;
   constructor(box: Box, ink: {polys?: number[][][]; boxes?: Box[]}) {
     this.x0 = Math.floor(box[0]) - 20; this.y0 = Math.floor(box[1]) - 20;
     this.w = Math.ceil(box[2] - box[0]) + 40; this.h = Math.ceil(box[3] - box[1]) + 40;
@@ -294,16 +311,16 @@ class Field {
       if (hx < X0 || lx > X1 || hy < Y0 || ly > Y1) continue;
       c.beginPath(); poly.forEach(([x, y], i) => (i ? c.lineTo(x - this.x0, y - this.y0) : c.moveTo(x - this.x0, y - this.y0))); c.closePath(); c.fill(); c.stroke(); }
     for (const b of ink.boxes ?? []) c.fillRect(b[0] - this.x0, b[1] - this.y0, b[2] - b[0], b[3] - b[1]);
-    const img = c.getImageData(0, 0, this.w, this.h).data, mask = new Uint8Array(this.w * this.h);
-    for (let i = 0; i < mask.length; i++) mask[i] = img[i * 4] > 127 ? 1 : 0;
-    this.dt = edt(mask, this.w, this.h);
+    this.computeRow = inkRows(c.getImageData(0, 0, this.w, this.h).data, this.w, this.h);
+    this.rows = new Array(this.h);
   }
   at(p: Pt): number { return this.atXY(p[0], p[1]); }
   atXY(px: number, py: number): number {
     // the pixel that holds the point (pixel k covers k..k+1 of the canvas)
     const x = Math.floor(px - this.x0), y = Math.floor(py - this.y0);
     if (x < 0 || y < 0 || x >= this.w || y >= this.h) return 1e3;
-    return this.dt[y * this.w + x];
+    const row = this.rows[y] ?? (this.rows[y] = this.computeRow(y));
+    return row[x];
   }
   // the smallest distance over a box (sampled every `step` px, edges and corners included)
   overBox(b: Box, step = 3): number {

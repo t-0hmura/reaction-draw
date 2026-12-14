@@ -7,7 +7,7 @@ const scripts = new URL('../skills/reaction-draw/scripts/', import.meta.url);
 const html = fs.readFileSync(new URL('octet/dist/octet-adapter.html', scripts), 'utf8');
 const source = html.match(/<script type="module">([\s\S]+)<\/script>/)[1];
 const exportsForTest = `
-export {L, nearerBox, beyond, arrowClearance, betterRoute, routeLimit, routeChecks, restorePlacement, terminalLigands, pairDots, pairInRange, frameBottom, gapFraction, unpairedTarget, frameInk, partnerGap, polysMeet, drawnShapes, stretchArrowBonds, arrowShapes, arrowPath, frameStyle, DEFAULT_STYLE};
+export {L, Field, inkRows, nearerBox, beyond, arrowClearance, betterRoute, routeLimit, routeChecks, restorePlacement, terminalLigands, pairDots, pairInRange, frameBottom, gapFraction, unpairedTarget, frameInk, partnerGap, polysMeet, drawnShapes, stretchArrowBonds, arrowShapes, arrowPath, frameStyle, DEFAULT_STYLE};
 export const setRules = (r) => { R = r; };
 `;
 globalThis.window = globalThis;
@@ -31,6 +31,34 @@ if (process.argv[2] === '--route-cases') {
 const cases = [];
 const test = (name, fn) => cases.push([name, fn]);
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != ${b}`);
+
+test('pixel distances: arbitrary row order against every ink pixel', () => {
+  const w = 17, h = 13;
+  for (const mask of [() => 0, () => 255, (x, y) => x === 0 && y === h - 1 ? 128 : 127,
+                      (x, y) => x === 4 || y === 10 ? 255 : 0, (x, y) => (x * 19 + y * 37) % 143]) {
+    const data = new Uint8ClampedArray(w * h * 4), ink = [];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      data[4 * (x + y * w)] = mask(x, y);
+      if (mask(x, y) > 127) ink.push([x, y]);
+    }
+    const compute = A.inkRows(data, w, h);
+    let calls = 0;
+    const f = Object.assign(Object.create(A.Field.prototype), {
+      w, h, x0: -11, y0: 3, rows: [], computeRow(y) { calls++; return compute(y); },
+    });
+    assert.equal(f.atXY(-11.1, 3), 1000);
+    assert.equal(f.atXY(-11, 3 + h), 1000);
+    assert.equal(calls, 0);
+    for (let step = 0; step < h; step++) {
+      const y = (step * 5 + 6) % h;
+      for (let x = 0; x < w; x++) {
+        const d2 = Math.min(1e12, ...ink.map(([u, v]) => (x - u) ** 2 + (y - v) ** 2));
+        assert.equal(f.atXY(x - 10.75, y + 3.9), Math.fround(Math.sqrt(d2)));
+      }
+      assert.equal(calls, step + 1);
+    }
+  }
+});
 
 test('distance bounds: exact gaps even on ties and touching edges', () => {
   const a = [-2, 1, 5, 8];
