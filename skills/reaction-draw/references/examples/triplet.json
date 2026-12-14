@@ -1,0 +1,21 @@
+{
+  "format": 2,
+  "name": "triplet",
+  "source": "Triplet diradical with photochemical annotations.",
+  "panels": [
+    {
+      "id": "A",
+      "species": [
+        {
+          "id": "m",
+          "smiles": "[CH2:1][CH2:2][CH2:3]",
+          "radicals": {
+            "1": 1,
+            "3": 1
+          }
+        }
+      ],
+      "title": "hν, ISC, T_{1}"
+    }
+  ]
+}

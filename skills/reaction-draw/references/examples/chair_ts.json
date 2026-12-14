@@ -1,0 +1,36 @@
+{
+  "name": "chair_ts",
+  "format": 2,
+  "panels": [
+    {
+      "id": "A",
+      "species": [
+        {
+          "id": "sub",
+          "smiles": "[CH2:1]1[CH:2][CH:3][CH2:4][CH:5][CH:6]1",
+          "conformation": {
+            "kind": "chair",
+            "atoms": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ]
+          },
+          "ts": true,
+          "bond_style": {
+            "1-2": "1.5",
+            "2-3": "1.5",
+            "3-4": "partial",
+            "4-5": "1.5",
+            "5-6": "1.5",
+            "6-1": "partial"
+          }
+        }
+      ]
+    }
+  ],
+  "source": "Concerted rearrangement. Partial bonds connect the ends of the two allyl groups."
+}

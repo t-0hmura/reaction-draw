@@ -1,0 +1,22 @@
+{
+  "format": 2,
+  "name": "nickel_pincer",
+  "source": "Nickel pincer coordination fragment. The pyridinium core follows https://www.rcsb.org/ligand/4EY. R replaces the ribose phosphate group. The protein ligand is omitted.",
+  "panels": [
+    {
+      "id": "A",
+      "species": [
+        {
+          "id": "npn",
+          "smiles": "[*:1][N+:2]1=[CH:3][C:4]2=[C:5]3[C:6](=[CH:7]1)[C:8](=[O:9])[S-:10][Ni:11]3[S:12]=[CH:13]2",
+          "abbrev": {
+            "1": "R"
+          },
+          "oxidation": {
+            "11": 2
+          }
+        }
+      ]
+    }
+  ]
+}

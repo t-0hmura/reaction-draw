@@ -2,6 +2,18 @@
 
 Keys for metals, radicals, transition states, free arrow endpoints, and colors. For the basic input format, see [scripts/README.md](../scripts/README.md#input-format).
 
+## Projections
+
+Use a species-level `conformation` to request a perspective view. Supply atom maps in order around the ring. The first and fourth positions are the tips of the chair or boat. For a Haworth view the fifth and sixth maps are the near edge. List directly attached substituent maps in `up` or `down` to place them above or below the ring. Keep the stereochemistry in the SMILES. Omit `xy`, `rotate`, `flip` and `geometry` for that species.
+
+```json
+{"conformation": {"kind": "chair", "atoms": [3, 2, 10, 13, 7, 9]}}
+```
+
+Replace `chair` with `boat` or `haworth` for the other ring views. For a `sawhorse` view give the front and rear atoms, the three substituents at the front and the three at the rear. Corresponding substituents are anti. Include explicit mapped H atoms in `keep_h` when the view depends on them. With `newman`, the same eight maps give the sawhorse structure and an end-on view along the first bond. Use neutral terminal groups, explicit hydrogens or abbreviations for the six substituents. The end-on view is a set of editable graphics in the CDXML file. See the [2-bromobutane example](examples/anti_elimination.json).
+
+For worked examples see [chair transition state](examples/chair_ts.json), [ring opening](examples/ring_opening.json), [ethylene coordination](examples/ethylene_complex.json), [metal radical](examples/platinum_radical.json) and [enolate](examples/enolate.json).
+
 ## Panels
 
 | Key | Meaning |

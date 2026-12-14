@@ -1,0 +1,20 @@
+{
+  "name": "enolate",
+  "format": 2,
+  "panels": [
+    {
+      "id": "A",
+      "species": [
+        {
+          "id": "m",
+          "smiles": "[CH2:1]=[CH:2][O-:3]",
+          "bond_style": {
+            "1-2": "1.5",
+            "2-3": "1.5"
+          }
+        }
+      ]
+    }
+  ],
+  "source": "Delocalized enolate with the hydrogen count of its specified resonance form."
+}

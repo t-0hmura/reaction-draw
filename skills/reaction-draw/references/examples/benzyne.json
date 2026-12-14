@@ -1,0 +1,33 @@
+{
+  "format": 2,
+  "name": "benzyne",
+  "source": "Formation of benzyne. The triple bond is endocyclic.",
+  "panels": [
+    {
+      "id": "A",
+      "species": [
+        {
+          "id": "sub",
+          "smiles": "[Cl:7][C:1]1=[CH:2][CH:3]=[CH:4][CH:5]=[CH:6]1"
+        }
+      ]
+    },
+    {
+      "id": "B",
+      "species": [
+        {
+          "id": "m",
+          "smiles": "[C:1]1#[C:2][CH:3]=[CH:4][CH:5]=[CH:6]1"
+        }
+      ]
+    }
+  ],
+  "reaction_arrows": [
+    {
+      "from": "A",
+      "to": "B",
+      "kind": "single",
+      "summary": true
+    }
+  ]
+}

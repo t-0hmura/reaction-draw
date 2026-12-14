@@ -32,9 +32,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DRAW = ROOT / 'skills' / 'reaction-draw' / 'scripts' / 'draw_figure.py'
 INPUTS = sorted((ROOT / 'skills' / 'reaction-draw' / 'templates').glob('*.json')) + sorted((ROOT / 'tests' / 'specs').glob('*.json'))
+EXAMPLES = sorted((ROOT / 'skills' / 'reaction-draw' / 'references' / 'examples').glob('*.json'))
 LAYOUT = sorted((ROOT / 'tests' / 'layout').glob('*.json'))
 TIME_SLACK = 1.1        # a run may take 10% more time in all than its baseline
-PREFIX = {'templates': 'template_', 'layout': 'layout_', 'specs': ''}
+PREFIX = {'templates': 'template_', 'layout': 'layout_', 'examples': 'example_', 'specs': ''}
 STAGES = (('initial', 'initial drawing'), ('selected', 'selected layout'), ('final', 'final drawing'))
 
 
@@ -101,7 +102,7 @@ def line(name, ok, seconds, why, m):
 
 def split(name):
     """(input set, file stem) of a drawing's name."""
-    for kind in ('templates', 'layout'):
+    for kind in ('templates', 'layout', 'examples'):
         if name.startswith(PREFIX[kind]):
             return kind, name[len(PREFIX[kind]):]
     return 'specs', name
@@ -183,16 +184,29 @@ def compare(rows, base_dir, in_scope=lambda name: True):
     return lines, not (missing or worse or slow)
 
 
+def example_gate(rows):
+    """Count every input once, including a failed run without a drawing."""
+    total = len(rows)
+    initial = sum(m['initial'] == [] for m in rows.values())
+    extra = sum(m['draws'] > 0 for m in rows.values())
+    final = sum(m['final'] == [] for m in rows.values())
+    print('Examples (%d): %d pass initially, %d reoptimized, %d pass after export' % (total, initial, extra, final))
+    return bool(total and 100 * initial >= 95 * total and 100 * extra <= 5 * total and final == total)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('-j', '--jobs', type=int, default=os.cpu_count() or 2)
     ap.add_argument('--out', default='regression-out')
     ap.add_argument('--layout', action='store_true', help='also draw the inputs in tests/layout/')
+    ap.add_argument('--examples', action='store_true', help='test the fixed representation examples only')
     ap.add_argument('--baseline', help="an earlier run's --out directory to compare with")
     ap.add_argument('names', nargs='*')
     args = ap.parse_args()
     picked = lambda stem: not args.names or any(n in stem for n in args.names)
-    inputs = INPUTS + (LAYOUT if args.layout else [])
+    if args.examples and (args.layout or args.baseline):
+        ap.error('--examples is a separate suite')
+    inputs = EXAMPLES if args.examples else INPUTS + (LAYOUT if args.layout else [])
     unmatched = [n for n in args.names if not any(n in s.stem for s in inputs)]
     if unmatched:
         print('no input matches: ' + ', '.join(unmatched))
@@ -215,7 +229,7 @@ def main():
               sum(m['draws'] for m in ms), sum(m['made'] for m in ms), sum(len(m['signals'] or []) for m in ms)))
     if failed:
         print('failed: ' + ', '.join(failed) + ' (logs in %s)' % out)
-    holds = True
+    holds = example_gate(rows) if args.examples and not args.names else True
     if args.baseline:
         in_scope = lambda name: (split(name)[0] != 'layout' or args.layout) and picked(split(name)[1])
         lines, holds = compare(rows, Path(args.baseline).resolve(), in_scope)

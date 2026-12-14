@@ -1,0 +1,25 @@
+{
+  "format": 2,
+  "name": "tin_radical",
+  "source": "Tin radical and nitrogen release in a schematic initiation step.",
+  "panels": [
+    {
+      "id": "A",
+      "title": "Initiation, −N_{2}",
+      "species": [
+        {
+          "id": "sub",
+          "smiles": "[Sn:1]([*:2])([*:3])[*:4]",
+          "abbrev": {
+            "2": "Bu",
+            "3": "Bu",
+            "4": "Bu"
+          },
+          "radicals": {
+            "1": 1
+          }
+        }
+      ]
+    }
+  ]
+}

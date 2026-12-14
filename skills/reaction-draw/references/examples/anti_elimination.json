@@ -1,0 +1,37 @@
+{
+  "name": "anti_elimination",
+  "format": 2,
+  "panels": [
+    {
+      "id": "A",
+      "species": [
+        {
+          "id": "sub",
+          "smiles": "[H:3][C:1]([H:5])([CH3:4])[C:2]([Br:6])([H:7])[CH3:8]",
+          "conformation": {
+            "kind": "newman",
+            "atoms": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8
+            ]
+          },
+          "keep_h": [
+            3,
+            5,
+            7
+          ]
+        }
+      ]
+    }
+  ],
+  "source": "Anti arrangement about the central bond of 2-bromobutane. The first hydrogen and Br are anti in both views.",
+  "expected_stereo": {
+    "sub:2": "unspecified"
+  }
+}

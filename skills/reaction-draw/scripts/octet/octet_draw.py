@@ -805,6 +805,36 @@ def build_job(resolved, options=None):
                     c.setdefault('runs', [{'text': c['text']}])  # Octet sets a condition on an arrow as a formula (digits after letters become subscripts) unless it has runs
                 c['on'] = {'arrow': arrow_index, 'side': side}
                 cap(c, 'condition')
+    # Keep a normal molecular graph for editing, with a labelled end-on view
+    # to its right. The six line segments and the circle are native graphics.
+    right = max((x for x, _ in pos.values()), default=0)
+    for panel in panels:
+        for view in panel.get('projections', []):
+            if view['kind'] != 'newman':
+                continue
+            ordered = list(view['points'])
+            right += 4
+            cy = -sum(pos[ref][1] for ref in ordered) / len(ordered)
+            radius = .66
+            shapes.append(dict(kind='oval', x1=right-radius, x2=right+radius, y1=cy+radius, y2=cy-radius))
+            group = []
+            for j, ref in enumerate(ordered[2:]):
+                atom = atoms[index[ref]]
+                text = atom['label'] or atom['el']
+                if atom['kind'] == 'atom':
+                    h = atom.get('h', 0)
+                    text = atom['el'] + ('H' if h else '') + ('_{%d}' % h if h > 1 else '')
+                angle = math.radians((-90, 150, 30, 90, -30, 210)[j])
+                dx, dy = math.cos(angle), math.sin(angle)
+                inner = 0 if j < 3 else radius
+                group.append(len(arrows))
+                arrows.append(dict(kind='reaction', x1=right+inner*dx, y1=cy+inner*dy,
+                                   x2=right+1.38*dx, y2=cy+1.38*dy, start='none', end='none', colour='#000000'))
+                straight_names.append('newman-' + ref)
+                align = 'center' if abs(dx) < .01 else 'right' if dx < 0 else 'left'
+                cap(caption(text, right+1.85*dx, baseline(-cy-1.85*dy, label_pt), align), 'newman')
+            arrow_groups.append({'kind': 'newman', 'indices': group})
+            right += 4
     # Open delocalized ligands use a native editable headless curve; closed ones use Octet's haptic ellipse.
     for panel in panels:
         for eta in panel.get('eta', []):

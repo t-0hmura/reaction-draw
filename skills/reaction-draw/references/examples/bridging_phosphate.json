@@ -1,0 +1,19 @@
+{
+  "format": 2,
+  "name": "bridging_phosphate",
+  "source": "Two magnesium ions attached to a phosphate. PRibo denotes the phosphoribosyl remainder.",
+  "panels": [
+    {
+      "id": "A",
+      "species": [
+        {
+          "id": "sub",
+          "smiles": "[Mg+2:1][O-:2][P:3](=[O:4])([O-:5][Mg+2:6])[O:7][*:8]",
+          "abbrev": {
+            "8": "PRibo"
+          }
+        }
+      ]
+    }
+  ]
+}

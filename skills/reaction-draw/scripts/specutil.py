@@ -576,7 +576,7 @@ V2_PANEL_KEYS = {'id', 'title', 'species', 'arrows', 'hbonds', 'lone_pairs', 'bo
                  'eta', 'pseudobonds', 'polyhedron'}
 V2_SPECIES_KEYS = {'id', 'smiles', 'abbrev', 'residue', 'cut', 'show', 'label', 'xy', 'near', 'flip', 'rotate', 'offset',
                    'bond_style', 'note', 'expected_stereo', 'ts', 'radicals', 'oxidation', 'geometry', 'keep_h', 'radical_angles',
-                   'polymer'}
+                   'polymer', 'conformation'}
 
 
 def parse_ref(text, panel=None, where='reference'):
@@ -1039,6 +1039,9 @@ def load_spec_v2(data, path=None):
                     if mp not in show:
                         show.append(mp)
             iupac_features.prepare_species(sp, s)
+            if 'conformation' in s:
+                import projections
+                projections.prepare(sp, s['conformation'])
             species.append(sp)
             by_id[sid] = sp
         panels.append({'id': pid, 'index': pi, 'title': title, 'species': keys, 'raw': p})
@@ -1433,6 +1436,20 @@ def prepare(spec):
     return spec
 
 
+def input_graph(spec):
+    """Use the same graph as the renderer, without running the layout engine.
+    The figure reader needs coordinate slots, unused by the five input checks.
+    """
+    empty = (0., 0.)
+    species = spec['species_by_id']
+    return _assemble(spec, {
+        'xy': {sid: dict.fromkeys(sp['map_to_index'], empty) for sid, sp in species.items()},
+        'bond_style': {sid: {frozenset(pair): (style, pair) for pair, style in sp['bond_style'].items()}
+                       for sid, sp in species.items()},
+        'panels': {p['id']: dict(title=empty, boxes=[], texts=[]) for p in spec['panels']},
+        'reaction_arrows': spec['reaction_arrows'], 'move': {}})
+
+
 def resolve(spec):
     """Resolve a path or a loaded spec in bond lengths with x right and y down."""
     import layout
@@ -1484,6 +1501,7 @@ def resolve_candidates(spec, panels, count, reserve_numbers=False):
         lay.xy, lay.notes = copy.deepcopy(base), list(notes)
         for p, f in found.items():
             lay.xy.update(copy.deepcopy(f[min(k, len(f) - 1)][1]))
+        lay.project_views(found)
         out.append((k, _assemble(spec, lay.arrange())))
     return out
 
@@ -1551,6 +1569,8 @@ def _assemble(spec, lay):
             'texts': [dict(t, x=round(t['x'], 4), y=round(t['y'], 4)) for t in pl['texts']],
             'eta': panel.get('resolved_eta', []), 'pseudobonds': panel.get('resolved_pseudobonds', []),
             'metal_geometry': panel.get('resolved_geometry', []),
+            'projections': [sp['projection'] for key in panel['species']
+                            for sp in [spec['species_by_id'][pid + '.' + key]] if sp.get('projection')],
             'angle_exceptions': dict(panel['angle_exceptions'])})
     return {'format': RESOLVED_FORMAT, 'name': spec['name'], 'source': spec.get('source'), 'spec_format': 2,
             'stereo_sources': stereo_sources(spec),

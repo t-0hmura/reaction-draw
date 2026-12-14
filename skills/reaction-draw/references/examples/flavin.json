@@ -1,0 +1,19 @@
+{
+  "format": 2,
+  "name": "flavin",
+  "source": "Oxidized flavin ring system. R replaces the N10 side chain of https://www.ebi.ac.uk/chebi/CHEBI:17621.",
+  "panels": [
+    {
+      "id": "A",
+      "species": [
+        {
+          "id": "core",
+          "smiles": "[CH3:1][c:2]1[cH:3][c:4]2[n:5][c:6]3[c:7](=[O:8])[nH:9][c:10](=[O:11])[n:12][c:13]-3[n:14]([*:15])[c:16]2[cH:17][c:18]1[CH3:19]",
+          "abbrev": {
+            "15": "R"
+          }
+        }
+      ]
+    }
+  ]
+}

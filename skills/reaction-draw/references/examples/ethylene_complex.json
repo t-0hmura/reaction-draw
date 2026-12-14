@@ -1,0 +1,29 @@
+{
+  "name": "ethylene_complex",
+  "format": 2,
+  "panels": [
+    {
+      "id": "A",
+      "species": [
+        {
+          "id": "m",
+          "smiles": "[Pd+2:1]"
+        },
+        {
+          "id": "lig",
+          "smiles": "[CH2:2]=[CH2:3]"
+        }
+      ],
+      "eta": [
+        {
+          "metal": "m:1",
+          "atoms": [
+            "lig:2",
+            "lig:3"
+          ]
+        }
+      ]
+    }
+  ],
+  "source": "Ethylene coordinated through the midpoint of its double bond to palladium."
+}

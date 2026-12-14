@@ -1,0 +1,51 @@
+{
+  "format": 2,
+  "name": "ring_opening",
+  "source": "Ring opening in a pyranose model. The carbonyl oxygen is atom 7.",
+  "panels": [
+    {
+      "id": "A",
+      "species": [
+        {
+          "id": "sub",
+          "smiles": "[CH:1]1([OH:7])[CH2:2][CH2:3][CH2:4][CH2:5][O:6]1",
+          "conformation": {
+            "kind": "haworth",
+            "atoms": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ],
+            "up": [
+              7
+            ],
+            "down": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "B",
+      "species": [
+        {
+          "id": "sub",
+          "smiles": "[O:7]=[CH:1][CH2:2][CH2:3][CH2:4][CH2:5][OH:6]"
+        }
+      ]
+    }
+  ],
+  "reaction_arrows": [
+    {
+      "from": "A",
+      "to": "B",
+      "kind": "single",
+      "summary": true
+    }
+  ],
+  "expected_stereo": {
+    "A.sub:1": "unspecified"
+  }
+}

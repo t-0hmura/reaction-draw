@@ -1,0 +1,43 @@
+{
+  "format": 2,
+  "name": "oxaphosphetane",
+  "source": "Oxaphosphetane fragmentation. R groups represent phosphine substituents.",
+  "panels": [
+    {
+      "id": "A",
+      "species": [
+        {
+          "id": "sub",
+          "smiles": "[P:1]1([*:2])([*:3])([*:4])[O:5][CH2:6][CH2:7]1",
+          "abbrev": {
+            "2": "R",
+            "3": "R",
+            "4": "R"
+          }
+        }
+      ]
+    },
+    {
+      "id": "B",
+      "species": [
+        {
+          "id": "sub",
+          "smiles": "[P:1]([*:2])([*:3])([*:4])=[O:5].[CH2:6]=[CH2:7]",
+          "abbrev": {
+            "2": "R",
+            "3": "R",
+            "4": "R"
+          }
+        }
+      ]
+    }
+  ],
+  "reaction_arrows": [
+    {
+      "from": "A",
+      "to": "B",
+      "kind": "single",
+      "summary": true
+    }
+  ]
+}

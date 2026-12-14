@@ -55,6 +55,11 @@ def prepare_species(sp, raw):
         for atom in (a, c):
             if atom['h'] and atom['map'] not in sp['show']:
                 sp['show'].append(atom['map'])
+    # A displayed delocalized double does not change the valence of the input graph.
+    for pair, style in sp['bond_style'].items():
+        if style == '1.5':
+            for mp in pair:
+                atoms[maps[mp]]['preserve_h'] = True
     # RDKit's radical assignment handles charge, aromaticity and expanded main-group valence.
     from rdkit import Chem, rdBase
     pars = Chem.SmilesParserParams()

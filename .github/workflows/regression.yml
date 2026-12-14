@@ -41,6 +41,8 @@ jobs:
         run: python skills/reaction-draw/scripts/draw_figure.py --check-env
       - name: Draw the templates and test inputs
         run: python tests/run_regression.py -j 4 --layout --out regression-out
+      - name: Check initial layouts and exports of the representation examples
+        run: python tests/run_regression.py -j 4 --examples --out regression-out/examples
       - name: Keep the drawings and logs of a failed run
         if: failure()
         uses: actions/upload-artifact@v7
@@ -83,6 +85,8 @@ jobs:
         run: .venv\Scripts\python skills/reaction-draw/scripts/draw_figure.py --check-env
       - name: Draw the templates and test inputs
         run: .venv\Scripts\python tests/run_regression.py -j 4 --layout --out regression-out
+      - name: Check initial layouts and exports of the representation examples
+        run: .venv\Scripts\python tests/run_regression.py -j 4 --examples --out regression-out/examples
       - name: Keep the drawings and logs of a failed run
         if: failure()
         uses: actions/upload-artifact@v7

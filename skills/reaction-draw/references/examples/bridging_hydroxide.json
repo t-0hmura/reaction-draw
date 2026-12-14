@@ -1,0 +1,16 @@
+{
+  "name": "bridging_hydroxide",
+  "format": 2,
+  "panels": [
+    {
+      "id": "A",
+      "species": [
+        {
+          "id": "m",
+          "smiles": "[Zn+2:1][OH-:2][Zn+2:3]"
+        }
+      ]
+    }
+  ],
+  "source": "Hydroxide bridging two zinc ions."
+}

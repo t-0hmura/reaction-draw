@@ -1,0 +1,26 @@
+{
+  "format": 2,
+  "name": "partial_charges",
+  "source": "Polarization of HOBr. The partial charges refer to O and Br, respectively.",
+  "panels": [
+    {
+      "id": "A",
+      "species": [
+        {
+          "id": "sub",
+          "smiles": "[OH:1][Br:2]"
+        }
+      ],
+      "texts": [
+        {
+          "near": "sub:1",
+          "text": "δ^{-}"
+        },
+        {
+          "near": "sub:2",
+          "text": "δ^{+}"
+        }
+      ]
+    }
+  ]
+}

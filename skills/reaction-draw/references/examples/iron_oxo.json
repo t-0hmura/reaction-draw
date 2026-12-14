@@ -1,0 +1,19 @@
+{
+  "name": "iron_oxo",
+  "format": 2,
+  "panels": [
+    {
+      "id": "A",
+      "species": [
+        {
+          "id": "m",
+          "smiles": "[Fe:1]=[O:2]",
+          "oxidation": {
+            "1": 4
+          }
+        }
+      ]
+    }
+  ],
+  "source": "Terminal oxo ligand on iron(IV)."
+}

@@ -10,6 +10,9 @@ RULES = {
     'LETTER_CLEAR_PT': 5.0,          # a circle, and a written H, keeps this much from another atom's letters and bonds
     'CIRCLE_OWN_OVERLAP_PT': 0.5,    # a circle may reach this far into its own letter's glyph box
     'CHARGE_OPEN_DEG': 25,           # a charge sits this far or more from the direction of each of its atom's bonds
+    # Number ownership is measured from the ink of the atom symbol.
+    'NUMBER_OWN_MARGIN_PT': 1.5,
+    'NUMBER_LETTER_CLEAR_PT': 3.0,
     # molecules
     'SPECIES_GAP_BONDS': 0.5,        # white kept between two molecules (species_gap)
     # curved arrows

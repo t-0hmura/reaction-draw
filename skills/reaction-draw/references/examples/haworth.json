@@ -1,0 +1,34 @@
+{
+  "format": 2,
+  "name": "haworth",
+  "source": "Haworth view of a cyclic hemiacetal with the hydroxy substituent below the ring.",
+  "panels": [
+    {
+      "id": "A",
+      "species": [
+        {
+          "id": "sub",
+          "smiles": "[CH:1]1([OH:7])[CH2:2][CH2:3][CH2:4][CH2:5][O:6]1",
+          "conformation": {
+            "kind": "haworth",
+            "atoms": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ],
+            "up": [],
+            "down": [
+              7
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "expected_stereo": {
+    "sub:1": "unspecified"
+  }
+}

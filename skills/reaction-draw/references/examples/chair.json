@@ -1,0 +1,33 @@
+{
+  "name": "chair",
+  "format": 2,
+  "panels": [
+    {
+      "id": "A",
+      "species": [
+        {
+          "id": "sub",
+          "smiles": "[CH:1]1([OH:7])[CH2:2][O:3][CH2:4][CH2:5][CH2:6]1",
+          "conformation": {
+            "kind": "chair",
+            "atoms": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ],
+            "up": [
+              7
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "source": "Six-membered ether ring in a chair projection, with a hydroxy substituent above the ring.",
+  "expected_stereo": {
+    "sub:1": "unspecified"
+  }
+}

@@ -11,3 +11,11 @@ Copy the closest template file and adapt the chemistry to match the paper's figu
 - [hbond_active_site.json](hbond_active_site.json): Ketone alpha-deprotonation and reprotonation with a Glu64 general base, Gly42 backbone N–H and Lys91 side-chain `hbonds`, and a retained *S* stereocenter checked by `expected_stereo`. Replace the substrate and residue labels to match the paper. [Preview](hbond_active_site.png)
 - [radical_homolysis.json](radical_homolysis.json): Chlorine homolysis and recombination, with paired bond-source fishhooks and arrows from unpaired-electron dots into a forming-bond gap. [Preview](radical_homolysis.png)
 - [metal_substitution.json](metal_substitution.json): Neutral-ligand exchange at linear silver(I), with plain coordination bonds, retained ammine/aqua H counts, and electron-pair arrows. [Preview](metal_substitution.png)
+
+## Cofactor examples
+
+Start with [common cofactor fragments](cofactor_fragments.json) or a mapped example below. Replace each abbreviated group that participates in the reaction with its explicit atoms. Check charges, protonation and oxidation states against the source.
+
+- [ThDP ylide](../references/examples/thdp_ylide.json), [flavin](../references/examples/flavin.json) and [prenylated flavin](../references/examples/prenylated_flavin.json)
+- [Nickel pincer](../references/examples/nickel_pincer.json), [cobalamin and an iron–sulfur cluster](../references/examples/cobalamin_cluster.json), [heme-bound epoxide](../references/examples/heme_epoxide.json) and [molybdenum dithiolene](../references/examples/molybdenum_dithiolene.json)
+- [Bridging hydroxide](../references/examples/bridging_hydroxide.json), [bridging phosphate](../references/examples/bridging_phosphate.json) and [cyclen complex](../references/examples/cyclen.json)

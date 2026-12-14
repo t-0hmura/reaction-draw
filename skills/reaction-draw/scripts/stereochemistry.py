@@ -110,6 +110,42 @@ def potential_centers(sid, smiles, relaxed=False, names=None):
 _AROMATIC = {}
 
 
+def alkene_views(smiles):
+    """Potential acyclic alkene stereo, ignoring map IDs when comparing substituents."""
+    if '=' not in smiles:
+        return
+    Chem, _ = _rdkit()
+    from rdkit import rdBase
+    with rdBase.BlockLogs():
+        mol = Chem.MolFromSmiles(smiles)
+    if mol is None:
+        return  # e.g. a relaxed transition-metal valence
+    maps = [a.GetAtomMapNum() for a in mol.GetAtoms()]
+    for atom in mol.GetAtoms():
+        atom.SetAtomMapNum(0)
+    for site in Chem.FindPotentialStereo(mol):
+        if site.type != Chem.StereoType.Bond_Double:
+            continue
+        bond = mol.GetBondWithIdx(site.centeredOn)
+        ends = bond.GetBeginAtom(), bond.GetEndAtom()
+        if not bond.IsInRing() and all(a.GetAtomicNum() == 6 for a in ends):
+            pair = tuple(sorted(maps[a.GetIdx()] for a in ends))
+            if site.specified != Chem.StereoSpecified.Specified:
+                yield pair, (), None
+                continue
+            # Compare the same substituent on each end, even if the next
+            # panel writes the SMILES in the opposite direction.
+            sides = list(site.controllingAtoms)
+            parity = site.descriptor == Chem.StereoDescriptor.Bond_Trans
+            neighbors = []
+            for i, atom in enumerate(ends):
+                ligands = [maps[k] for k in sides[2*i:2*i+2] if k < len(maps)]
+                if len(ligands) == 2 and ligands[0] > ligands[1]:
+                    parity = not parity
+                neighbors.append((maps[atom.GetIdx()], tuple(sorted(ligands))))
+            yield pair, tuple(sorted(neighbors)), parity
+
+
 def aromatic_pairs(smiles):
     """Aromatic bonds of a SMILES as {frozenset(('map', 'map'))}; a Kekule form and its aromatic ring give the same set."""
     if smiles not in _AROMATIC:

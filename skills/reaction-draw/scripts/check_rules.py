@@ -53,8 +53,8 @@ CIRCLE_OWN_OVERLAP_PT = RULES['CIRCLE_OWN_OVERLAP_PT'] # a circle may reach this
                                # empty for round letters such as O); deeper, it covers the letter
 NUMBER_CLEAR_PT = 1.2          # an atom number keeps this much white from bonds, arrows, circles and other texts (glyph ink
                                # to ink, measured exactly here; place numbers with a little more room)
-NUMBER_OWN_MARGIN_PT = 1.5     # the nearest other atom / number / circle is at least this much farther than the own atom
-NUMBER_LETTER_CLEAR_PT = 3.0   # no other atom's letters, nor the H written with its own, closer than this to a number (not between two labels)
+NUMBER_OWN_MARGIN_PT = RULES['NUMBER_OWN_MARGIN_PT']     # the nearest other atom / number / circle is at least this much farther than the own atom
+NUMBER_LETTER_CLEAR_PT = RULES['NUMBER_LETTER_CLEAR_PT']   # no other atom's letters, nor the H written with its own, closer than this to a number (not between two labels)
 SIZE_TOL_PT = 0.05
 ARC_RATIO_MAX = RULES['ARC_RATIO_MAX'] # a curved arrow's length / the distance between its ends (half circle 1.57; 220 degrees 2.0)
 ARC_RATIO_MIN = 1.06   # a curved arrow at least this long for the distance between its ends (an arc bulging 0.15 of it)
@@ -547,6 +547,8 @@ class Figure(object):
         sc = self._scene
         circles = [(c['ref'], c['center'], (c['outer_d'] or 7.4) / 2.0) for c in self.report['charges'] if c['kind'] == 'circle' and c['center']]
         segs = [((b['a'], b['b']), self.xy(b['a']), self.xy(b['b'])) for b in self.bonds if b['a'] in self.atoms and b['b'] in self.atoms]
+        companions = {(b['a'], b['b']) for b in self.bonds if b.get('style') == '1.5'}
+        spacing = self.bond_pt * float(self.style['double_spacing'])
         hsegs = [(h, self.xy(h[0]), self.xy(h[1])) for h in self.hbonds if h[0] in self.atoms and h[1] in self.atoms]
         ink = sc['bonds'] + sc['marks']
         centers = [(sum(p[0] for p in s.pts) / len(s.pts), sum(p[1] for p in s.pts) / len(s.pts)) for s in ink]
@@ -572,6 +574,12 @@ class Figure(object):
             best = None
             for key, p, q in (segs[i] for i in bond_rows):
                 d = co.dist_pt_seg(cx, cy, p[0], p[1], q[0], q[1])
+                # The inner stroke at a shared corner can be closer to a different axis.
+                # Match its full projected width and offset, never just the centroid.
+                if key in companions and p != q and abs(d - spacing) < .25:
+                    lo, hi, off, width, _ = _axis_rows(p, q, [s])[0]
+                    if lo >= -.01 and hi <= math.dist(p, q) + .01 and width <= float(self.style['line_width_pt']) + .2:
+                        d = min(d, abs(abs(off) - spacing))
                 if d < 0.3 * self.bond_pt and (best is None or d < best[0]):
                     best = (d, ('bond', key))
             for key, p, q in (hsegs[i] for i in hbond_rows):
@@ -1107,6 +1115,10 @@ def det_graph(f):
     if not rl['present']:
         return ['reload.json is missing: the saved file was not read back']
     out = []
+    for panel in f.resolved['panels']:
+        for projection in panel.get('projections', []):
+            import projections
+            out.extend(projections.check(projection, rl))
     want, have = set(f.atoms), set(rl['atoms'])
     if want - have:
         out.append('atoms missing after reload: %s' % sorted(want - have)[:12])
@@ -1241,7 +1253,9 @@ def det_labels_drawn(f):
             out.append('%s: carbon %r is not shown in the saved file (Octet hides carbon symbols unless shown)' % (ref, a['label']))
         # the letters as drawn, left to right (charge signs and radical dots aside): the label as written, or a formula
         # backwards (CO2 as O2C); an atom numbered with its element (O3) draws its symbol, the number being a caption
-        pieces = sorted((p for p in f.report['pieces'].get(ref, []) if not LABEL_MARK.match(p['text'])), key=lambda p: p['box'][0])
+        pieces = sorted((p for p in f.report['pieces'].get(ref, [])
+                         if not LABEL_MARK.match(p['text']) or (p['text'] == '-' and '-' in a['label'])),
+                        key=lambda p: p['box'][0])
         if not pieces or any(p['box'] is None for p in pieces):
             continue
         drawn = ''.join(p['text'] for p in pieces).replace("'", '\u2032')
@@ -1975,7 +1989,7 @@ def det_number_place(f, rows=None):
                      if sym is not None and p['box'] != sym and re.fullmatch(r'H|\d+', p['text'])] or [99.0])
         if rows is not None:
             rows.append({'number': n['text'], 'ref': ref, 'own_gap_pt': round(own, 2), 'nearest_other': ow,
-                         'nearest_other_gap_pt': round(og, 2), 'margin_pt': round(margin, 2), 'other_letters_pt': round(letters, 2),
+                         'nearest_other_gap_pt': round(og, 2), 'margin_pt': margin, 'other_letters_pt': round(letters, 2),
                          'own_h_pt': round(own_h, 2), 'symbol_side': side_ok})
         if not side_ok:
             out.append('number %r of %s is past its symbol, on the side of its hydrogens (%r)' % (n['text'], ref, f.atoms[ref]['label']))
@@ -3092,6 +3106,50 @@ def _step_bonds(f, pid):
     return panel, atoms, bonds, coord, aromatic, ts
 
 
+def step_questions(f):
+    """Ask about changes in the displayed inventory. A species may enter or leave intentionally."""
+    steps = [r for r in f.resolved.get('reaction_arrows', [])
+             if not r.get('summary') and r['kind'] not in ('retro', 'stoich')]
+    info = {pid: _step_bonds(f, pid) for pid in {r[k] for r in steps for k in ('from', 'to')}}
+    views = collections.defaultdict(dict)
+    for sid, smiles in f.resolved.get('stereo_sources', {}).items():
+        pid = sid.split('.')[0]
+        if pid not in info or info[pid][-1]:
+            continue
+        for (a, b), neighbors, parity in stereo.alkene_views(smiles):
+            if parity is None:
+                yield ('INPUT WARNING: %s:%s=%s: Is E/Z specified in the source? '
+                       'If so, encode it with directional bonds in the SMILES.' % (sid, a, b))
+            else:
+                views[pid][a, b, neighbors] = parity
+    for step in steps:
+        start, end = step['from'], step['to']
+        if info[start][-1] or info[end][-1]:
+            continue
+        left, right = (info[p][0]['state'] for p in (start, end))
+        if not left or not right or left.keys().isdisjoint(right):
+            continue
+        def inventory(state):
+            return {m: el for m, (_, _, el, kind) in state.items() if kind == 'atom' and el != 'H'}
+        a, b = inventory(left), inventory(right)
+        changed = sorted(m for m in a.keys() | b.keys() if a.get(m) != b.get(m))
+        prompt = 'INPUT WARNING: panel %s -> %s: ' % (start, end)
+        for key in sorted(views[start].keys() & views[end].keys()):
+            if views[start][key] != views[end][key]:
+                yield prompt + 'Is the change in geometry at %s=%s intentional?' % key[:2]
+        if changed:
+            refs = ', '.join((a.get(m) or b[m]) + ':' + m for m in changed[:4])
+            yield prompt + 'heavy atoms differ (%s%s). Are species entering or leaving this step?' % (
+                refs, ', …' if len(changed) > 4 else '')
+        elif all(x[3] == 'atom' for s in (left, right) for x in s.values()):
+            def totals(state):
+                return (sum(x[0] for x in state.values()), sum((x[1] or 0) + (x[2] == 'H') for x in state.values()))
+            before, after = totals(left), totals(right)
+            diffs = ['%s %d to %d' % (name, x, y) for name, x, y in zip(('charge', 'H count'), before, after) if x != y]
+            if diffs:
+                yield prompt + ', '.join(diffs) + '. Is a proton, electron or reagent missing?'
+
+
 def det_arrows_steps(f):
     """A bond that forms, breaks or changes order between two panels joined by a reaction arrow needs a curved
     arrow in the first panel: a breaking bond is the source of an arrow that ends at one of its atoms (or at a
@@ -3569,6 +3627,12 @@ def species_ink(f):
     """Group the visible marks used to measure and plan intermolecular spacing."""
     groups = collections.defaultdict(list)
     group = {ref: _gap_group(a, f.nbrs) for ref, a in f.atoms.items()}
+    # The metal and its haptic ligand are one connected complex. The centroid
+    # is a bond endpoint, never a free molecule. Keep all third-party checks.
+    for panel in f.resolved['panels']:
+        for eta in panel.get('eta', []):
+            attached = {group[r] for r in [eta['center'], *eta['atoms']]}
+            group = {r: group[eta['metal']] if g in attached else g for r, g in group.items()}
     def add(ref, shape):
         if ref in f.atoms:
             groups[group[ref]].append((ref, shape))

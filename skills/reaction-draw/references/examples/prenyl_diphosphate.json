@@ -1,0 +1,19 @@
+{
+  "format": 2,
+  "name": "prenyl_diphosphate",
+  "source": "Flavin prenyl donor. OPP includes the ester oxygen.",
+  "panels": [
+    {
+      "id": "A",
+      "species": [
+        {
+          "id": "sub",
+          "smiles": "[*:1][CH2:2][CH:3]=[C:4]([CH3:5])[CH3:6]",
+          "abbrev": {
+            "1": "OPP"
+          }
+        }
+      ]
+    }
+  ]
+}

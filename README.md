@@ -1,4 +1,4 @@
-# `reaction-draw` skill v2.0.0
+# `reaction-draw` skill v2.1.0
 
 [![License](https://img.shields.io/github/license/t-0hmura/reaction-draw)](LICENSE) [![Release](https://img.shields.io/github/v/release/t-0hmura/reaction-draw)](https://github.com/t-0hmura/reaction-draw/releases/latest)
 
@@ -30,7 +30,9 @@ It can handle organic reactions, enzyme mechanisms with residue labels, metal co
 
 ## Installation
 
-Ask your AI agent to "install the skill from https://github.com/t-0hmura/reaction-draw". You can install it in one of the ways in [this document](docs/install.md) that fits your environment.
+Ask your AI agent to follow the [installation guide](docs/install.md).
+
+> Install the skill from https://github.com/t-0hmura/reaction-draw, set up its Python environment, check the dependencies, and draw the sample figure.
 
 
 ## Usage

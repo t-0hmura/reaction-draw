@@ -1,0 +1,26 @@
+{
+  "format": 2,
+  "name": "peptide_labels",
+  "source": "Peptide end labels with a rate constant.",
+  "panels": [
+    {
+      "id": "A",
+      "species": [
+        {
+          "id": "m",
+          "smiles": "[*:1][CH2:2][CH2:3][*:4]",
+          "abbrev": {
+            "1": "Abz",
+            "4": "Dnp"
+          }
+        }
+      ],
+      "texts": [
+        {
+          "near": "m:1",
+          "text": "k_{cat}"
+        }
+      ]
+    }
+  ]
+}

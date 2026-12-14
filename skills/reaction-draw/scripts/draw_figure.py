@@ -126,7 +126,16 @@ def _run_locked(spec_path, out, png_width=None, octet_dir=None, node_modules=Non
             work = Path(tmp)
             (work / '.owner').write_bytes(work.name.encode())
             messages = []
-            code, report = _run(spec_path, work, png_width, octet_dir, node_modules, browser_cmd, draw, messages.append, dpi)
+            announced = set()
+            def stage(line):
+                # Advisory input messages must reach the caller before the browser starts.
+                if line.startswith('INPUT WARNING:'):
+                    if line not in announced:
+                        announced.add(line)
+                        log(line)
+                else:
+                    messages.append(line)
+            code, report = _run(spec_path, work, png_width, octet_dir, node_modules, browser_cmd, draw, stage, dpi)
             if code == 2 or not (work / 'figure.svg').is_file():
                 for line in messages:
                     log(line)
@@ -189,13 +198,63 @@ def _publish(out):
     ready.rmdir()
 
 
-def _failed(out, what, message, notes, times, log, stereo_lines=()):
+def _input_warnings(spec):
+    """Ask about explicit carbon labels once per figure, independently of layout checks."""
+    affected = []
+    show_lists = set()
+    explicit_c = False
+    maps = set()
+    for panel in spec['panels']:
+        for raw in panel['raw']['species']:
+            # Look at the request, before radicals or layout add symbols to show.
+            shown = set(raw.get('show') or ())
+            shown.update(int(m) for m, label in (raw.get('label') or {}).items() if label == 'C')
+            if not shown:
+                continue
+            sid = panel['id'] + '.' + raw['id']
+            atoms = spec['species_by_id'][sid]['graph']['atoms']
+            carbons = {a['map'] for a in atoms if a['symbol'] == 'C'}
+            # A lone carbon or an isolated C–C bond has no skeletal chain to simplify.
+            if len(carbons) > 1 and len(atoms) > 2 and carbons <= shown:
+                affected.append(sid)
+                maps.update(carbons)
+                if raw.get('show'):
+                    show_lists.add(tuple(raw['show']))
+                explicit_c |= any(label == 'C' for label in (raw.get('label') or {}).values())
+    if not affected:
+        return
+
+    remove = []
+    if show_lists:
+        show = next(iter(show_lists))
+        if len(show_lists) == 1 and set(show) <= maps:
+            preview = show if len(show) < 5 else (*show[:2], '…', show[-1])
+            remove.append('"show": [%s]' % ','.join(map(str, preview)))
+        else:
+            remove.append('the carbon maps from "show"')
+    if explicit_c:
+        remove.append('the "C" entries from "label"')
+    if any(sid in affected and m in maps for sid, m in spec['number_of']):
+        number_hint = 'keep the existing top-level "numbers" unchanged'
+        sample = [(k, v) for k, v in spec['numbers'].items() if k.isdigit() and int(k) in maps][:2]
+        if sample:
+            number_hint += ' (including %s)' % json.dumps(dict(sample), separators=(', ', ':'))[1:-1]
+    else:
+        example = {str(m): str(i) for i, m in enumerate(sorted(maps)[:2], 1)}
+        number_hint = ('add the source numbering to top-level "numbers" (example: "numbers": %s)' %
+                       json.dumps(example, separators=(', ', ':')))
+    yield ('INPUT WARNING: %s: Did you mean to show the C symbol at every carbon? '
+           'For a numbered skeleton, remove %s and %s. Check the structure against the source.' %
+           (', '.join(affected), ' and '.join(remove), number_hint))
+
+
+def _failed(out, what, message, notes, times, log, input_lines=()):
     """A run that stopped before its checks: the state says where and why; returns its lines."""
     if what == 'input error':
-        lines = list(stereo_lines) + ['input error: ' + problem for problem in message]
+        lines = list(input_lines) + ['input error: ' + problem for problem in message]
     else:
         lines = ['%s: %s' % (what, message)] + ['note: %s' % n for n in notes]
-        lines.extend(stereo_lines)
+        lines.extend(input_lines)
     if times:
         lines.append('stages (s): ' + ', '.join('%s %.1f' % (k, v) for k, v in times.items()))
     lines.append('RESULT: FAILED (%s)' % what)
@@ -837,7 +896,8 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
     # Moving a label to make room for a number can create a collision at
     # the original bond length. Score the joint move before changing the
     # molecular layout, while both original positions are still available.
-    joint = _number_spacing_jobs(cur_fig, cur) or _number_owner_jobs(cur_fig, cur)
+    joint = _in_turn([iter(_number_spacing_jobs(cur_fig, cur)), iter(_number_owner_jobs(cur_fig, cur))],
+                     SECOND_SIZE, notes)
     if joint and search.left:
         cur_fig, cur, cur_job, added = search.improve(joint, cur_fig, cur, cur_job, 'number placement with label spacing')
         cur_notes += added
@@ -1599,7 +1659,9 @@ def _room_round(search, cur_fig, cur, cur_job):
         return tuple(sorted((tuple(sorted(c[:2])), c[3]) for c in choice))
     while search.left > 0:
         crowd = _crowded(cur_fig)
-        if not crowd:
+        # When all checks already pass, a shortfall below the precision
+        # of a reported clearance is not a reason to redraw the figure.
+        if not crowd or (cur['ok'] and round(sum(ROOM_PT - g for g, _, _ in crowd), 2) == 0):
             break
         was, options = _spacing_options(cur_fig, cur, crowd, {frozenset(g[:2]) for g in grown})
         need = _room_need(cur_fig, was)
@@ -1802,46 +1864,81 @@ def _verdict(result):
             'signals': list(result.get('signals', []))}
 
 
+def _preflight(spec_path):
+    spec = specutil.prepare(spec_path)
+    graph = specutil.input_graph(spec)
+    fig = check_rules.Figure(graph, {}, {}, None)
+    result = check_rules.run_checks(fig, input_only=True)
+    lines = list(_input_warnings(spec))
+    for name in result['applicable']:
+        for message in result['checks'][name]['warnings']:
+            lines.append('INPUT WARNING: %s: %s. Check this step against the source.' % (name, message))
+    lines.extend(check_rules.step_questions(fig))
+    if 'stereo' in fig.features:
+        data, _ = specutil._read_json(spec_path)
+        lines.extend(stereo.report(spec['input_sources'], data))
+    return spec, result, lines
+
+
+def check_input(path, log=print):
+    """Check the chemistry without calculating a layout, opening a browser or writing any files."""
+    try:
+        _, result, lines = _preflight(path)
+    except specutil.SpecError as exc:
+        for problem in exc.problems:
+            log('input error: ' + problem)
+        return 2
+    for line in lines:
+        log(line)
+    if not result['ok']:
+        for line in check_rules.summary_lines(result):
+            if line.lstrip().startswith('FIX '):
+                log(line)
+        log(INPUT_NEXT)
+        return 1
+    return 0
+
+
 def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, browser_cmd=None,
         draw=None, log=print, dpi=None):
     """The whole pipeline; returns (exit status, summary dict).  draw: the backend function (default octet_draw.draw)."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     times = {}
-    stereo_lines = []
+    input_lines = []
     t0 = time.time()
     try:
-        spec = specutil.prepare(spec_path)
-        data, _ = specutil._read_json(spec_path)
-        resolved = specutil.resolve(spec)
-        if 'stereo' in check_rules.figure_features(resolved):
-            stereo_lines = stereo.report(spec['input_sources'], data)
+        spec, preflight, input_lines = _preflight(spec_path)
+        for line in input_lines:
+            if line.startswith('INPUT WARNING:'):
+                log(line)
+        if preflight['ok']:
+            resolved = specutil.resolve(spec)
     except specutil.SpecError as e:
         from spec_validation import inspect_spec
         try:
             data, _ = specutil._read_json(spec_path)
             _, sources = inspect_spec(data)
-            stereo_lines = stereo.report(sources, data)
+            input_lines += stereo.report(sources, data)
         except specutil.SpecError:
             pass
-        _failed(out, 'input error', e.problems, [], times, log, stereo_lines)
+        _failed(out, 'input error', e.problems, [], times, log, input_lines)
         return 2, {'error': str(e)}
     except Exception as e:                      # layout errors (e.g. RDKit missing) are reported, not raised
-        _failed(out, 'layout error', '%s: %s' % (type(e).__name__, e), [], times, log, stereo_lines)
+        _failed(out, 'layout error', '%s: %s' % (type(e).__name__, e), [], times, log, input_lines)
         return 2, {'error': str(e)}
-    _write_state(out, resolved=resolved)
     times['resolve'] = time.time() - t0
-    notes = list(resolved.get('notes', []))     # kept in the state's summary with the result
     retry_counts = {'first_layout': {'draws': 0}}
-    preflight = check_rules.run_checks(check_rules.Figure(resolved, {}, {}, None), input_only=True)
     if not preflight['ok']:
         times['total'] = time.time() - t0
-        lines = check_rules.summary_lines(preflight) + stereo_lines + ['RESULT: CHECKS FAILED', INPUT_NEXT]
+        lines = check_rules.summary_lines(preflight) + input_lines + ['RESULT: CHECKS FAILED', INPUT_NEXT]
         _write_state(out, checks={'result': preflight, 'times_s': times,
                                  'retry_counts': retry_counts}, summary=lines)
         for line in lines:
             log(line)
         return 1, {'ok': False, 'times_s': times, 'failed': preflight['failed']}
+    notes = list(resolved.get('notes', []))
+    _write_state(out, resolved=resolved)
     t1 = time.time()
     native_backend = draw is None
     _progress('first drawing')
@@ -1861,7 +1958,7 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
         # the native backend's first drawing makes its PNGs only once first_layout keeps it
         draw(resolved, out, **dict(draw_args, **({'pngs': False} if native_backend else {})))
     except Exception as e:
-        _failed(out, 'drawing failed', '%s: %s' % (type(e).__name__, e), notes, times, log, stereo_lines)
+        _failed(out, 'drawing failed', '%s: %s' % (type(e).__name__, e), notes, times, log, input_lines)
         return 2, {'error': str(e), 'times_s': times}
     times['draw'] = time.time() - t1
     t2 = time.time()
@@ -1877,14 +1974,14 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
             notes.extend(laid)
         selected = retry_counts['first_layout'].pop('selected', None) or _verdict(result)
     except check_rules.InputError as e:
-        _failed(out, 'checks could not run', str(e), notes, times, log, stereo_lines)
+        _failed(out, 'checks could not run', str(e), notes, times, log, input_lines)
         return 2, {'error': str(e), 'times_s': times}
     times['check'] = time.time() - t2
     times['total'] = time.time() - t0
     backend_times = fig.report.get('timings_s') or {}
     ok = result['ok']
     lines = check_rules.summary_lines(result, layout_actions=bool(os.environ.get(VERSION_ENV)))
-    lines.extend(stereo_lines)
+    lines.extend(input_lines)
     lines.append('stages (s): ' + ', '.join('%s %.1f' % (k, v) for k, v in times.items()))
     if backend_times:
         lines.append('backend (s): ' + ', '.join('%s %.1f' % (k, float(v)) for k, v in backend_times.items()
@@ -1913,7 +2010,7 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
                              'initial_drawing': initial, 'first_drawing': selected},
                  summary=lines + audit)
     for line in lines + audit:                       # the audit items are the agent's next step
-        if not line.startswith('WARNING:'):          # a warning asks nothing of the agent
+        if not line.startswith('WARNING:'):          # layout warnings stay in the saved summary
             log(line)
     return (0 if ok else 1), {'ok': ok, 'times_s': times, 'failed': result['failed']}
 
@@ -2002,6 +2099,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=(__doc__ or '').split('\n\n')[0])
     ap.add_argument('spec', type=Path, nargs='*', metavar='INPUT.json', help='one input, or several versions of it to draw at once')
     ap.add_argument('--out', type=Path, help='output directory (full run only)')
+    ap.add_argument('--check-input', action='store_true', help='check one input before layout, without writing files')
     ap.add_argument('--check-env', action='store_true', help='probe Python, RDKit, browser and font widths; no input file needed')
     ap.add_argument('--dpi', type=float, help='figure.png resolution at the true size (default: the input\'s drawing.dpi, else 600)')
     ap.add_argument('--png-width', type=int, help='figure.png width in px instead of --dpi')
@@ -2009,7 +2107,7 @@ def main(argv=None):
                                     'default: the prebuilt page in octet/dist)')
     ap.add_argument('--node-modules', help='node_modules holding esbuild, with --octet')
     ap.add_argument('--browser-cmd', help='command that runs the browser part elsewhere, e.g. "ssh HOST /path/to/python"')
-    ap.add_argument('--quiet', action='store_true', help='print the result, stereo notes and audit')
+    ap.add_argument('--quiet', action='store_true', help='print the result, input warnings, stereo notes and audit')
     ap.add_argument('--versions', action='store_true', help='draw several versions of the input at once (only when the user asks for a layout revision or several versions)')
     args = ap.parse_args(argv)
 
@@ -2017,6 +2115,10 @@ def main(argv=None):
         print('progress: stopped by a signal; DIR/.state.json has no final summary, so its figure files are not checked', file=sys.stderr, flush=True)
         sys.exit(143)                              # unwinds the scratch folders and the browser job
     signal.signal(signal.SIGTERM, interrupted)
+    if args.check_input:
+        if len(args.spec) != 1 or args.check_env or args.versions or args.out:
+            ap.error('--check-input requires just one input and no output directory')
+        return check_input(args.spec[0])
     if args.check_env:
         return check_environment(args.browser_cmd, args.octet, args.node_modules)
     if not args.spec:
@@ -2026,7 +2128,7 @@ def main(argv=None):
 
     def log(line):
         if (line.lstrip().startswith(('RESULT', 'FIX ', 'STEREO', 'AUDIT', '- [ ]', 'NEXT:', 'WARNING:',
-                                     'input error', 'layout error',
+                                     'INPUT WARNING:', 'input error', 'layout error',
                                      'drawing failed', 'checks could not'))
                 and (not args.quiet or not line.lstrip().startswith('FIX '))):
             print(line, flush=True)

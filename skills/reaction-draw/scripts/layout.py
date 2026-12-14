@@ -2251,7 +2251,7 @@ class Layout(object):
             self.notes.append('%s: IUPAC geometry adjusted %d hand coordinates (at most %.3f bonds)' % (sid, len(changed), max(changed)))
         xy = {mol.map[i]: p for i, p in positioned.items()}
         xy = self.head_facing(sid, xy)
-        if len(sp['xy']) >= 2 and not sp.get('geometry'):
+        if len(sp['xy']) >= 2 and not (sp.get('geometry') or sp.get('projection') or sp.get('ts')):
             xy = self.own_shape_if_better(sid, xy)
             if sid in self.reshaped:            # the notes on repairs of the hand coordinates set aside go with them
                 self.notes[mark:-1] = [n for n in self.notes[mark:-1] if not n.startswith(sid + ': ')]
@@ -2442,7 +2442,7 @@ class Layout(object):
         cands = []
         for p in self.panels:
             other = '%s.%s' % (p['id'], sp['key'])
-            if other != sid and other in self.xy:
+            if other != sid and other in self.xy and not self.sp[other].get('projection'):
                 k = self.pidx[p['id']]
                 # a drawing kept turned against the panels before it (align_hand) is copied last
                 cands.append(((other in self.deviant and sp['panel'] not in self.orient_off | self.whole, 0 if k < here else 1,
@@ -2460,7 +2460,7 @@ class Layout(object):
             seen.add(prev)
             for key in self.panels[self.pidx[prev]]['species']:
                 other = '%s.%s' % (prev, key)
-                if other not in self.xy or self.sp[other].get('ts'):
+                if other not in self.xy or self.sp[other].get('ts') or self.sp[other].get('projection'):
                     continue
                 for m in mol.idx:
                     if m in self.xy[other]:
@@ -2579,7 +2579,10 @@ class Layout(object):
                 for m in todo:
                     pos[m] = shape[m]
                 break
-        if not mol.sp.get('ts') and any(abs(dist(pos[mol.map[i]], pos[mol.map[j]]) - 1.0) > 0.45 for i, j in map(tuple, mol.order)):
+        # A new partial ring closure cannot inherit distant endpoints from
+        # the open chain. Keep explicit perspective coordinates authoritative.
+        if (not mol.sp.get('ts') or not mol.sp['xy']) and any(
+                abs(dist(pos[mol.map[i]], pos[mol.map[j]]) - 1.0) > 0.45 for i, j in map(tuple, mol.order)):
             # a bond formed between atoms that were far apart (a rearrangement): draw the molecule anew and lay it over
             # the reference by the atoms whose neighbors did not change
             kept = [m for m in common if m not in reacting]
@@ -3348,6 +3351,7 @@ class Layout(object):
             self.panel_est = est
         self.snap_substituents()
         self.face_partners()
+        self.project_views()
         # The full-size number following an element (O3) cannot sit between
         # two bonds opening to the right in a cyclic transition state.
         for sid, xy in self.xy.items():
@@ -3390,6 +3394,36 @@ class Layout(object):
             self.__dict__.setdefault('settle_found', {})[pid] = choices
             self.xy.update(choices[min(rank, len(choices) - 1)][1])
         return self.arrange()
+
+    def project_views(self, panels=None):
+        """Keep the same view for every independently generated candidate."""
+        for panel in self.panels:
+            if panels is not None and panel['id'] not in panels:
+                continue
+            for key in panel['species']:
+                sid = panel['id'] + '.' + key
+                sp = self.sp[sid]
+                if sp.get('projection') or (sp.get('ts') and len(sp['xy']) >= 3):
+                    import projections
+                    self.xy[sid] = projections.place(sp, self.xy[sid])
+                if sp.get('ts') and not sp.get('projection') and '1.5' in sp['bond_style'].values():
+                    import projections
+                    self.xy[sid] = projections.reserve_ink(sp, self.xy[sid], self.style)
+            for eta in panel.get('eta', []):
+                a, *rest = eta['atoms']
+                sid, metal = a['sid'], eta['metal']
+                if len(rest) != 1 or sid == metal['sid'] or self.sp[sid]['xy'] or self.sp[sid]['rotate']:
+                    continue
+                # A two-centre ligand faces the metal broadside. Preserve all
+                # internal angles and stereo by rotating the entire ligand.
+                xy = self.xy[sid]
+                p, q = xy[a['atom']], xy[rest[0]['atom']]
+                center = tuple((x + y) / 2 for x, y in zip(p, q))
+                m = self.xy[metal['sid']][metal['atom']]
+                theta = math.atan2(q[1]-p[1], q[0]-p[0]) - math.atan2(center[1]-m[1], center[0]-m[0])
+                turn = (math.degrees(theta) % 180) - 90
+                local = {k: (x-center[0], y-center[1]) for k, (x, y) in xy.items()}
+                self.xy[sid] = {k: (x+center[0], y+center[1]) for k, (x, y) in transform(local, turn).items()}
 
     def face_partners(self):
         """An explicit H at an end of a curved arrow whose other end is on another molecule (an H a base takes) and

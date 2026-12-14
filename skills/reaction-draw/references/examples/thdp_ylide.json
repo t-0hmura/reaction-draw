@@ -1,0 +1,19 @@
+{
+  "format": 2,
+  "name": "thdp_ylide",
+  "source": "ThDP ylide. The diphosphate arm is abbreviated beyond the ester oxygen. Parent structure from https://www.ebi.ac.uk/chebi/CHEBI:9532.",
+  "panels": [
+    {
+      "id": "A",
+      "species": [
+        {
+          "id": "core",
+          "smiles": "[CH3:1][c:2]1[n:3][cH:4][c:5]([CH2:6][n+:7]2[c-:8][s:9][c:10]([CH2:11][CH2:12][O:13][*:14])[c:15]2[CH3:16])[c:17]([NH2:18])[n:19]1",
+          "abbrev": {
+            "14": "R"
+          }
+        }
+      ]
+    }
+  ]
+}

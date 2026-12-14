@@ -1,4 +1,4 @@
-# `reaction-draw` skill v2.0.0
+# `reaction-draw` skill v2.1.0
 
 [![License](https://img.shields.io/github/license/t-0hmura/reaction-draw)](LICENSE) [![Release](https://img.shields.io/github/v/release/t-0hmura/reaction-draw)](https://github.com/t-0hmura/reaction-draw/releases/latest)
 
@@ -30,7 +30,9 @@ IUPACの反応機構の描画規則と、化学描画アプリ[Octet Draw](https
 
 ## インストール方法
 
-AIエージェントに、「https://github.com/t-0hmura/reaction-draw のskillをインストールして」と指示してください。使用している環境に合わせて、[このドキュメント](docs/install.ja.md)のいずれかの方法でインストールできます。
+AIエージェントに次のように依頼してください。[導入手順](docs/install.ja.md)には OS 別のコマンドを掲載しています。
+
+> https://github.com/t-0hmura/reaction-draw の導入手順に沿って、スキルのインストール、Python 環境の構築、動作確認、見本の作図まで進めてください。
 
 
 ## 使い方

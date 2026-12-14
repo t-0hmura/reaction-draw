@@ -135,11 +135,29 @@ def check_names(tmp):
     assert rc == 0 and '(1 drawings in both)' in said, said
 
 
+def check_examples(tmp):
+    import contextlib
+    import io
+    good = {'initial': [], 'final': [], 'draws': 0}
+    retry = {'initial': ['number_place'], 'final': [], 'draws': 3}
+    rows = {n: good for n in range(20)}
+    with contextlib.redirect_stdout(io.StringIO()):
+        rows[0] = retry
+        assert rr.example_gate(rows)
+        rows[1] = dict(good, draws=1)
+        assert not rr.example_gate(rows)
+        rows[1] = dict(good, initial=None)
+        assert not rr.example_gate(rows)
+        rows[0] = dict(good, final=None)
+        assert not rr.example_gate(rows)
+        assert not rr.example_gate({})
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
-        for check in (check_measure, check_compare, check_legacy, check_names):
+        for check in (check_measure, check_compare, check_legacy, check_names, check_examples):
             check(Path(tmp) / check.__name__)
-    print('regression comparison: 4 groups')
+    print('regression comparison: 5 groups')
 
 
 if __name__ == '__main__':

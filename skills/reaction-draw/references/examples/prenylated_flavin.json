@@ -1,0 +1,19 @@
+{
+  "format": 2,
+  "name": "prenylated_flavin",
+  "source": "Prenylated flavin iminium core. R replaces the ribityl phosphate chain of https://www.rcsb.org/ligand/4LU.",
+  "panels": [
+    {
+      "id": "A",
+      "species": [
+        {
+          "id": "core",
+          "smiles": "[CH3:1][c:2]1[cH:3][c:4]2[c:24]3[c:21]([c:22]1[CH3:23])[C:18]([CH3:19])([CH3:20])[CH2:17][CH:16]=[N+:15]3[c:8]1[c:7]([nH:14][c:12](=[O:13])[nH:11][c:9]1=[O:10])[N:5]2[*:6]",
+          "abbrev": {
+            "6": "R"
+          }
+        }
+      ]
+    }
+  ]
+}

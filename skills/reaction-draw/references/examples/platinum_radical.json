@@ -1,0 +1,22 @@
+{
+  "name": "platinum_radical",
+  "format": 2,
+  "panels": [
+    {
+      "id": "A",
+      "species": [
+        {
+          "id": "m",
+          "smiles": "[Pt:1]",
+          "oxidation": {
+            "1": 1
+          },
+          "radicals": {
+            "1": 1
+          }
+        }
+      ]
+    }
+  ],
+  "source": "Platinum(I) with a localized unpaired electron."
+}

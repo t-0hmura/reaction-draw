@@ -19,14 +19,138 @@ import specutil
 import layout
 
 
-def load(data):
+def load(data, **options):
     with tempfile.TemporaryDirectory() as tmp:
         p = Path(tmp) / 'input.json'
-        p.write_text(json.dumps(dict(format=2, name='test', panels=data)), encoding='utf-8')
+        p.write_text(json.dumps(dict(format=2, name='test', panels=data, **options)), encoding='utf-8')
         return specutil.load_spec(p)
 
 
 class Inputs(unittest.TestCase):
+    def test_carbon_label_question(self):
+        mol = dict(id='sub', smiles='[CH2:1]1[CH2:2][CH2:3]1')
+        spec = load([dict(id='R', species=[dict(mol, show=[1, 2, 3])]),
+                     dict(id='TS', species=[dict(mol, show=[1, 2], label={'3': 'C'})]),
+                     dict(id='P', species=[dict(mol, show=[1])])])
+        before = copy.deepcopy(spec)
+        warning, = dr._input_warnings(spec)
+        self.assertIn('INPUT WARNING: R.sub, TS.sub:', warning)
+        self.assertIn('show the C symbol at every carbon?', warning)
+        self.assertIn('the carbon maps from "show"', warning)
+        self.assertIn('the "C" entries from "label"', warning)
+        self.assertIn('example: "numbers": {"1":"1", "2":"2"}', warning)
+        self.assertEqual(spec, before)
+
+    def test_keep_existing_skeletal_numbers(self):
+        mol = dict(id='sub', smiles='[CH3:21][CH2:22][CH3:23]', show=[21, 22, 23])
+        panels = [dict(id=p, species=[mol]) for p in ('R', 'P')]
+        numbers = {'21': '4', '22': '7'}
+        spec = load(panels, numbers=numbers)
+        warning, = dr._input_warnings(spec)
+        self.assertIn('R.sub, P.sub:', warning)
+        self.assertIn('remove "show": [21,22,23]', warning)
+        self.assertIn('keep the existing top-level "numbers" unchanged', warning)
+        self.assertIn('"21":"4", "22":"7"', warning)
+        self.assertNotIn('example:', warning)
+        del mol['show']
+        skeletal = load(panels, numbers=numbers)
+        self.assertEqual(skeletal['number_of'], spec['number_of'])
+        self.assertEqual(list(dr._input_warnings(skeletal)), [])
+
+    def test_show_warning_abbreviates_five_or_more_maps(self):
+        for size, expected in [(4, '[4,3,2,1]'), (5, '[5,4,…,1]'), (13, '[13,12,…,1]')]:
+            with self.subTest(size=size):
+                show = list(range(size, 0, -1))
+                chain = ''.join('[CH2:%d]' % m for m in range(2, size))
+                mol = dict(id='sub', smiles='[CH3:1]' + chain + '[CH3:%d]' % size, show=show)
+                spec = load([dict(id='R', species=[mol])])
+                warning, = dr._input_warnings(spec)
+                self.assertIn('remove "show": ' + expected + ' and ', warning)
+                self.assertEqual(spec['panels'][0]['raw']['species'][0]['show'], list(range(size, 0, -1)))
+
+    def test_no_question_for_automatic_or_selective_labels(self):
+        mols = [dict(id='single', smiles='[O:1]=[C:2]=[O:3]', show=[2]),
+                dict(id='pair', smiles='[CH2:4]=[CH2:5]', show=[4, 5]),
+                dict(id='chain', smiles='[CH3:6][CH2:7][CH3:8]', show=[6, 8]),
+                dict(id='rad', smiles='[CH3:9][CH:10][CH3:11]', show=[9, 11], radicals={'10': 1})]
+        spec = load([dict(id='P', species=mols)])
+        self.assertIn(10, spec['species_by_id']['P.rad']['show'])
+        self.assertEqual(list(dr._input_warnings(spec)), [])
+
+    def test_preflight_does_not_start_layout_or_browser(self):
+        data = dict(format=2, name='test', panels=[
+            dict(id='R', species=[dict(id='s', smiles='[CH3:1][CH2:2][CH3:3]', show=[1, 2, 3])])])
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(layout, 'compute', side_effect=AssertionError), \
+                mock.patch.object(dr, '_backend', side_effect=AssertionError):
+            p = Path(tmp) / 'input.json'
+            p.write_text(json.dumps(data), encoding='utf-8')
+            lines = []
+            self.assertEqual(dr.check_input(p, lines.append), 0)
+            self.assertIn('"show": [1,2,3]', lines[0])
+            self.assertEqual(list(Path(tmp).iterdir()), [p])
+            data['panels'][0]['species'][0]['smiles'] = '[CH3:1][OH:1]'
+            p.write_text(json.dumps(data), encoding='utf-8')
+            self.assertEqual(dr.check_input(p, lines.append), 2)
+
+    def test_conservation_and_alkene_questions(self):
+        def questions(left, right, **step):
+            s = load([dict(id=k, species=[dict(id='s', smiles=smiles)]) for k, smiles in
+                      [('R', left), ('P', right)]], reaction_arrows=[{'from': 'R', 'to': 'P', **step}])
+            f = dr.check_rules.Figure(specutil.input_graph(specutil.prepare(s)), {}, {}, None)
+            return list(dr.check_rules.step_questions(f))
+        self.assertIn('charge', questions('[OH2:1]', '[OH-:1]')[0])
+        self.assertIn('H count', questions('[OH2:1]', '[OH-:1]')[0])
+        self.assertFalse(questions('[OH2:1]', '[OH-:1]', summary=True))
+        self.assertIn('O:2', questions('[CH4:1]', '[CH3:1][OH:2]')[0])
+        s = '[CH3:1][CH:2]=[CH:3][CH3:4]'
+        self.assertIn('2=3', questions(s, s)[0])
+        alkene = '[CH3:1]/[CH:2]=[CH:3]/[CH3:4]'
+        self.assertFalse(questions(alkene, alkene))
+        self.assertFalse(questions(alkene, '[CH3:4]/[CH:3]=[CH:2]/[CH3:1]'))
+        self.assertIn('geometry at 2=3', questions(alkene, r'[CH3:1]/[CH:2]=[CH:3]\[CH3:4]')[0])
+        self.assertFalse(questions('[CH2:1]=[CH2:2]', '[CH2:1]=[CH2:2]'))
+
+    def test_input_electron_warning_and_missing_arrow(self):
+        template = Path(dr.__file__).resolve().parent.parent / 'templates'
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / 'reaction.json'
+            data = json.loads((template / 'radical_homolysis.json').read_bytes())
+            data['panels'][0]['arrows'].pop()
+            p.write_text(json.dumps(data), encoding='utf-8')
+            lines = []
+            dr.check_input(p, lines.append)
+            self.assertTrue(any(line.startswith('INPUT WARNING: electron_flow') for line in lines))
+            data = json.loads((template / 'proton_transfer.json').read_bytes())
+            data['panels'][0]['arrows'] = []
+            p.write_text(json.dumps(data), encoding='utf-8')
+            with mock.patch.object(layout, 'compute', side_effect=AssertionError):
+                code, _ = dr.run(p, Path(tmp) / 'check', log=lines.append)
+            self.assertEqual(code, 1)
+            self.assertTrue(any('FIX arrows_steps' in line for line in lines))
+
+    def test_projection_order_and_reload(self):
+        import projections
+        mol = dict(id='s', smiles='[CH2:1]1[CH2:2][CH2:3][CH2:4][CH2:5][CH2:6]1')
+        def ring(kind, ids, **extra):
+            return load([dict(id='R', species=[dict(mol, conformation=dict(kind=kind, atoms=ids), **extra)])])
+        for ids in ([1, 1, 3, 4, 5, 6], [1, 3, 2, 4, 5, 6], [1], [True, 2, 3, 4, 5, 6]):
+            with self.assertRaises(specutil.SpecError):
+                ring('boat', ids)
+        ids = [1, 2, 3, 4, 5, 6]
+        with self.assertRaises(specutil.SpecError):
+            ring('chair', ids, xy={'1': [2, 0]})
+        shapes = []
+        for kind in ('chair', 'boat', 'haworth'):
+            resolved = specutil.resolve(ring(kind, ids))
+            view = resolved['panels'][0]['projections'][0]
+            shapes.append(view['points'])
+            atoms = {a['ref']: a for a in resolved['panels'][0]['atoms']}
+            reload = {'atoms': atoms, 'cdxml': {'atoms': copy.deepcopy(atoms)}}
+            self.assertEqual(list(projections.check(view, reload)), [])
+            reload['cdxml']['atoms']['R.s:4']['y'] += .5
+            self.assertIn('CDXML', next(projections.check(view, reload)))
+        self.assertEqual(len({repr(s) for s in shapes}), 3)
+
     def test_cross_panel_reference(self):
         source = dict(id='P', species=[dict(id='m', smiles='[CH3:1][OH:2].[Cl-:3]')], hbonds=[['m:2', 'm:3']])
         target = dict(id='Q', species=[dict(id='b', smiles='[OH2:6]')], texts=[dict(text='ion', near='P.m:3')])

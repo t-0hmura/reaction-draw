@@ -2,7 +2,7 @@
 
 A single command converts a JSON input file into a validated figure drawn with [Octet Draw](https://github.com/SamChemMan/Octet-Draw)'s rendering code, producing `.cdxml` (for ChemDraw), SVG, PNG, and a check summary. See [`../SKILL.md`](../SKILL.md) for the full workflow.
 
-If any dependency is missing, run `python draw_figure.py --check-env` to see what to install.
+For installation or missing dependencies, follow [Environment setup](#environment-setup). Use the verified interpreter wherever a command below says `python`.
 
 ## Input format
 
@@ -62,6 +62,7 @@ Using the same `id` across panels represents **the same molecule**: non-reacting
 | `show` | `[map, ...]` carbons whose `C` symbol is explicitly shown (e.g., methyl `CH3` or the C of CO₂) |
 | `label` | `{"<map>": "text"}` overrides an atom's label; in a label of the atom's symbol and its number (`O3`, `N1′`), the number is drawn at full size after the symbol |
 | `near` | Places a species that has no curved arrows connecting it to others (e.g., an ion or water): `"species:map"` or `{"atom": "species:map", "dir": 60, "dist": 1.3}` (falls back to the nearest open spot if occupied, with a note). Omit `near` for a group that detached in the previous panel (e.g., Cl⁻ or a released product)—it automatically stays beside the atom it left |
+| `conformation` | [Ring or bond projection](../references/input-more.md#projections) with ordered atom maps |
 | `xy`, `offset`, `rotate`, `flip` | Manual placement overrides; omit on the first run (see [Hand placement](#hand-placement)) |
 | `keep_h` | List of mapped H atoms to draw explicitly, e.g., `[52]`; other non-reacting H atoms fold into their parent atom labels |
 | `bond_style` | `{"a-b": "wedge" \| "hash" \| "bold" \| "plain" \| "partial" \| "1.5" \| "coord" \| "wavy"}`, where `a` is the narrow end of a wedge or hash. `coord`: plain single coordination bond preserving ligand H counts and formal charges. `partial`: dashed single bond (TS only), or dotted via `drawing.partial_bonds`. `1.5`: solid line plus a parallel partial line on the ring/inner side |
@@ -126,6 +127,8 @@ When the user asks to move a hydrogen-bond line that crosses a label or bond, ru
 
 ## draw_figure.py
 
+Run `python scripts/draw_figure.py --check-input input.json` before drawing. It checks the chemistry and display choices without starting the layout engine or browser. Resolve errors and compare each `INPUT WARNING` with the source. Intentional omissions and explicit carbon symbols are allowed. A normal drawing runs the same checks.
+
 ```bash
 python draw_figure.py INPUT.json --out DIR
 python draw_figure.py A.json B.json C.json --out DIR --versions
@@ -143,3 +146,11 @@ Use `--versions` only when the user asks to fix the failed checks (SKILL.md step
 | `--quiet` | Suppress `FIX` lines |
 
 `DIR` contains `figure.cdxml`, `figure.svg`, `figure.png`, and `figure_small.png`.
+
+## Environment setup
+
+Run these steps from the installed skill folder containing `SKILL.md`. The [installation guide](https://github.com/t-0hmura/reaction-draw/blob/main/docs/install.md#requirements) includes commands for each operating system.
+
+1. Reuse the dedicated environment in `~/.venvs/reaction-draw`. If absent, create it with `python3.12 -m venv "$HOME/.venvs/reaction-draw"` on macOS or Linux, or `py -3.12 -m venv "$HOME\.venvs\reaction-draw"` in PowerShell. Use Python 3.9 or later.
+2. In every session, use the environment's `bin/python` or `Scripts\python.exe` for each `python` command. Run `python scripts/draw_figure.py --check-env`. Install missing packages with `python -m pip install rdkit playwright`. If neither Chrome nor Chromium is available, run `python -m playwright install chromium`. For font width errors, install Arial or Liberation Sans on the browser host.
+3. Once the check reports `ENVIRONMENT OK`, run `python scripts/draw_figure.py templates/proton_transfer.json --out DIR` with a new output directory. Confirm `RESULT: all checks pass` and nonempty PNG, SVG, and CDXML files. Report the Python path and output directory.

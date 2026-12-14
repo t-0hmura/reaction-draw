@@ -1,0 +1,33 @@
+{
+  "format": 2,
+  "name": "cyclic_nitrilium",
+  "source": "Cyclic nitrilium intermediate and the corresponding lactam.",
+  "panels": [
+    {
+      "id": "A",
+      "species": [
+        {
+          "id": "m",
+          "smiles": "[C:1]1#[N+:2][CH2:3][CH2:4][CH2:5][CH2:6][CH2:7]1"
+        }
+      ]
+    },
+    {
+      "id": "B",
+      "species": [
+        {
+          "id": "sub",
+          "smiles": "[C:1]1(=[O:8])[NH:2][CH2:3][CH2:4][CH2:5][CH2:6][CH2:7]1"
+        }
+      ]
+    }
+  ],
+  "reaction_arrows": [
+    {
+      "from": "A",
+      "to": "B",
+      "kind": "single",
+      "summary": true
+    }
+  ]
+}

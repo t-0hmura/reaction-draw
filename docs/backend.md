@@ -18,7 +18,7 @@ In `skills/reaction-draw/scripts/`:
 | `layout.py` | Automatic 2D layout of an input file (uses RDKit for stereochemistry and rings) |
 | `layout_repair.py` | Bounded layout alternatives, attempted only after a failed check |
 | `settle.py` | Final molecule placement in each panel (chosen by a single score) and alternative layouts for candidate scoring |
-| `check_rules.py` | Runs applicable checks from 58 declared detectors |
+| `check_rules.py` | Runs applicable checks from 60 declared detectors |
 | `svg_geometry.py` | SVG path parsing, glyph bounding boxes, and distance calculations for `check_rules.py` |
 | `stereochemistry.py` | CIP stereochemistry comparison between SMILES and saved coordinates/wedges |
 | `octet/` | Octet Draw backend scripts and prebuilt adapter page |

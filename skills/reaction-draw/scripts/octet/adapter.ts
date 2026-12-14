@@ -183,16 +183,24 @@ function renderPartialBonds(mol: any, f: any, measure: any, scale: number) {
     if (!rows.length) return;
     const start = Math.min(...rows.map((r) => r.lo)), end = Math.max(...rows.map((r) => r.hi));
     const line = {p, ux, uy, offset, rows, start, end};
+    // Octet can clip a short second stroke down to one mark. Extend only
+    // toward a bare vertex, leaving room at the corner for the next stroke.
+    if (rows.length === 1 && b.type === 2) {
+      const inset = Math.max(2 * f.line, 2.2 * f.spacing);
+      if (!d.label[b.atoms[0]]) line.start = Math.min(start, inset);
+      if (!d.label[b.atoms[1]]) line.end = Math.max(end, length - inset);
+    }
     lines.push(line);
     // Two inner dashed lines can end at the same corner. Leave one line width
     // between their nearest edges, accounting for the angle and the stroke width.
     if (b.type === 2) b.atoms.forEach((atom: number, i: number) => {
-      const a = i ? end : start;
+      const a = i ? line.end : line.start;
       const point: Pt = [p[0] + a * ux - offset * uy, p[1] + a * uy + offset * ux];
       const dir: Pt = i ? [-ux, -uy] : [ux, uy];
       const trim = (amount: number) => {
-        if (i) line.end = Math.min(line.end, end - amount);
-        else line.start = Math.max(line.start, start + amount);
+        const room = Math.max(0, line.end - line.start - 3 * f.line);
+        if (i) line.end = Math.min(line.end, a - Math.min(amount, room));
+        else line.start = Math.max(line.start, a + Math.min(amount, room));
       };
       const other = corners.get(atom) ?? [];
       for (const prev of other) if (dist(point, prev.point) < f.line) {
@@ -207,10 +215,13 @@ function renderPartialBonds(mol: any, f: any, measure: any, scale: number) {
     });
   });
   for (const {p, ux, uy, offset, rows, start, end} of lines) {
-    if (dashed && rows.length !== 2 && !rows.some((r) => r.lo < start || r.hi > end)) continue;
+    if (dashed && rows.length >= 3 && !rows.some((r) => r.lo < start || r.hi > end)) continue;
     // Fit at least three marks into the clipped span, keeping their gaps visible.
     const n = Math.max(3, rows.length);
-    const width = dashed ? Math.min(rows[0].hi - rows[0].lo, (end - start) / (2 * n - 1)) : f.line;
+    // A short dash must still look longer than a circular dot.
+    const span = end - start, maxWidth = (span - (n - 1) * f.line / 2) / n;
+    const width = dashed ? Math.min(rows[0].hi - rows[0].lo, maxWidth,
+      Math.max(1.5 * f.line, span / (2 * n - 1))) : f.line;
     const lo = start + width / 2, hi = end - width / 2;
     if (width <= 0 || hi < lo) continue;
     rows.forEach((r) => remove.add(r.k));
@@ -1112,7 +1123,7 @@ function logicalStraight(mol: any, rows: any[]) {
   return rows.flatMap((row, i) => {
     if (skipped.has(i)) return [];
     const group = groups.find((g: any) => g.indices[0] === i);
-    if (group?.kind === 'delocalization') return [];
+    if (group?.kind === 'delocalization' || group?.kind === 'newman') return [];
     return [{...row, kind: group?.kind ?? row.kind, segments: group ? group.indices.map((j: number) => rows[j]).filter(Boolean) : [row]}];
   });
 }
@@ -1492,8 +1503,22 @@ function placeOxidation(mol: any, ctx: Ctx, job: any) {
     const box = d.label[row.atom];
     if (!box) continue;
     const c = mol.captions[row.caption];
-    c.x = (box[2] + .07 * L) / L;
-    c.y = -(box[1] + .18 * ctx.f.size) / L;
+    const x = box[2] + .07 * L, y = box[1] + .18 * ctx.f.size;
+    const obstacles = d.label.filter((b: Box) => b && b !== box);
+    const field = new Field(pad(box, L), {polys: d.polygons, boxes: obstacles});
+    let best = Infinity, target = [x, y];
+    // Try raised positions before moving the roman numeral across the metal.
+    for (const [dx, dy] of [[0, 0], [0, -.25], [-.15, -.45], [-.35, -.55], [0, -.55]]) {
+      c.x = (x + dx * L) / L;
+      c.y = -(y + dy * L) / L;
+      const cap = placed(mol, d, ctx, []).find((v: any) => v.id === c.id);
+      if (!cap) continue;
+      const cost = Math.max(0, 2 - field.overBox(cap.box, 1)) * L + Math.hypot(dx, dy);
+      if (cost < best) { best = cost; target = [c.x * L, -c.y * L]; }
+      if (!cost) break;
+    }
+    c.x = target[0] / L;
+    c.y = -target[1] / L;
   }
 }
 // With only one fishhook, its tip still ends in the forming bond. Aim
@@ -2450,8 +2475,8 @@ function placeNumbers(mol: any, ctx: Ctx, job: any, curvedPolys: number[][][], d
   // away, 27 wished
   // the H written with its own atom at least 14 (3.5 pt): check_rules.py measures it from the number's box, about 1 px
   // nearer than the glyph ink; a redraw after a failed number check asks for more
-  const OWN_MIN = 6, OWN_WISH = 8, OWN_MARGIN = opts.ownMarginPx ?? 6.5, LETTER_MIN = 12.5, LETTER_CLEAR = 27,
-    OWN_H_MIN = opts.ownHMinPx ?? 14;
+  const OWN_MIN = 6, OWN_WISH = 8, OWN_MARGIN = opts.ownMarginPx ?? Math.max(6.5, job.rules.NUMBER_OWN_MARGIN_PT * pt), LETTER_MIN = Math.max(12.5, job.rules.NUMBER_LETTER_CLEAR_PT * pt), LETTER_CLEAR = 27,
+    OWN_H_MIN = opts.ownHMinPx ?? Math.max(14, job.rules.NUMBER_LETTER_CLEAR_PT * pt);
   const rows: any[] = [], problems: string[] = [];
   const symOf = (i: number) => {
     // the element's own letter first (the C of a CH2 centred on its atom, whose point lies under the H), then the nearest
@@ -2501,7 +2526,7 @@ function placeNumbers(mol: any, ctx: Ctx, job: any, curvedPolys: number[][][], d
     if (fixed) {
       const cx = fixed.x * L, base = fixed.y * L, cy = base - asc / 2;
       const box: Box = [cx + ink[0], base + ink[1], cx + ink[2], base + ink[3]];
-      return {cost: 0, deg: pageDeg(px[i], [cx, cy]), r: dist(px[i], [cx, cy]) / L, cx, cy, box, clear: 100, own: 0, nearestOther: 100, nearestLetter: 100, terms: {fixed: true}};
+      return {cost: 0, deg: pageDeg(px[i], [cx, cy]), r: dist(px[i], [cx, cy]) / L, cx, cy, box, clear: 100, own: 0, nearestOther: 100, nearestLetter: 100, terms: {fixed: true, measured: false}};
     }
     for (let deg = 0; deg < 360; deg += fine ? 2.5 : 5) {
     const ang = gaps.length ? Math.min(...gaps.map((g: any) => (angDiff(deg, g.mid) / 30) ** 2 + 3 * (1 - g.size / maxGap))) : 0;
@@ -2540,7 +2565,10 @@ function placeNumbers(mol: any, ctx: Ctx, job: any, curvedPolys: number[][][], d
       const side = si && si.tails.length && ((si.dir > 0 && ix > si.sym[2] - 1) || (si.dir < 0 && ix < si.sym[0] + 1)
         || (si.vdir < 0 && iy < si.sym[1] + 1) || (si.vdir > 0 && iy > si.sym[3] - 1)) ? 300 : 0;
       const ownTerm = si ? (own < OWN_MIN ? 100 + (OWN_MIN - own) * 50 : ((own - OWN_WISH) / 4) ** 2 * 0.6) : 0;
-      const cost = ang + rad + clr + lineHit + assoc + between + side + ownTerm;
+      // Infeasible seats never win by buying more whitespace elsewhere.
+      const violations = Number(nearestOther < own) + Number(ownH < job.rules.NUMBER_LETTER_CLEAR_PT * pt)
+        + Number(side > 0) + Number(clear <= 0);
+      const cost = violations * 1e5 + ang + rad + clr + lineHit + assoc + between + side + ownTerm;
       const terms = {angle: r2(ang), radius: r2(rad), clearance: r2(clr), line_box: lineHit, ownership: r2(assoc), between_labels: r2(between), symbol_side: side, own_gap: r2(ownTerm)};
       if (!best || cost < best.cost) best = {cost, deg, r, cx, cy, box, clear, own, nearestOther, nearestLetter, terms};
     }
@@ -2703,7 +2731,7 @@ function paint(mol: any, ctx: Ctx, numbered: {caption: number; atom: number}[] =
   if (![...groups.keys()].some((k) => k.startsWith('bond|'))) groups.set('bond|#000000', []);
   for (const [key, polys] of groups) { const [role, color] = key.split('|'); node('path', {d: toPath(polys), fill: color, id: id(role)}, g); }
   d.labels.forEach((l: any) => node('text', {x: l.x, y: l.y, transform: labelTurn(l), 'font-family': fontStack(l.font ?? style.labelFont), 'font-size': l.size, 'font-weight': l.bold ? 'bold' : undefined, 'font-style': l.italic ? 'italic' : undefined, fill: l.colour ?? '#000000'}, g, l.text));
-  const delocalized = new Set((mol.annotations ?? []).filter((a: any) => a.keyword === 'figure-arrow-groups').flatMap((a: any) => JSON.parse(a.content)).filter((a: any) => a.kind === 'delocalization').flatMap((a: any) => a.indices));
+  const delocalized = new Set((mol.annotations ?? []).filter((a: any) => a.keyword === 'figure-arrow-groups').flatMap((a: any) => JSON.parse(a.content)).filter((a: any) => a.kind === 'delocalization' || a.kind === 'newman').flatMap((a: any) => a.indices));
   arrows.forEach((a: any, i: number) => node('path', {d: toPath(drawnShapes(a, f, L)), fill: a.colour ?? '#000000', id: delocalized.has(i) ? id('bond') : `role-arrow-${i}`}, g));
   const caps = placed(mol, d, ctx, arrows);
   const capOf = new Map((mol.captions ?? []).map((c: any) => [c.id, c]));

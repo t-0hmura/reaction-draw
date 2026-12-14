@@ -1,0 +1,22 @@
+{
+  "format": 2,
+  "name": "heme_epoxide",
+  "source": "Epoxide oxygen bound to ferric heme. Por represents the porphyrin ligand.",
+  "panels": [
+    {
+      "id": "A",
+      "species": [
+        {
+          "id": "sub",
+          "smiles": "[*:1][Fe:2][O:3]1[CH2:4][CH2:5]1",
+          "abbrev": {
+            "1": "Por"
+          },
+          "oxidation": {
+            "2": 3
+          }
+        }
+      ]
+    }
+  ]
+}

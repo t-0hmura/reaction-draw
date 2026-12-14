@@ -1,0 +1,29 @@
+{
+  "format": 2,
+  "name": "cobalamin_cluster",
+  "source": "Methylcobalamin and iron–sulfur cluster fragments. Cbl abbreviates the corrin ligand.",
+  "panels": [
+    {
+      "id": "A",
+      "species": [
+        {
+          "id": "sub",
+          "smiles": "[*:1][Co:2][CH3:3]",
+          "abbrev": {
+            "1": "Cbl"
+          },
+          "oxidation": {
+            "2": 3
+          }
+        },
+        {
+          "id": "cluster",
+          "smiles": "[*:4]",
+          "abbrev": {
+            "4": "[4Fe-4S]"
+          }
+        }
+      ]
+    }
+  ]
+}
