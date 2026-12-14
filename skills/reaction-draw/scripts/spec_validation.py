@@ -6,7 +6,7 @@ import copy
 import math
 import re
 
-import specutil as su
+import spec_data as su
 import stereochemistry as stereo
 import iupac_features as ip
 
@@ -103,7 +103,7 @@ def inspect_spec(data):
             unknown(s, su.V2_SPECIES_KEYS, sw)
             species[sid] = s
             raw_species.append((sid, pid, key, s, sw))
-    feature_species = {}
+    feature_species, coordinated = {}, set()
     for sid, pid, key, s, sw in raw_species:
         species_start = len(errors)
         smiles = s.get('smiles')
@@ -142,7 +142,10 @@ def inspect_spec(data):
                     # A TS graph includes forming/breaking single bonds. They are not
                     # full-valence bonds; validate the remaining chemistry normally.
                     valence_mol = Chem.RWMol(mol)
-                    if is_ts or ip.coordination_edges(graph, styles):
+                    coordination = ip.coordination_edges(graph, styles)
+                    if coordination:
+                        coordinated.add(sid)
+                    if is_ts or coordination:
                         for bk, style in styles.items():
                             match = re.fullmatch(r'(\d+)[-=#~](\d+)', str(bk))
                             if style in ('partial', 'coord') and match:
@@ -150,7 +153,7 @@ def inspect_spec(data):
                                 a, b = map(int, match.groups())
                                 if a in inds and b in inds and valence_mol.GetBondBetweenAtoms(inds[a], inds[b]):
                                     valence_mol.RemoveBond(inds[a], inds[b])
-                        for edge in ip.coordination_edges(graph, styles):
+                        for edge in coordination:
                             if valence_mol.GetBondBetweenAtoms(edge['a'], edge['b']):
                                 valence_mol.RemoveBond(edge['a'], edge['b'])
                     problems = Chem.DetectChemistryProblems(valence_mol)
@@ -160,7 +163,7 @@ def inspect_spec(data):
                         bad(sw + '.smiles', '%s: %s; correct the bond orders, charge or H count' % (place, problem.Message()))
                     if not problems and len(maps) == len(atoms):
                         labels[sid] = stereo.chemical(sid, smiles, stereo.stub_names(sid, data),
-                                                      relaxed=is_ts or bool(ip.coordination_edges(graph, styles)))
+                                                      relaxed=is_ts or bool(coordination))
                         sources[sid] = smiles
         except ImportError:
             bad(sw, 'install RDKit in this Python: python -m pip install rdkit')
@@ -384,16 +387,22 @@ def inspect_spec(data):
         species_rows = p.get('species') or []
         if (len(errors) == panel_start and isinstance(species_rows, list)
                 and all(isinstance(s, dict) and '%s.%s' % (pid, s.get('id')) in feature_species for s in species_rows)):
-            # Validate panel features independently with the same normalizer;
-            # schema errors elsewhere (e.g. rows or stereo) do not hide these.
-            base = {k: p[k] for k in ('id', 'arrows', 'hbonds', 'lone_pairs') if k in p}
+            # A valid panel needs only one probe. On failure isolate each entry
+            # so that one bad bond cannot hide unrelated problems in that panel.
+            base = {k: p[k] for k in ('arrows', 'hbonds', 'lone_pairs') if k in p}
             base['id'] = pid
-            base['species'] = [feature_species['%s.%s' % (pid, s['id'])] for s in p.get('species') or []]
+            base['species'] = [feature_species['%s.%s' % (pid, s['id'])] for s in species_rows]
             def probe_panel(raw):
                 return su.load_spec_v2({'panels': [raw]})
-            attempt(lambda: probe_panel(base), pw)
-            for field in ('arrows', 'hbonds', 'eta', 'pseudobonds'):
-                for entry in seq(p.get(field) or [], pw + '.' + field):
+            entries = {field: seq(p.get(field) or [], pw + '.' + field)
+                       for field in ('arrows', 'hbonds', 'eta', 'pseudobonds')}
+            combined = dict(base, **{k: p[k] for k in ('eta', 'pseudobonds', 'polyhedron') if k in p})
+            if attempt(lambda: probe_panel(combined), pw) is not None:
+                continue
+            if combined != base:
+                attempt(lambda: probe_panel(base), pw)
+            for field, values in entries.items():
+                for entry in values:
                     attempt(lambda: probe_panel(dict(base, **{field: [entry]})), pw)
             if 'polyhedron' in p:
                 attempt(lambda: probe_panel(dict(base, polyhedron=p['polyhedron'], pseudobonds=p.get('pseudobonds', []))), pw)
@@ -551,11 +560,11 @@ def inspect_spec(data):
     for sid, _, key, s, sw in raw_species:
         if sid not in labels or sid not in sources or s.get('ts'):
             continue
-        styles = s.get('bond_style') if isinstance(s.get('bond_style'), dict) else {}
         try:
-            centers = stereo.potential_centers(sid, sources[sid], relaxed='coord' in styles.values() or '->' in sources[sid] or '<-' in sources[sid],
+            centers = stereo.potential_centers(sid, sources[sid], relaxed=sid in coordinated,
                                                names=stereo.stub_names(sid, data))
-        except (ValueError, RuntimeError):
+        except (ValueError, RuntimeError) as exc:
+            bad(sw + '.smiles', 'stereocenters could not be checked: %s' % exc)
             continue
         maps = graphs[sid][0] if sid in graphs else {}
         for ref in sorted(centers - set(labels[sid][0][0]), key=lambda r: int(r.rsplit(':', 1)[1])):

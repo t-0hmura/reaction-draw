@@ -25,7 +25,8 @@ import specutil
 
 
 def findings(result):
-    return [s for c in result['checks'].values() for s in c['findings'] if 'hbond ' in s]
+    return [s for c in result['checks'].values() for s in c['findings']
+            if (s.hbonds if isinstance(s, rules.Finding) else 'hbond ' in s)]
 
 
 def improves(before, after):
@@ -37,7 +38,12 @@ def improves(before, after):
 
 
 def _targets(lay, result, include_crossing=False):
-    text = '\n'.join(findings(result))
+    issues = findings(result)
+    pairs = {frozenset(h) for x in issues for h in getattr(x, 'hbonds', ())}
+    crossing = {x.atoms[0].rsplit(':', 1)[0] for x in issues
+                if getattr(x, 'kind', None) == 'touch' and len(x.atoms) > 2}
+    # Reports saved before a manual adjustment contain only display strings.
+    text = '\n'.join(x for x in issues if not isinstance(x, rules.Finding))
     out = []
     for p in lay.panels:
         first = p['id'] + '.' + p['species'][0]
@@ -45,8 +51,10 @@ def _targets(lay, result, include_crossing=False):
             refs = [specutil.ref_text(h['panel'], h['species'], h['atom']) for h in pair]
             # A different residue's label may cross this contact. Include that
             # residue's own contact too, so it can turn without moving substrate.
-            if (any('hbond ' + '-'.join(order) in text for order in (refs, refs[::-1]))
-                    or (include_crossing and any(end['sid'] != first and '(' + end['sid'] + ':' in text
+            if (frozenset(refs) in pairs
+                    or any('hbond ' + '-'.join(order) in text for order in (refs, refs[::-1]))
+                    or (include_crossing and any(end['sid'] != first and
+                                                 (end['sid'] in crossing or '(' + end['sid'] + ':' in text)
                                                  for end in pair))):
                 out.append((p['id'], pair))
     return out

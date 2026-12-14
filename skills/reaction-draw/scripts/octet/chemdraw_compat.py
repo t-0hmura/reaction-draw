@@ -98,197 +98,213 @@ def adapt(cdxml, svg, report, refs, extra=None, marks_only=False):
     to_page = lambda q: (ax * q[0] + bx, ay * q[1] + by)
     scale = (abs(ax) + abs(ay)) / 2
 
-    # lone pairs, unpaired electrons and circled charges where the figure draws them (not undone by restore())
-    pairs = defaultdict(list)
-    for lp in report.get('lone_pairs') or []:
-        pairs[lp['ref']].append(lp)
-    radicals = defaultdict(list)
-    for r in report.get('radicals') or []:
-        radicals[r['ref']].append(r)
-    charges = {c['ref']: c for c in report.get('charges') or [] if c.get('kind') == 'circle'}
-    page_of = {n.get('id'): _nums(n.get('p')) for n in nodes}
-    used = set()
-    for g in list(root.iter('graphic')):
-        if g.get('GraphicType') != 'Symbol':
-            continue
-        box, kind = _nums(g.get('BoundingBox')), g.get('SymbolType')
-        if len(box) != 4:
-            continue
-        rep = g.find('represent')
-        if rep is not None:
-            owner = rep.get('object')
-        else:                                       # a lone pair names no atom: the nearest atom with a lone pair left
-            left = [node_of[r] for r, rows in pairs.items() if r in node_of and any((r, 'p', k) not in used for k in range(len(rows)))]
-            owner = min(left, key=lambda i: math.dist(page_of[i], box[:2]), default=None)
-        ref = ref_of.get(owner)
-        if ref is None:
-            continue
-        if kind in ('LonePair', 'LonePairBar') and rep is None:
-            cands = [lp for k, lp in enumerate(pairs[ref]) if (ref, 'p', k) not in used]
-            if not cands:
+    def electron_marks():
+        # lone pairs, unpaired electrons and circled charges where the figure draws them (not undone by restore())
+        pairs = defaultdict(list)
+        for lp in report.get('lone_pairs') or []:
+            pairs[lp['ref']].append(lp)
+        radicals = defaultdict(list)
+        for r in report.get('radicals') or []:
+            radicals[r['ref']].append(r)
+        charges = {c['ref']: c for c in report.get('charges') or [] if c.get('kind') == 'circle'}
+        page_of = {n.get('id'): _nums(n.get('p')) for n in nodes}
+        used = set()
+        for g in list(root.iter('graphic')):
+            if g.get('GraphicType') != 'Symbol':
                 continue
-            k, lp = min(((pairs[ref].index(lp), lp) for lp in cands), key=lambda t: math.dist(to_page(t[1]['center_pt']), box[:2]))
-            used.add((ref, 'p', k))
-            a, b = (to_page(d) for d in lp['dots_pt'])
-            g.set('BoundingBox', _fmt(a + b))
-        elif kind == 'Electron':
-            cands = [r for k, r in enumerate(radicals[ref]) if (ref, 'r', k) not in used]
-            if not cands:
+            box, kind = _nums(g.get('BoundingBox')), g.get('SymbolType')
+            if len(box) != 4:
                 continue
-            k, r = min(((radicals[ref].index(r), r) for r in cands), key=lambda t: math.dist(to_page(t[1]['center_pt']), box[:2]))
-            used.add((ref, 'r', k))
-            u, v = to_page(r['center_pt'])
-            g.set('BoundingBox', _fmt((u, v, box[2] + u - box[0], box[3] + v - box[1])))
-        elif kind in ('CirclePlus', 'CircleMinus') and ref in charges:
-            u, v = to_page(charges[ref]['center_pt'])
-            g.set('BoundingBox', _fmt((u, v, box[2] + u - box[0], box[3] + v - box[1])))
+            rep = g.find('represent')
+            if rep is not None:
+                owner = rep.get('object')
+            else:                                       # a lone pair names no atom: the nearest atom with a lone pair left
+                left = [node_of[r] for r, rows in pairs.items() if r in node_of and any((r, 'p', k) not in used for k in range(len(rows)))]
+                owner = min(left, key=lambda i: math.dist(page_of[i], box[:2]), default=None)
+            ref = ref_of.get(owner)
+            if ref is None:
+                continue
+            if kind in ('LonePair', 'LonePairBar') and rep is None:
+                cands = [lp for k, lp in enumerate(pairs[ref]) if (ref, 'p', k) not in used]
+                if not cands:
+                    continue
+                k, lp = min(((pairs[ref].index(lp), lp) for lp in cands), key=lambda t: math.dist(to_page(t[1]['center_pt']), box[:2]))
+                used.add((ref, 'p', k))
+                a, b = (to_page(d) for d in lp['dots_pt'])
+                g.set('BoundingBox', _fmt(a + b))
+            elif kind == 'Electron':
+                cands = [r for k, r in enumerate(radicals[ref]) if (ref, 'r', k) not in used]
+                if not cands:
+                    continue
+                k, r = min(((radicals[ref].index(r), r) for r in cands), key=lambda t: math.dist(to_page(t[1]['center_pt']), box[:2]))
+                used.add((ref, 'r', k))
+                u, v = to_page(r['center_pt'])
+                g.set('BoundingBox', _fmt((u, v, box[2] + u - box[0], box[3] + v - box[1])))
+            elif kind in ('CirclePlus', 'CircleMinus') and ref in charges:
+                u, v = to_page(charges[ref]['center_pt'])
+                g.set('BoundingBox', _fmt((u, v, box[2] + u - box[0], box[3] + v - box[1])))
+
+    electron_marks()
 
     if marks_only:
         return head + ET.tostring(root, encoding='unicode')
 
-    # hydrogen bonds: rows of filled dots where the figure draws them; the bonds leave the covalent graph
-    hb = [b for b in root.iter('b') if b.get('Display') == 'DottedHydrogen']
-    protected = {b.get(k) for b in hb for k in ('B', 'E')}
-    if hb:
-        try:
-            svg_root = ET.fromstring(svg)
-        except ET.ParseError:
-            svg_root = None
-        dots = []
-        if svg_root is not None:
-            for g in svg_root.iter('{http://www.w3.org/2000/svg}g'):
-                s = _nums(g.get('transform') or '')
-                k = s[0] if (g.get('transform') or '').startswith('scale') and s else 1.0
-                for path in g.iter('{http://www.w3.org/2000/svg}path'):
-                    if path.get('data-kind') != 'hbond':
-                        continue
-                    for poly in path.get('d', '').split('Z'):
-                        v = _nums(poly)
-                        if len(v) < 4:
+    def hydrogen_bonds():
+        # hydrogen bonds: rows of filled dots where the figure draws them; the bonds leave the covalent graph
+        hb = [b for b in root.iter('b') if b.get('Display') == 'DottedHydrogen']
+        protected = {b.get(k) for b in hb for k in ('B', 'E')}
+        if hb:
+            try:
+                svg_root = ET.fromstring(svg)
+            except ET.ParseError:
+                svg_root = None
+            dots = []
+            if svg_root is not None:
+                for g in svg_root.iter('{http://www.w3.org/2000/svg}g'):
+                    s = _nums(g.get('transform') or '')
+                    k = s[0] if (g.get('transform') or '').startswith('scale') and s else 1.0
+                    for path in g.iter('{http://www.w3.org/2000/svg}path'):
+                        if path.get('data-kind') != 'hbond':
                             continue
-                        xs, ys = v[::2], v[1::2]
-                        dots.append(((max(xs) + min(xs)) * k / 2, (max(ys) + min(ys)) * k / 2, (max(xs) - min(xs)) * k / 2))
-                break
-        if dots:
-            for b in hb:
-                remove(b)
-            for z, (x, y, r) in enumerate(dots):
-                u, v = to_page((x, y))
-                rr = r * scale
-                add('graphic', Z=str(12000 + z), GraphicType='Oval', OvalType='Circle Filled', LineWidth='0',
-                    BoundingBox=_fmt((u + rr, v, u, v)))
+                        for poly in path.get('d', '').split('Z'):
+                            v = _nums(poly)
+                            if len(v) < 4:
+                                continue
+                            xs, ys = v[::2], v[1::2]
+                            dots.append(((max(xs) + min(xs)) * k / 2, (max(ys) + min(ys)) * k / 2, (max(xs) - min(xs)) * k / 2))
+                    break
+            if dots:
+                for b in hb:
+                    remove(b)
+                for z, (x, y, r) in enumerate(dots):
+                    u, v = to_page((x, y))
+                    rr = r * scale
+                    add('graphic', Z=str(12000 + z), GraphicType='Oval', OvalType='Circle Filled', LineWidth='0',
+                        BoundingBox=_fmt((u + rr, v, u, v)))
+        return protected
 
-    # hidden hydrogens folded into their labeled parent
-    folded = defaultdict(list)
-    ordering = {i for q in root.iter('n') for i in (q.get('BondOrdering') or '').split()}
-    for b in list(root.iter('b')):
-        if b.get('Visible') != 'no' or b.get('Display') or b.get('Order') not in (None, '1') or b.get('id') in ordering:
-            continue
-        for h_id, p_id in ((b.get('B'), b.get('E')), (b.get('E'), b.get('B'))):
-            h, p = by_id.get(h_id), by_id.get(p_id)
-            if h is None or p is None or h.get('Element') != '1' or h.get('Visible') != 'no' or h_id in protected:
+    def folded_hydrogens():
+        # hidden hydrogens folded into their labeled parent
+        folded = defaultdict(list)
+        ordering = {i for q in root.iter('n') for i in (q.get('BondOrdering') or '').split()}
+        for b in list(root.iter('b')):
+            if b.get('Visible') != 'no' or b.get('Display') or b.get('Order') not in (None, '1') or b.get('id') in ordering:
                 continue
-            if any(h.get(t) for t in ('Charge', 'Isotope', 'Radical')) or p.find('t') is None:
-                continue
-            folded[p].append((b, h))
-            break
-    for p, hs in folded.items():
-        t = p.find('t')
-        label = ''.join(t.itertext())
-        m = re.fullmatch(r'(H\d?)?([A-Z][a-z]?)(H\d?)?([−+\-])?', label)
-        if not m or m.group(2) == 'H':
-            continue
-        count = int(p.get('NumHydrogens', '0')) + len(hs)
-        if not 1 <= count <= 4:
-            continue
-        hpart = 'H' + (str(count) if count > 1 else '')
-        # the H on the side the figure writes it: left when the drawn label lies left of the atom
-        drawn = atoms.get(ref_of.get(p.get('id')), {})
-        box = drawn.get('label_box_pt')
-        left = (box[0] + box[2]) / 2 < drawn['x_pt'] - 1.0 if box and 'x_pt' in drawn else bool(m.group(1)) or p.get('LabelDisplay') == 'Right'
-        text = (hpart + m.group(2) if left else m.group(2) + hpart) + (m.group(4) or '')
-        keep(p)
-        p.set('NumHydrogens', str(count))
-        runs = t.findall('s')
-        font = dict(runs[0].attrib) if runs else {}
-        for c in list(t):
-            t.remove(c)
-        ET.SubElement(t, 's', font).text = text
-        for b, h in hs:
-            remove(b)
-            remove(h)
-
-    # a transition state's skeletal carbons, and the dashed line of a 1.5 bond on the side the figure draws it (Octet
-    # writes the side in its own y-up frame; the page's y is down, so ChemDraw reads it mirrored)
-    ts = {str(k) for k in extra.get('ts') or []}
-    for n in nodes:
-        if n.get('AtomNumber') in ts and n.find('t') is None and n.get('NumHydrogens') is not None:
-            keep(n)
-            del n.attrib['NumHydrogens']
-    for b in root.iter('b'):
-        partial = b.get('Order') == '1.5' and b.get('Display2') == 'Dash'
-        if not (partial or b.get('Display') == 'Dash'):
-            continue
-        keep(b)
-        b.set('HashSpacing', TS_HASH)
-        side = b.get('DoublePosition')
-        if b.get('Order') == '1.5' and side in ('Left', 'Right'):
-            b.set('DoublePosition', 'Right' if side == 'Left' else 'Left')
-
-    # coordination bonds: dative, from the ligand to the metal
-    for pair in extra.get('coord') or []:
-        ids = [node_of.get(refs[k]) for k in pair if k < len(refs)]
-        for b in root.iter('b'):
-            if set((b.get('B'), b.get('E'))) != set(ids) or None in ids:
-                continue
-            metal = [i for i in ids if by_id[i].get('AtomNumber') == str(pair[1])][0]
-            keep(b)
-            b.set('B', ids[0] if ids[0] != metal else ids[1])
-            b.set('E', metal)
-            b.set('Order', 'dative')
-
-    # remove ONLY the generated polymer_subscript captions (matched to exact report role + < 3 pt box center)
-    in_node = {t for n in root.iter('n') for t in n.iter('t')}
-    in_tag = {t for o in root.iter('objecttag') for t in o.iter('t')}
-    removed_t = set()
-    if extra.get('polymer_captions'):
-        gen_targets = []
-        for rt in report.get('texts') or []:
-            box = rt.get('box_pt') or rt.get('box')
-            if rt.get('role') == 'polymer_subscript' and box and len(box) == 4:
-                bx0, by0, bx1, by1 = box
-                gen_targets.append((rt.get('text', '').strip(), to_page(((bx0 + bx1) / 2.0, (by0 + by1) / 2.0))))
-        page_caps = [t for t in page.findall('t') if t not in in_node and t not in in_tag]
-        for want_txt, (tx, ty) in gen_targets:
-            best_t, best_d = None, 4.0
-            for t in page_caps:
-                if t in removed_t or ''.join(t.itertext()).strip() != want_txt:
+            for h_id, p_id in ((b.get('B'), b.get('E')), (b.get('E'), b.get('B'))):
+                h, p = by_id.get(h_id), by_id.get(p_id)
+                if h is None or p is None or h.get('Element') != '1' or h.get('Visible') != 'no' or h_id in protected:
                     continue
-                tb = _nums(t.get('BoundingBox'))
-                if len(tb) == 4:
-                    cx, cy = (tb[0] + tb[2]) / 2.0, (tb[1] + tb[3]) / 2.0
-                else:
-                    pt = _nums(t.get('p'))
-                    if len(pt) < 2:
+                if any(h.get(t) for t in ('Charge', 'Isotope', 'Radical')) or p.find('t') is None:
+                    continue
+                folded[p].append((b, h))
+                break
+        for p, hs in folded.items():
+            t = p.find('t')
+            label = ''.join(t.itertext())
+            m = re.fullmatch(r'(H\d?)?([A-Z][a-z]?)(H\d?)?([−+\-])?', label)
+            if not m or m.group(2) == 'H':
+                continue
+            count = int(p.get('NumHydrogens', '0')) + len(hs)
+            if not 1 <= count <= 4:
+                continue
+            hpart = 'H' + (str(count) if count > 1 else '')
+            # the H on the side the figure writes it: left when the drawn label lies left of the atom
+            drawn = atoms.get(ref_of.get(p.get('id')), {})
+            box = drawn.get('label_box_pt')
+            left = (box[0] + box[2]) / 2 < drawn['x_pt'] - 1.0 if box and 'x_pt' in drawn else bool(m.group(1)) or p.get('LabelDisplay') == 'Right'
+            text = (hpart + m.group(2) if left else m.group(2) + hpart) + (m.group(4) or '')
+            keep(p)
+            p.set('NumHydrogens', str(count))
+            runs = t.findall('s')
+            font = dict(runs[0].attrib) if runs else {}
+            for c in list(t):
+                t.remove(c)
+            ET.SubElement(t, 's', font).text = text
+            for b, h in hs:
+                remove(b)
+                remove(h)
+
+    def transition_states():
+        # a transition state's skeletal carbons, and the dashed line of a 1.5 bond on the side the figure draws it (Octet
+        # writes the side in its own y-up frame; the page's y is down, so ChemDraw reads it mirrored)
+        ts = {str(k) for k in extra.get('ts') or []}
+        for n in nodes:
+            if n.get('AtomNumber') in ts and n.find('t') is None and n.get('NumHydrogens') is not None:
+                keep(n)
+                del n.attrib['NumHydrogens']
+        for b in root.iter('b'):
+            partial = b.get('Order') == '1.5' and b.get('Display2') == 'Dash'
+            if not (partial or b.get('Display') == 'Dash'):
+                continue
+            keep(b)
+            b.set('HashSpacing', TS_HASH)
+            side = b.get('DoublePosition')
+            if b.get('Order') == '1.5' and side in ('Left', 'Right'):
+                b.set('DoublePosition', 'Right' if side == 'Left' else 'Left')
+
+    def coordination_bonds():
+        # coordination bonds: dative, from the ligand to the metal
+        for pair in extra.get('coord') or []:
+            ids = [node_of.get(refs[k]) for k in pair if k < len(refs)]
+            for b in root.iter('b'):
+                if set((b.get('B'), b.get('E'))) != set(ids) or None in ids:
+                    continue
+                metal = [i for i in ids if by_id[i].get('AtomNumber') == str(pair[1])][0]
+                keep(b)
+                b.set('B', ids[0] if ids[0] != metal else ids[1])
+                b.set('E', metal)
+                b.set('Order', 'dative')
+
+    def captions():
+        # remove ONLY the generated polymer_subscript captions (matched to exact report role + < 3 pt box center)
+        in_node = {t for n in root.iter('n') for t in n.iter('t')}
+        in_tag = {t for o in root.iter('objecttag') for t in o.iter('t')}
+        removed_t = set()
+        if extra.get('polymer_captions'):
+            gen_targets = []
+            for rt in report.get('texts') or []:
+                box = rt.get('box_pt') or rt.get('box')
+                if rt.get('role') == 'polymer_subscript' and box and len(box) == 4:
+                    bx0, by0, bx1, by1 = box
+                    gen_targets.append((rt.get('text', '').strip(), to_page(((bx0 + bx1) / 2.0, (by0 + by1) / 2.0))))
+            page_caps = [t for t in page.findall('t') if t not in in_node and t not in in_tag]
+            for want_txt, (tx, ty) in gen_targets:
+                best_t, best_d = None, 4.0
+                for t in page_caps:
+                    if t in removed_t or ''.join(t.itertext()).strip() != want_txt:
                         continue
-                    cx, cy = pt[0], pt[1]
-                d = math.hypot(cx - tx, cy - ty)
-                if d < best_d:
-                    best_t, best_d = t, d
-            if best_t is not None:
-                remove(best_t)
-                removed_t.add(best_t)
+                    tb = _nums(t.get('BoundingBox'))
+                    if len(tb) == 4:
+                        cx, cy = (tb[0] + tb[2]) / 2.0, (tb[1] + tb[3]) / 2.0
+                    else:
+                        pt = _nums(t.get('p'))
+                        if len(pt) < 2:
+                            continue
+                        cx, cy = pt[0], pt[1]
+                    d = math.hypot(cx - tx, cy - ty)
+                    if d < best_d:
+                        best_t, best_d = t, d
+                if best_t is not None:
+                    remove(best_t)
+                    removed_t.add(best_t)
 
-    # one-line captions with room enough not to wrap
-    for t in root.iter('t'):
-        if t in in_node or t in in_tag or t in removed_t or '\n' in ''.join(t.itertext()) or len(_nums(t.get('BoundingBox'))) != 4:
-            continue
-        x0, y0, x1, y1 = _nums(t.get('BoundingBox'))
-        keep(t)
-        w = x1 - x0
-        t.set('BoundingBox', _fmt((x0 - CAPTION_ROOM * w, y0, x1 + CAPTION_ROOM * w, y1)))
+        # one-line captions with room enough not to wrap
+        for t in root.iter('t'):
+            if t in in_node or t in in_tag or t in removed_t or '\n' in ''.join(t.itertext()) or len(_nums(t.get('BoundingBox'))) != 4:
+                continue
+            x0, y0, x1, y1 = _nums(t.get('BoundingBox'))
+            keep(t)
+            w = x1 - x0
+            t.set('BoundingBox', _fmt((x0 - CAPTION_ROOM * w, y0, x1 + CAPTION_ROOM * w, y1)))
 
-    ET.SubElement(page, 'annotation', Keyword=KEY, Content=json.dumps(record, ensure_ascii=False, separators=(',', ':')))
+        ET.SubElement(page, 'annotation', Keyword=KEY, Content=json.dumps(record, ensure_ascii=False, separators=(',', ':')))
+
+    protected = hydrogen_bonds()
+    folded_hydrogens()
+    transition_states()
+    coordination_bonds()
+    captions()
+
     return head + ET.tostring(root, encoding='unicode')
 
 

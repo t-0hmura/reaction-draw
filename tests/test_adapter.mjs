@@ -7,13 +7,26 @@ const scripts = new URL('../skills/reaction-draw/scripts/', import.meta.url);
 const html = fs.readFileSync(new URL('octet/dist/octet-adapter.html', scripts), 'utf8');
 const source = html.match(/<script type="module">([\s\S]+)<\/script>/)[1];
 const exportsForTest = `
-export {L, restorePlacement, terminalLigands, pairDots, pairInRange, frameBottom, gapFraction, unpairedTarget, frameInk, partnerGap, polysMeet, drawnShapes, stretchArrowBonds, arrowShapes, arrowPath, frameStyle, DEFAULT_STYLE};
+export {L, routeChecks, restorePlacement, terminalLigands, pairDots, pairInRange, frameBottom, gapFraction, unpairedTarget, frameInk, partnerGap, polysMeet, drawnShapes, stretchArrowBonds, arrowShapes, arrowPath, frameStyle, DEFAULT_STYLE};
 export const setRules = (r) => { R = r; };
 `;
 globalThis.window = globalThis;
 const A = await import('data:text/javascript;base64,' + Buffer.from(source + exportsForTest).toString('base64'));
 const CAP = Number(/'STRETCH_CAP':\s*([\d.]+)/.exec(fs.readFileSync(new URL('rules.py', scripts), 'utf8'))[1]);
 A.setRules({STRETCH_CAP: CAP});
+
+// Geometry supplied by the independent Python checks in test_pipeline.
+if (process.argv[2] === '--route-cases') {
+  const {rules, probes} = JSON.parse(fs.readFileSync(0, 'utf8'));
+  A.setRules(rules);
+  const results = probes.map(({axes, hulls, points, refs, polys, end}) => {
+    const check = A.routeChecks(axes, hulls, points, points.map(() => ({})), refs, () => null);
+    return check({src: {kind: 'atom', atoms: [0]}, snk: {kind: 'gap', atoms: [1, 2]}},
+                 polys, undefined, end, false);
+  });
+  console.log(JSON.stringify(results));
+  process.exit(0);
+}
 
 const cases = [];
 const test = (name, fn) => cases.push([name, fn]);

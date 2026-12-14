@@ -74,18 +74,30 @@ def _reference_copy(smiles, sanitize):
     return Chem.Mol(mol) if mol is not None else None
 
 
+def _metal_reference(smiles):
+    from iupac_features import METALS
+    import re
+    return '->' in smiles or '<-' in smiles or any(e in METALS for e in re.findall(r'\[\d*([A-Z][a-z]?)', smiles))
+
+
+def _sanitize(mol, relaxed):
+    Chem, _ = _rdkit()
+    if not relaxed:
+        Chem.SanitizeMol(mol)
+        return
+    mol.UpdatePropertyCache(strict=False)
+    Chem.SanitizeMol(mol, sanitizeOps=Chem.SanitizeFlags.SANITIZE_ALL ^ Chem.SanitizeFlags.SANITIZE_PROPERTIES)
+
+
 def expected(sid, smiles, relaxed=False):
     """The specified CIP labels and correspondence, with explicit H atoms preserved."""
     Chem, _ = _rdkit()
-    from iupac_features import METALS
-    import re
-    relaxed = relaxed or '->' in smiles or '<-' in smiles or any(e in METALS for e in re.findall(r'\[\d*([A-Z][a-z]?)', smiles))
+    relaxed = relaxed or _metal_reference(smiles)
     mol = _reference_copy(smiles, not relaxed)
     if mol is None:
         raise ValueError('%s: RDKit cannot read the reference SMILES' % sid)
     if relaxed:
-        mol.UpdatePropertyCache(strict=False)
-        Chem.SanitizeMol(mol, sanitizeOps=Chem.SanitizeFlags.SANITIZE_ALL ^ Chem.SanitizeFlags.SANITIZE_PROPERTIES)
+        _sanitize(mol, True)
     refs = ['%s:%d' % (sid, a.GetAtomMapNum()) for a in mol.GetAtoms()]
     if any(a.GetAtomMapNum() <= 0 for a in mol.GetAtoms()) or len(set(refs)) != len(refs):
         raise ValueError('%s: the reference needs a unique atom map on every atom' % sid)
@@ -102,14 +114,16 @@ def potential_centers(sid, smiles, relaxed=False, names=None):
     """Tetrahedral stereogenic atoms, including unspecified centers; maps only identify atoms.  With names (stub_names),
     the stubs in ABBREV_SMILES are expanded first, as chemical() does."""
     Chem, _ = _rdkit()
+    relaxed = relaxed or _metal_reference(smiles)
     mol = _reference_copy(smiles, not relaxed and names is None)
     if mol is None:
         raise ValueError('%s: cannot read stereogenic-atom reference' % sid)
     refs = ['%s:%d' % (sid, a.GetAtomMapNum()) for a in mol.GetAtoms()]
     if names is not None:
         mol, refs, _ = _expand(sid, mol, names)
-        if not relaxed:
-            Chem.SanitizeMol(mol)
+        _sanitize(mol, relaxed)
+    elif _metal_reference(smiles):
+        _sanitize(mol, True)
     for atom in mol.GetAtoms():
         atom.SetAtomMapNum(0)
     if relaxed:
@@ -275,9 +289,7 @@ def chemical(sid, smiles, names, relaxed=False):
     chirality tags keep their neighbor order).  Other stubs are ranked lowest (dummy) and highest.
     """
     Chem, _ = _rdkit()
-    from iupac_features import METALS
-    import re
-    relaxed = relaxed or '->' in smiles or '<-' in smiles or any(e in METALS for e in re.findall(r'\[\d*([A-Z][a-z]?)', smiles))
+    relaxed = relaxed or _metal_reference(smiles)
     params = Chem.SmilesParserParams()
     params.removeHs = False
     params.sanitize = False
@@ -290,11 +302,7 @@ def chemical(sid, smiles, names, relaxed=False):
         mol = Chem.RWMol(rw)
         for i in unknown:
             mol.GetAtomWithIdx(i).SetAtomicNum(z)
-        if relaxed:
-            mol.UpdatePropertyCache(strict=False)
-            Chem.SanitizeMol(mol, sanitizeOps=Chem.SanitizeFlags.SANITIZE_ALL ^ Chem.SanitizeFlags.SANITIZE_PROPERTIES)
-        else:
-            Chem.SanitizeMol(mol)
+        _sanitize(mol, relaxed)
         atoms, bonds = _labels(mol, refs)
         return ({k: v for k, v in atoms.items() if ':~' not in k},
                 {k: v for k, v in bonds.items() if not any(':~' in r for r in k)})

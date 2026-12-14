@@ -26,9 +26,9 @@ import math
 
 import numpy as np
 
-import layout
+import molecule_layout as layout
 import layout_repair as lr
-import specutil
+import spec_data as specutil
 
 ROUNDS = 8              # moves taken per panel at most
 SEATS = 8               # seats per molecule tried (the best by the seat step's own ranking)
@@ -297,6 +297,7 @@ class Panel(object):
         if self.orient:
             lay.orient_used = True
         self._item_cache = {}
+        self._fixed_geometry = {}
         self.blocked = set()        # molecules joined by a curved arrow that every arc meets ink, where they stood last priced alone
 
     def blocked_now(self):
@@ -309,6 +310,11 @@ class Panel(object):
     def geometry(self, sid, places):
         """(atoms (C, n, 2), label boxes (C, l, 4)) of species sid at each of places, as the drawing page draws them
         (Layout.expanded: two-label bonds it lengthens are lengthened)."""
+        # Within this panel the style, graph, label choices and number assignments are fixed.
+        # Retain only the last unchanged pose of each species between local search steps.
+        key = specutil.frozen(places[0]) if len(places) == 1 else None
+        if key is not None and sid in self._fixed_geometry and self._fixed_geometry[sid][0] == key:
+            return self._fixed_geometry[sid][1]
         inf = self.info[sid]
         places = [self.lay.expanded(sid, xy) for xy in places]
         P = np.array([[xy[m] for m in inf['maps']] for xy in places], dtype=float)
@@ -316,7 +322,10 @@ class Panel(object):
                      dtype=float).reshape(len(places), len(inf['labeled']), 4)
         # Residue numbers are full-size captions, not formula subscripts.
         names = [self.lay.residue_boxes(sid, xy) for xy in places] if self.lay.sp[sid]['residue'] else []
-        return P, B, np.asarray(names) if names else None
+        result = P, B, np.asarray(names) if names else None
+        if key is not None:
+            self._fixed_geometry[sid] = key, result
+        return result
 
     def score(self, present, geo, rows):
         """The pair part of the score for each row of rows (R, len(present)): row r puts species present[k] at its
@@ -604,10 +613,8 @@ class Panel(object):
             self._item_cache[key] = (arrays, exempts, atoms)
         return self._item_cache[key]
 
-    def _extra_index(self, present):
-        """Per extra of present's molecules: (molecule k, atom index, label index or -1, neighbor indices, target
-        indices or None, half, off, sid, map), with the indices into the score's pts and boxes."""
-        key = ('extras',) + tuple(present)
+    def _indexes(self, present):
+        key = ('indexes', *present)
         if key not in self._item_cache:
             refs, labs, n_at, n_lab = {}, {}, 0, 0
             for sid in present:
@@ -618,6 +625,15 @@ class Panel(object):
                     labs[(sid, inf['maps'][i])] = n_lab + j
                 n_at += len(inf['maps'])
                 n_lab += len(inf['labeled'])
+            self._item_cache[key] = refs, labs
+        return self._item_cache[key]
+
+    def _extra_index(self, present):
+        """Per extra of present's molecules: (molecule k, atom index, label index or -1, neighbor indices, target
+        indices or None, half, off, sid, map), with the indices into the score's pts and boxes."""
+        key = ('extras',) + tuple(present)
+        if key not in self._item_cache:
+            refs, labs = self._indexes(present)
             out = []
             for sid, m, half, off, target in self.extras:
                 if sid not in present:
@@ -635,7 +651,7 @@ class Panel(object):
             self._item_cache[key] = out
         return self._item_cache[key]
 
-    def _extras_short(self, present, pts, boxes, shapes, atoms):
+    def _extras_short(self, present, pts, boxes, obstacles):
         """For each charge circle, how far its best open seat falls short of SPECIES_GAP from the other molecules' ink
         (bonds), summed: the drawing takes a seat that keeps that white when one is open (adapter.ts placeCharges), so
         only an atom with none costs.  A seat within SEAT_BOND_DEG of one of the atom's bonds or CORRIDOR_DEG of a curved
@@ -643,15 +659,9 @@ class Panel(object):
         R, g = len(pts), layout.SPECIES_GAP
         out = np.zeros(R)
         for k, atom, lab, nb, tg, half, off, sid, m, pair, hj, hk in self._extra_index(present):
-            others = [x for x in range(len(present)) if x != k and shapes[x].shape[1]]
-            if not others:
+            O = obstacles(k, sid, m)
+            if O is None:
                 continue
-            O = np.concatenate([shapes[x] for x in others], axis=1)                       # (R, M, 4)
-            free = ~np.array([v is not None and frozenset(((sid, m), v)) in self.hb_pairs
-                              for x in others for v in atoms[x]], dtype=bool)
-            if not free.any():
-                continue
-            O = O[:, free]
             dirs = AXIAL                                                                   # (S, 2)
             p = pts[:, atom]
             ok = np.ones((R, len(dirs)), dtype=bool)
@@ -706,15 +716,7 @@ class Panel(object):
         target indices, sid, map), with the indices into the score's pts and boxes."""
         key = ('pairs',) + tuple(present)
         if key not in self._item_cache:
-            refs, labs, n_at, n_lab = {}, {}, 0, 0
-            for sid in present:
-                inf = self.info[sid]
-                for j, m in enumerate(inf['maps']):
-                    refs[(sid, m)] = n_at + j
-                for j, i in enumerate(inf['labeled']):
-                    labs[(sid, inf['maps'][i])] = n_lab + j
-                n_at += len(inf['maps'])
-                n_lab += len(inf['labeled'])
+            refs, labs = self._indexes(present)
             out = []
             for (sid, m), ends in self.pair_ends.items():
                 tg = [refs[t] for t in ends if t in refs and t != (sid, m)]
@@ -727,7 +729,7 @@ class Panel(object):
             self._item_cache[key] = out
         return self._item_cache[key]
 
-    def _pairs_short(self, present, pts, boxes, shapes, atoms):
+    def _pairs_short(self, present, pts, boxes, obstacles):
         """For each reacting lone pair, how far its two dots fall short of SPECIES_GAP from the other molecules' ink
         (bonds), summed.  The drawing seats them (adapter.ts pairSeat) on the axial seat nearest the arrow's far end
         among those SEAT_BOND_DEG or more from the atom's bonds and within 90 degrees of that end (_seat_pick); the dots have no other
@@ -735,15 +737,9 @@ class Panel(object):
         R, g = len(pts), layout.SPECIES_GAP
         out = np.zeros(R)
         for k, atom, lab, nb, tg, sid, m, hj, hk in self._pair_index(present):
-            others = [x for x in range(len(present)) if x != k and shapes[x].shape[1]]
-            if not others:
+            O = obstacles(k, sid, m)
+            if O is None:
                 continue
-            O = np.concatenate([shapes[x] for x in others], axis=1)                       # (R, M, 4)
-            free = ~np.array([v is not None and frozenset(((sid, m), v)) in self.hb_pairs
-                              for x in others for v in atoms[x]], dtype=bool)
-            if not free.any():
-                continue
-            O = O[:, free]
             dirs, p = AXIAL, pts[:, atom]
             ok = np.ones((R, len(dirs)), dtype=bool)
             for j in nb:
@@ -794,7 +790,16 @@ class Panel(object):
                 across = np.stack((-d[..., 1], d[..., 0]), axis=-1) / np.maximum(np.linalg.norm(d, axis=-1, keepdims=True), 1e-9)
                 bx[:, k, 0:2] = bx[:, k, 2:4] = pts[:, a[k]] + t[k][None, :, None] * across
             shapes.append(bx)
-        out = self._extras_short(present, pts, boxes, shapes, atoms) + self._pairs_short(present, pts, boxes, shapes, atoms)
+        # Both marks use the same foreign ink and hydrogen-bond exemptions.
+        def obstacles(k, sid, m):
+            others = [x for x in range(len(present)) if x != k and shapes[x].shape[1]]
+            if not others:
+                return None
+            free = [v is None or frozenset(((sid, m), v)) not in self.hb_pairs
+                    for x in others for v in atoms[x]]
+            return np.concatenate([shapes[x] for x in others], axis=1)[:, free] if any(free) else None
+
+        out = self._extras_short(present, pts, boxes, obstacles) + self._pairs_short(present, pts, boxes, obstacles)
         need = g
         for x in range(len(shapes)):
             for y in range(x + 1, len(shapes)):
@@ -983,15 +988,16 @@ def _text_cost(lay, pid):
     return GAP * cost
 
 
-def _whole(lay, panel, orient=True):
+def _whole(lay, panel, orient=True, *, pair=None):
     """The whole panel score where the molecules stand: the pair part, the letters' collisions (panel_cost) and the
     texts placed after settle (_text_cost); without the orientation term when not orient."""
-    geo = {s: panel.geometry(s, [lay.xy[s]]) for s in panel.sids}
-    was, panel.use_orient = panel.use_orient, panel.use_orient and orient
-    try:
-        pair = float(panel.score(panel.sids, geo, np.zeros((1, len(panel.sids)), dtype=int))[0])
-    finally:
-        panel.use_orient = was
+    if pair is None or not orient:
+        geo = {s: panel.geometry(s, [lay.xy[s]]) for s in panel.sids}
+        was, panel.use_orient = panel.use_orient, panel.use_orient and orient
+        try:
+            pair = float(panel.score(panel.sids, geo, np.zeros((1, len(panel.sids)), dtype=int))[0])
+        finally:
+            panel.use_orient = was
     return pair + lr.panel_cost(lay, panel.pid) + _text_cost(lay, panel.pid)
 
 
@@ -1097,11 +1103,16 @@ def _descend(lay, pid, sids, panel, seats_now, quick=False, held=None):
         part = _move_scores(lay, sids, panel, moves)
         best = None
         for r in np.argsort(part, kind='stable')[:PRICED]:
+            # The remaining collision and text penalties are nonnegative. Never prune ties.
+            if part[r] > (best[0] if best else score) + 1e-6:
+                break
             change, kind = moves[int(r)]
             was = {s: lay.xy[s] for s in change}
             lay.xy.update(change)
-            sc = _whole(lay, panel)
-            lay.xy.update(was)
+            try:
+                sc = _whole(lay, panel, pair=float(part[r]))
+            finally:
+                lay.xy.update(was)
             if sc < score - 1e-6 and (best is None or sc < best[0]):
                 best = (sc, change, kind)
         if best is None:

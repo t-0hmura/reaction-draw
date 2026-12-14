@@ -1572,6 +1572,56 @@ function gapFraction(end: End, toward?: number) {
   return toward === undefined ? .5 : end.atoms[0] === toward ? .3 : .7;
 }
 
+// Independent of the router's costs. The saved-vector checks repeat these
+// measurements on exported shapes, including any rounding in the file.
+function routeChecks(bondAxes: {atoms: number[]; p: Pt; q: Pt; box: Box}[],
+                     hashHulls: {atoms: number[]; hull: Pt[]; box: Box}[],
+                     px: Pt[], atoms: any[], refs: string[], symbolInk: (i: number) => Box | null) {
+  const sameAtoms = (a: number[], b: number[]) => a.length === b.length && a.every((x) => b.includes(x));
+  return (req: any, polys: Pt[][], headPoly: Pt[] | undefined, end: Pt, touched: boolean): string[] => {
+    const out: string[] = [], mine = new Set<number>([...req.src.atoms, ...req.snk.atoms]);
+    const course: Pt[] = [...polys.filter((q) => q !== headPoly).map((q) => [q.reduce((t, v) => t + v[0], 0) / q.length, q.reduce((t, v) => t + v[1], 0) / q.length] as Pt), end];
+    const near = R.ALONG_NEAR * L, need = R.ALONG_LEN * L, onBody = R.ALONG_BODY * L, cosMin = Math.cos(R.ALONG_DEG * Math.PI / 180);
+    const cb = union(course.map((v) => [v[0], v[1], v[0], v[1]] as Box))!;
+    if (!touched) for (const ln of bondAxes) {
+      if (ln.atoms.every((a) => mine.has(a)) || ln.box[0] > cb[2] + near || ln.box[2] < cb[0] - near || ln.box[1] > cb[3] + near || ln.box[3] < cb[1] - near) continue;
+      const lx = ln.q[0] - ln.p[0], ly = ln.q[1] - ln.p[1], lq = Math.hypot(lx, ly);
+      if (lq < 1e-6) continue;
+      let run = 0, body = 0;
+      for (let j = 0; j + 1 < course.length; j++) {
+        const u = course[j], v = course[j + 1], lu = dist(u, v);
+        if (lu < 1e-6 || Math.abs((v[0] - u[0]) * lx + (v[1] - u[1]) * ly) / (lu * lq) < cosMin) continue;
+        for (let i = 0; i < 4; i++) {
+          const m: Pt = [u[0] + (i + 0.5) / 4 * (v[0] - u[0]), u[1] + (i + 0.5) / 4 * (v[1] - u[1])];
+          const t = ((m[0] - ln.p[0]) * lx + (m[1] - ln.p[1]) * ly) / (lq * lq);
+          if (t >= 0 && t <= 1 && segDist(m, ln.p, ln.q) < near) { run += lu / 4; if (j < course.length - 2) body += lu / 4; }
+        }
+      }
+      if (run >= need && body >= onBody) { out.push('runs along a bond'); break; }
+    }
+    if (!touched && hashHulls.length) {
+      const shared = req.src.atoms.filter((x: number) => req.snk.atoms.includes(x));
+      const pivot = req.src.kind !== 'gap' && req.snk.kind !== 'gap' && shared.length === 1 &&
+        Math.max(req.src.atoms.length, req.snk.atoms.length) === 2 ? shared[0] : -1;
+      const ab = union(polys.flat().map((v) => [v[0], v[1], v[0], v[1]] as Box))!;
+      for (const h of hashHulls) {
+        if (sameAtoms(h.atoms, req.src.atoms) || sameAtoms(h.atoms, req.snk.atoms) || h.atoms.includes(pivot)
+            || h.box[0] > ab[2] || h.box[2] < ab[0] || h.box[1] > ab[3] || h.box[3] < ab[1]) continue;
+        if (polys.some((q) => polysMeet(q, h.hull))) { out.push('runs over a hashed bond'); break; }
+      }
+    }
+    if (req.snk.kind === 'gap' && req.snk.receiver === undefined) {
+      const reach = (i: number) => { const b = symbolInk(i); return b ? boxDist(end, b) : dist(end, px[i]); };
+      const ownReach = Math.min(...req.snk.atoms.map(reach)), panel = String(refs?.[req.snk.atoms[0]] ?? '').split('.')[0] + '.';
+      for (let j = 0; j < px.length; j++)
+        if (!req.snk.atoms.includes(j) && !atoms[j].hidden && String(refs?.[j] ?? '').startsWith(panel) && reach(j) < ownReach) {
+          out.push('head nearer a third atom than its gap'); break;
+        }
+    }
+    return out;
+  };
+}
+
 // seats: where the atom numbers would go without arrows; a route through a seat costs more, so an arrow leaves the
 // number its place when it has another good route (the arrow still wins when it has none: numbers are placed after).
 function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
@@ -1641,49 +1691,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
     const own = pcs[i].filter((q) => !q.sign && q.text === mol.atoms[i].label);
     return own.length ? own.reduce((a, b) => (boxDist(px[i], a.ink) <= boxDist(px[i], b.ink) ? a : b)).ink : union(pcs[i].filter((q) => !q.sign).map((q) => q.ink));
   };
-  const sameAtoms = (a: number[], b: number[]) => a.length === b.length && a.every((x) => b.includes(x));
-  const moreBroken = (req: any, polys: Pt[][], headPoly: Pt[] | undefined, end: Pt, touched: boolean): string[] => {
-    const out: string[] = [], mine = new Set<number>([...req.src.atoms, ...req.snk.atoms]);
-    const course: Pt[] = [...polys.filter((q) => q !== headPoly).map((q) => [q.reduce((t, v) => t + v[0], 0) / q.length, q.reduce((t, v) => t + v[1], 0) / q.length] as Pt), end];
-    const near = R.ALONG_NEAR * L, need = R.ALONG_LEN * L, onBody = R.ALONG_BODY * L, cosMin = Math.cos(R.ALONG_DEG * Math.PI / 180);
-    const cb = union(course.map((v) => [v[0], v[1], v[0], v[1]] as Box))!;
-    if (!touched) for (const ln of bondAxes) {
-      if (ln.atoms.every((a) => mine.has(a)) || ln.box[0] > cb[2] + near || ln.box[2] < cb[0] - near || ln.box[1] > cb[3] + near || ln.box[3] < cb[1] - near) continue;
-      const lx = ln.q[0] - ln.p[0], ly = ln.q[1] - ln.p[1], lq = Math.hypot(lx, ly);
-      if (lq < 1e-6) continue;
-      let run = 0, body = 0;
-      for (let j = 0; j + 1 < course.length; j++) {
-        const u = course[j], v = course[j + 1], lu = dist(u, v);
-        if (lu < 1e-6 || Math.abs((v[0] - u[0]) * lx + (v[1] - u[1]) * ly) / (lu * lq) < cosMin) continue;
-        for (let i = 0; i < 4; i++) {
-          const m: Pt = [u[0] + (i + 0.5) / 4 * (v[0] - u[0]), u[1] + (i + 0.5) / 4 * (v[1] - u[1])];
-          const t = ((m[0] - ln.p[0]) * lx + (m[1] - ln.p[1]) * ly) / (lq * lq);
-          if (t >= 0 && t <= 1 && segDist(m, ln.p, ln.q) < near) { run += lu / 4; if (j < course.length - 2) body += lu / 4; }
-        }
-      }
-      if (run >= need && body >= onBody) { out.push('runs along a bond'); break; }
-    }
-    if (!touched && hashHulls.length) {
-      const shared = req.src.atoms.filter((x: number) => req.snk.atoms.includes(x));
-      const pivot = req.src.kind !== 'gap' && req.snk.kind !== 'gap' && shared.length === 1 &&
-        Math.max(req.src.atoms.length, req.snk.atoms.length) === 2 ? shared[0] : -1;
-      const ab = union(polys.flat().map((v) => [v[0], v[1], v[0], v[1]] as Box))!;
-      for (const h of hashHulls) {
-        if (sameAtoms(h.atoms, req.src.atoms) || sameAtoms(h.atoms, req.snk.atoms) || h.atoms.includes(pivot)
-            || h.box[0] > ab[2] || h.box[2] < ab[0] || h.box[1] > ab[3] || h.box[3] < ab[1]) continue;
-        if (polys.some((q) => polysMeet(q, h.hull))) { out.push('runs over a hashed bond'); break; }
-      }
-    }
-    if (req.snk.kind === 'gap' && req.snk.receiver === undefined) {
-      const reach = (i: number) => { const b = symbolInk(i); return b ? boxDist(end, b) : dist(end, px[i]); };
-      const ownReach = Math.min(...req.snk.atoms.map(reach)), panel = String(job.refs?.[req.snk.atoms[0]] ?? '').split('.')[0] + '.';
-      for (let j = 0; j < px.length; j++)
-        if (!req.snk.atoms.includes(j) && !mol.atoms[j].hidden && String(job.refs?.[j] ?? '').startsWith(panel) && reach(j) < ownReach) {
-          out.push('head nearer a third atom than its gap'); break;
-        }
-    }
-    return out;
-  };
+  const moreBroken = routeChecks(bondAxes, hashHulls, px, mol.atoms, job.refs, symbolInk);
   // an arrow must point at (or start from) the atom's symbol, not its charge
   const chargeOf = (i: number): Box[] => [...pcs[i].filter((p) => p.sign).map((p) => p.box), ...rings.filter((e: any) => e.atom === i).map(ringBox)];
   const symbolOf = (i: number): Box[] => pcs[i].filter((p) => !p.sign).map((p) => p.box);
@@ -1697,15 +1705,31 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
   // the middle of a bond's drawn line, as a fraction from its stored first atom: the line stops a label margin short of
   // each labeled end's letters (check_rules.py _drawn_segment reads it the same way); an unlabeled bond, the visible part
   // the drawn lines of a bond: its label margins cut, each line of a double or triple bond at its offset
-  const drawnLines = (bi: number): [Pt, Pt][] => {
-    const b = mol.bonds[bi], p = px[b.atoms[0]], q = px[b.atoms[1]], dx = q[0] - p[0], dy = q[1] - p[1], len = Math.hypot(dx, dy) || 1;
+  const cuts = new Map<number, {left: number; right: number; span: number; middle: number}>();
+  const lineRange = (bi: number) => {
+    const cached = cuts.get(bi);
+    if (cached) return cached;
+    const b = mol.bonds[bi], p = px[b.atoms[0]], q = px[b.atoms[1]];
     const cut = (i: number, from: Pt, to: Pt): number => {
       const boxes = pcs[i].filter((x) => !x.sign).map((x) => x.box);
       let t = 0;
       while (boxes.length && t < 1 && Math.min(...boxes.map((bx) => boxDist([from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t], bx))) <= f.margin) t += 0.01;
       return t;
     };
-    const t0 = cut(b.atoms[0], p, q), t1 = 1 - cut(b.atoms[1], q, p), n: Pt = [-dy / len, dx / len], sd = d0.sides?.[bi] ?? 0;
+    const left = cut(b.atoms[0], p, q), right = cut(b.atoms[1], q, p);
+    // For bare ends only the span and midpoint use the rendered ink.
+    const bare = !atomBox(b.atoms[0]) && !atomBox(b.atoms[1]);
+    const v = bare ? bondVisible(mol, d0, ctx, cls, bi) : null;
+    const span = bare ? (v ? (v.s1 - v.s0) / v.len : 1) : Math.max(0.05, 1 - left - right);
+    const middle = bare ? (v ? (v.s0 + v.s1) / 2 / v.len : 0.5) : (left + 1 - right) / 2;
+    const range = {left, right, span, middle};
+    cuts.set(bi, range);
+    return range;
+  };
+  const drawnLines = (bi: number): [Pt, Pt][] => {
+    const b = mol.bonds[bi], p = px[b.atoms[0]], q = px[b.atoms[1]], dx = q[0] - p[0], dy = q[1] - p[1], len = Math.hypot(dx, dy) || 1;
+    const {left, right} = lineRange(bi);
+    const t0 = left, t1 = 1 - right, n: Pt = [-dy / len, dx / len], sd = d0.sides?.[bi] ?? 0;
     const offs = b.type === 2 ? (sd ? [0, sd * f.spacing] : [-f.spacing / 2, f.spacing / 2]) : b.type === 3 ? [0, -f.spacing, f.spacing] : [0];
     return offs.map((o) => [[p[0] + dx * t0 + n[0] * o, p[1] + dy * t0 + n[1] * o], [p[0] + dx * t1 + n[0] * o, p[1] + dy * t1 + n[1] * o]] as [Pt, Pt]);
   };
@@ -1727,28 +1751,8 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
     }
     return false;
   };
-  const lineSpan = (bi: number): number => {
-    const b = mol.bonds[bi], p = px[b.atoms[0]], q = px[b.atoms[1]];
-    const cut = (i: number, from: Pt, to: Pt): number => {
-      const boxes = pcs[i].filter((x) => !x.sign).map((x) => x.box);
-      let t = 0;
-      while (boxes.length && t < 1 && Math.min(...boxes.map((bx) => boxDist([from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t], bx))) <= f.margin) t += 0.01;
-      return t;
-    };
-    if (!atomBox(b.atoms[0]) && !atomBox(b.atoms[1])) { const v = bondVisible(mol, d0, ctx, cls, bi); return v ? (v.s1 - v.s0) / v.len : 1; }
-    return Math.max(0.05, 1 - cut(b.atoms[0], p, q) - cut(b.atoms[1], q, p));
-  };
-  const lineMiddle = (bi: number): number => {
-    const b = mol.bonds[bi], p = px[b.atoms[0]], q = px[b.atoms[1]];
-    const cut = (i: number, from: Pt, to: Pt): number => {
-      const boxes = pcs[i].filter((x) => !x.sign).map((x) => x.box);
-      let t = 0;
-      while (boxes.length && t < 1 && Math.min(...boxes.map((bx) => boxDist([from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t], bx))) <= f.margin) t += 0.01;
-      return t;
-    };
-    if (!atomBox(b.atoms[0]) && !atomBox(b.atoms[1])) { const v = bondVisible(mol, d0, ctx, cls, bi); return v ? (v.s0 + v.s1) / 2 / v.len : 0.5; }
-    return (cut(b.atoms[0], p, q) + 1 - cut(b.atoms[1], q, p)) / 2;
-  };
+  const lineSpan = (bi: number) => lineRange(bi).span;
+  const lineMiddle = (bi: number) => lineRange(bi).middle;
   const bondEnd = (bi: number, t: number, side: number, extra: number): Pt => {
     // t runs from the bond's stored first atom; the side of a double bond's second line (d0.sides) is relative to that order
     const b = mol.bonds[bi], p = px[b.atoms[0]], q = px[b.atoms[1]], dx = q[0] - p[0], dy = q[1] - p[1], len = Math.hypot(dx, dy);

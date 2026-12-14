@@ -49,12 +49,13 @@ class Finding(str):
     panels = ()
 
     def __new__(cls, text, atoms=None, arrows=None, value=None, kind=None, texts=None, *,
-                warning=False, unit='pt', threshold=None, exception=None):
+                warning=False, unit='pt', threshold=None, exception=None, hbonds=()):
         x = str.__new__(cls, text)
         x.explicit_atoms, x.explicit_arrows = atoms is not None, arrows is not None
         x.atoms, x.arrows, x.texts = tuple(atoms or ()), tuple(arrows or ()), tuple(texts or ())
         x.value, x.unit, x.threshold = value, unit if value is not None else None, threshold
         x.kind, x.warning, x.exception = kind, warning, exception
+        x.hbonds = tuple(tuple(pair) for pair in hbonds)
         return x
 
     @property

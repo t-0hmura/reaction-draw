@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -26,7 +27,88 @@ def load(data, **options):
         return specutil.load_spec(p)
 
 
+class ArrowChecks(unittest.TestCase):
+    def test_route_and_export_boundaries(self):
+        import check_rules as cr
+        from rules import RULES
+        from svg_geometry import Shape
+
+        refs = ['P.m:%d' % m for m in range(5)]
+        arrow = {'id': 'A', 'from': dict(kind='atom', refs=refs[:1]),
+                 'to': dict(kind='gap', refs=refs[1:3]), 'electrons': 1}
+        probes, observed, expected = [], [], []
+        for kind, boundary, message in [
+                ('axis', RULES['ALONG_NEAR'] * 58, 'runs along a bond'),
+                ('hash', 1, 'runs over a hashed bond'),
+                ('gap', 10, 'head nearer a third atom than its gap')]:
+            for offset in (-0.02, 0.02):
+                y = boundary + offset
+                end = [40, 0]
+                points = [[0, 0], [30, 0], [50, 0], [40, y if kind == 'gap' else 60], [70, 60]]
+                poly = lambda x, y: [(x-1, y-1), (x+1, y-1), (x+1, y+1), (x-1, y+1)]
+                polys = [poly(10, 0), poly(20, 0), poly(30, 0)]
+                body = [Shape('arrow', 'poly', q, True, True, 0., '') for q in polys]
+                ink, axes, hulls = [], [], []
+                if kind == 'axis':
+                    ink.append(Shape('bond', 'line', [(0, y), (58, y)], False, False, 0.1, ''))
+                    axes.append(dict(atoms=[3, 4], p=[0, y], q=[58, y], box=[0, y, 58, y]))
+                elif kind == 'hash':
+                    for x in (15, 25):
+                        ink.append(Shape('bond', 'poly', poly(x, y + 1), True, True, 0., ''))
+                    hulls.append(dict(atoms=[3, 4], hull=[[14, y], [26, y], [26, y+2], [14, y+2]],
+                                      box=[14, y, 26, y+2]))
+                for line in ink:
+                    line.owner = ('bond', tuple(refs[3:]))
+                f = SimpleNamespace(curved=[arrow], report=dict(curved=[dict(id='A', start=None, end=end,
+                                    start_ref=None, end_ref=None)], pieces={}), xy=dict(zip(refs, points)).get,
+                                    atoms=dict.fromkeys(refs, {}), labeled=lambda _: False, bond_pt=58,
+                                    scene=lambda: dict(bonds=ink), bonds=[dict(a=refs[3], b=refs[4], style=kind)])
+                failed = (bool(cr._runs_along(f, 'A', body)) if kind == 'axis' else
+                          any(cr.shape_clear(s, h, overlap_only=True) <= 0
+                              for _, h in cr._hash_hulls(f) for s in body) if kind == 'hash' else
+                          bool(cr.det_arrows_ends(f)))
+                observed.append([message] if failed else [])
+                expected.append([message] if offset < 0 else [])
+                probes.append(dict(axes=axes, hulls=hulls, points=points, refs=refs, polys=polys, end=end))
+        self.assertEqual(observed, expected)
+        raw = subprocess.check_output(['node', str(Path(__file__).with_name('test_adapter.mjs')), '--route-cases'],
+                                      input=json.dumps(dict(rules=RULES, probes=probes)), text=True)
+        self.assertEqual(json.loads(raw), observed)
+
+    def test_manual_hbond_targets(self):
+        import fix_hbonds as fix
+        from rules import Finding
+        def pair(a, b):
+            return [dict(panel='P', species=k, sid='P.'+k, atom=1) for k in (a, b)]
+        first, second = pair('a', 'b'), pair('a', 'c')
+        lay = SimpleNamespace(panels=[dict(id='P', species=['a', 'b', 'c'], hbonds=[first, second])])
+        def targets(finding, crossing=False):
+            return fix._targets(lay, dict(checks=dict(test=dict(findings=[finding]))), crossing)
+        old = 'label (P.c:1) touches hbond P.b:1-P.a:1'
+        changed = Finding('different wording', kind='touch', atoms=('P.c:1', 'P.b:1', 'P.a:1'),
+                          hbonds=[('P.b:1', 'P.a:1')])
+        for item in (old, changed):
+            self.assertEqual(targets(item), [('P', first)])
+            self.assertEqual(targets(item, True), [('P', first), ('P', second)])
+
+
 class Inputs(unittest.TestCase):
+    def test_panel_diagnostics(self):
+        panel = dict(id='P', species=[dict(id='m', smiles='[CH4:1]')], eta=[{}], pseudobonds=[[]])
+        with self.assertRaises(specutil.SpecError) as caught:
+            load([panel])
+        for field in ('eta', 'pseudobond'):
+            self.assertIn(field, str(caught.exception))
+
+    def test_coordinated_stereocenter(self):
+        panels = [dict(id='P', species=[dict(id='m', smiles='[Zn+2:1][O-:2][CH:3]([F:4])[Cl:5]')])]
+        with self.assertRaisesRegex(specutil.SpecError, 'atom 3 is a stereocenter'):
+            load(panels)
+        load(panels, expected_stereo={'P.m:3': 'unspecified'})
+        with mock.patch('stereochemistry.potential_centers', side_effect=ValueError('bad center')):
+            with self.assertRaisesRegex(specutil.SpecError, 'stereocenters could not be checked'):
+                load(panels)
+
     def test_carbon_label_question(self):
         mol = dict(id='sub', smiles='[CH2:1]1[CH2:2][CH2:3]1')
         spec = load([dict(id='R', species=[dict(mol, show=[1, 2, 3])]),
@@ -340,6 +422,21 @@ class Inputs(unittest.TestCase):
         self.assertEqual(rows(29, 24, 22), [['A'], ['B'], ['C']])
         self.assertEqual(rows(10, 10, 10, 10), [['A', 'B'], ['C', 'D']])
         self.assertEqual(rows(40, 10, 10), [['A'], ['B', 'C']])
+
+    def test_rank_range_and_panel_reuse(self):
+        mol = dict(id='m', smiles='[CH2:1]1[CH2:2][CH2:3]1', show=[1])
+        spec = load([dict(id=p, species=[mol], title=p) for p in ('A', 'B')])
+        original, calls = layout.Layout.place_texts, []
+        def count(lay, pid):
+            calls.append(pid)
+            return original(lay, pid)
+        with mock.patch.object(layout.Layout, 'place_texts', count):
+            variants = specutil.resolve_candidates(spec, ['A'], 3)
+        self.assertGreater(calls.count('A'), calls.count('B'))
+        self.assertEqual(specutil.resolve_candidates(spec, ['A'], 3, first=2), variants[1:])
+        arrange = layout.Layout.arrange
+        with mock.patch.object(layout.Layout, 'arrange', lambda lay, **kw: arrange(lay)):
+            self.assertEqual(variants, specutil.resolve_candidates(spec, ['A'], 3))
 
     def test_ring_rotations_preserve_geometry_and_explicit_orientation(self):
         mol = dict(id='m', smiles='[CH2:1]1[CH2:2][CH2:3]1', show=[1])

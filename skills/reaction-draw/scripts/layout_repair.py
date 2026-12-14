@@ -14,8 +14,8 @@ import numpy as np
 
 import check_rules as rules
 import svg_geometry as co
-import layout
-import specutil
+import molecule_layout as layout
+import spec_data as specutil
 
 KINDS = {'chain_angles', 'four_bond', 'number_place', 'number_clear', 'label_bonds',
          'one_label_bonds', 'bond_lengths', 'charge_own_atom', 'arrows_ends', 'ring_substituents', 'hbond_dots', 'lone_pair_geometry', 'bond_crossing'}
@@ -751,11 +751,9 @@ def _best_move(lay, pid, gap, roots, original):
     return best
 
 
-def candidates(spec, result, figure):
+def candidates(lay, result, figure):
     """Yield the layout search's candidates (at most MAX_DRAWS from each start); no changes to the caller's spec."""
-    if not relevant(result):
-        return
-    lay = layout.Layout(spec)
+    spec = lay.spec
     lay.run()
     lay.number_sizes = {}
     lay.arrow_chords = _arrow_chords(result, figure)

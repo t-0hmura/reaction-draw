@@ -684,12 +684,15 @@ def _retain_growth(job, previous):
 
 def _layout_moves(spec, fig, result):
     """The layout search's alternatives (layout_repair.candidates).  Yields (resolved, options, note, 0)."""
+    import layout
     import layout_repair
+    if not layout_repair.relevant(result):
+        return
     options = _repair_options(fig, result)
     if not set(result['failed']).intersection({'arrows_ends', 'arrows_shape'}):
         options['ownMarginPx'] = 8.5
         options['ownHMinPx'] = 16
-    for resolved in layout_repair.candidates(spec, result, fig):
+    for resolved in layout_repair.candidates(layout.Layout(spec), result, fig):
         yield resolved, options, 'automatic layout search', 0
 
 
@@ -924,7 +927,7 @@ def _panel_proposals(spec, search, fig, result, base, initial_job, routes, notes
     def ranks(which, low, high):
         try:
             return [(dict(choice=dict.fromkeys(which, k), extra={}), r, 'settled layout %d of panel %s' % (k, ', '.join(which)))
-                    for k, r in specutil.resolve_candidates(spec, which, high) if k >= low]
+                    for k, r in specutil.resolve_candidates(spec, which, high, first=low)]
         except Exception as exc:
             notes.append('first layout: settle\'s other layouts: %s: %s' % (type(exc).__name__, exc))
             return []

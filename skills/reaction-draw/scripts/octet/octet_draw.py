@@ -497,365 +497,387 @@ def build_job(resolved, options=None):
         return len(captions) - 1
 
     refs, index, atoms, bond_rows, drawn_order, used, shown, nbrs, pos, lines_at, kek_ok = _structure(panels, doc_style, bond_pt, notes)
-    pairs = {}
-    for p in panels:
-        for ref in p.get('lone_pairs', []):
-            if ref not in index:
-                raise OctetError('panel %s: lone pair on unknown atom %r' % (p.get('id'), ref))
-            pairs[ref] = pairs.get(ref, 0) + 1
+    def atom_labels():
+        pairs = {}
+        for p in panels:
+            for ref in p.get('lone_pairs', []):
+                if ref not in index:
+                    raise OctetError('panel %s: lone pair on unknown atom %r' % (p.get('id'), ref))
+                pairs[ref] = pairs.get(ref, 0) + 1
 
-    moved = folded_h_off_pair_seats(panels, atoms, index, pos, shown, pairs)
+        moved = folded_h_off_pair_seats(panels, atoms, index, pos, shown, pairs)
 
-    doc_atoms, fixed_labels = [], []
-    for k, a in enumerate(atoms):
-        ref, el, label = refs[k], a.get('el') or 'C', a.get('label')
-        charge = int(a.get('charge') or 0)
-        x, y = moved.get(ref, (float(a['x']), float(a['y'])))
-        e = {'label': el if ELEMENT.match(el) else 'C', 'x': round(x, 4), 'y': round(-y, 4), 'hiddenNumber': str(k)}
-        if a.get('isotope'):
-            e['isotope'] = int(a['isotope'])
-        if a.get('radical'):
-            e['radical'] = int(a['radical'])
-            e['angles'] = {'radical0': 30, **({'radical1': 330} if a['radical'] == 2 else {})}
-        if a.get('hidden_h'):
-            e['hidden'] = True
-        if a.get('center'):
-            e['centre'] = {'atoms': [index[r] for r in a['center']]}
-        if a.get('preserve_h') or a.get('ts'):
-            e['implicitHCount'] = int(a.get('h') or 0)
-        color = (a.get('color') or '').lower() or None
-        if a.get('kind') == 'cut':
-            e['attach'] = True       # Octet's wavy attachment point: the chain is cut here (CDXML: a wavy external connection)
-        residue = label if label and (a.get('kind') == 'residue' or el in ('*', 'R')) else None
-        if (label and a.get('kind') == 'abbrev'
-                and caption_abbrev(label, el, charge, a.get('chemical'), text_side((x, y), shown[ref]))):
-            # A phrase is one caption in either direction. As a formula it would
-            # acquire subscripts and spaces with no measurable glyph positions.
-            residue = label
-        numbered = NUMBERED.match(label) if label and a.get('kind', 'atom') == 'atom' and not residue else None
-        if numbered and numbered.group(1) == el and el != 'H':
-            # An atom numbered with its element (O3, N1'): Octet would draw the digits of the label as a subscript (O3
-            # as ozone) and stop the bonds at the box round the whole label.  The atom keeps its own symbol, where the
-            # bonds stop, and the number follows it at full size as a caption that moves with the atom.
-            if el == 'C':
-                e['shown'] = True
-            text = numbered.group(2) + numbered.group(3).replace("'", '\u2032').replace('"', '\u2033')
-            dy = number_after_seat((x, y), lines_at[ref], text_width(el, label_pt, bond_pt) / 2.0,
-                                   text_width(text, label_pt, bond_pt), cap_h)
-            c = caption(text, x + text_width(el, label_pt, bond_pt) / 2.0, -(y + dy + cap_h / 2), 'left', color=color)
-            attached.append({'caption': cap(c, 'label_number'), 'atom': k})
-        elif residue:
-            # A residue's name (Glu170) beside a bare root vertex: Octet draws the digits of an atom label as subscripts.
-            e['label'] = 'C'
-            me = (x, y)
-            side = text_side(me, shown[ref])
-            if side == 'left':
-                c = caption(residue, x + ROOT_GAP, -(y + cap_h / 2), 'left', color=color)
-            elif side == 'right':
-                c = caption(residue, x - ROOT_GAP, -(y + cap_h / 2), 'right', color=color)
-            else:
-                up = sum(q[1] - y for q in shown[ref]) > 0          # bond goes down: the name goes above
-                c = caption(residue, x, -(y - ROOT_GAP) if up else -(y + ROOT_GAP + cap_h), 'center', color=color)
-            attached.append({'caption': cap(c, 'abbrev' if a.get('kind') == 'abbrev' else 'residue'), 'atom': k})
-        elif label and (label != el or a.get('kind') == 'abbrev'):   # an abbreviation spelled like its element (P) is text, not the atom (PH2)
-            form = parse_h_label(label, el) if ELEMENT.match(el) else None
-            want_h = int(a.get('display_h', a.get('h')) or 0) if a.get('preserve_h') or a.get('ts') else max(0, octet_hydrogens(el, charge, used[ref]) - int(a.get('radical') or 0))
-            if a.get('display_h') is not None:
-                want_h = a['display_h']
-            if form is not None and form[1] == want_h and (form[0] is not None or want_h == 0):
-                rtl, steep = auto_reading((x, y), shown[ref])
+        doc_atoms, fixed_labels = [], []
+        for k, a in enumerate(atoms):
+            ref, el, label = refs[k], a.get('el') or 'C', a.get('label')
+            charge = int(a.get('charge') or 0)
+            x, y = moved.get(ref, (float(a['x']), float(a['y'])))
+            e = {'label': el if ELEMENT.match(el) else 'C', 'x': round(x, 4), 'y': round(-y, 4), 'hiddenNumber': str(k)}
+            if a.get('isotope'):
+                e['isotope'] = int(a['isotope'])
+            if a.get('radical'):
+                e['radical'] = int(a['radical'])
+                e['angles'] = {'radical0': 30, **({'radical1': 330} if a['radical'] == 2 else {})}
+            if a.get('hidden_h'):
+                e['hidden'] = True
+            if a.get('center'):
+                e['centre'] = {'atoms': [index[r] for r in a['center']]}
+            if a.get('preserve_h') or a.get('ts'):
+                e['implicitHCount'] = int(a.get('h') or 0)
+            color = (a.get('color') or '').lower() or None
+            if a.get('kind') == 'cut':
+                e['attach'] = True       # Octet's wavy attachment point: the chain is cut here (CDXML: a wavy external connection)
+            residue = label if label and (a.get('kind') == 'residue' or el in ('*', 'R')) else None
+            if (label and a.get('kind') == 'abbrev'
+                    and caption_abbrev(label, el, charge, a.get('chemical'), text_side((x, y), shown[ref]))):
+                # A phrase is one caption in either direction. As a formula it would
+                # acquire subscripts and spaces with no measurable glyph positions.
+                residue = label
+            numbered = NUMBERED.match(label) if label and a.get('kind', 'atom') == 'atom' and not residue else None
+            if numbered and numbered.group(1) == el and el != 'H':
+                # An atom numbered with its element (O3, N1'): Octet would draw the digits of the label as a subscript (O3
+                # as ozone) and stop the bonds at the box round the whole label.  The atom keeps its own symbol, where the
+                # bonds stop, and the number follows it at full size as a caption that moves with the atom.
                 if el == 'C':
                     e['shown'] = True
-                if form[0] == 'first':
-                    if rtl or steep or not shown[ref]:
-                        e['align'] = 'right'
-                    else:
-                        notes.append('%s: label %s would put the H on the bond side; Octet reads it the other way' % (ref, label))
-                elif form[0] == 'after':
-                    if not shown[ref]:
-                        e['align'] = 'left'
-                    elif rtl:
-                        notes.append('%s: label %s would put the H on the bond side; Octet reads it the other way' % (ref, label))
-                # the written H stand away from the drawn bonds: where Octet's own reading puts them near a bond and
-                # another side is clearly freer, that side is set
-                if shown[ref] and want_h and 'align' not in e:
-                    best, own, room = h_side((x, y), shown[ref])
-                    if room[own] < 60 and room[best] > room[own] + 20:
-                        e['align'] = {'left': 'right', 'right': 'left', 'above': 'above', 'below': 'below'}[best]
-            elif form is not None:
-                # Octet would count another number of hydrogens: the label is written out as text
-                e['text'] = label
-                e['chemical'] = False
-                if el == 'C':
-                    e['shown'] = True
-                e['align'] = text_side((x, y), shown[ref])
-                notes.append('%s: label %s written as text (Octet counts %d H for %s here)' % (ref, label, want_h, el))
-            else:
-                e['text'] = label
-                if not a.get('chemical'):
+                text = numbered.group(2) + numbered.group(3).replace("'", '\u2032').replace('"', '\u2033')
+                dy = number_after_seat((x, y), lines_at[ref], text_width(el, label_pt, bond_pt) / 2.0,
+                                       text_width(text, label_pt, bond_pt), cap_h)
+                c = caption(text, x + text_width(el, label_pt, bond_pt) / 2.0, -(y + dy + cap_h / 2), 'left', color=color)
+                attached.append({'caption': cap(c, 'label_number'), 'atom': k})
+            elif residue:
+                # A residue's name (Glu170) beside a bare root vertex: Octet draws the digits of an atom label as subscripts.
+                e['label'] = 'C'
+                me = (x, y)
+                side = text_side(me, shown[ref])
+                if side == 'left':
+                    c = caption(residue, x + ROOT_GAP, -(y + cap_h / 2), 'left', color=color)
+                elif side == 'right':
+                    c = caption(residue, x - ROOT_GAP, -(y + cap_h / 2), 'right', color=color)
+                else:
+                    up = sum(q[1] - y for q in shown[ref]) > 0          # bond goes down: the name goes above
+                    c = caption(residue, x, -(y - ROOT_GAP) if up else -(y + ROOT_GAP + cap_h), 'center', color=color)
+                attached.append({'caption': cap(c, 'abbrev' if a.get('kind') == 'abbrev' else 'residue'), 'atom': k})
+            elif label and (label != el or a.get('kind') == 'abbrev'):   # an abbreviation spelled like its element (P) is text, not the atom (PH2)
+                form = parse_h_label(label, el) if ELEMENT.match(el) else None
+                want_h = int(a.get('display_h', a.get('h')) or 0) if a.get('preserve_h') or a.get('ts') else max(0, octet_hydrogens(el, charge, used[ref]) - int(a.get('radical') or 0))
+                if a.get('display_h') is not None:
+                    want_h = a['display_h']
+                if form is not None and form[1] == want_h and (form[0] is not None or want_h == 0):
+                    rtl, steep = auto_reading((x, y), shown[ref])
+                    if el == 'C':
+                        e['shown'] = True
+                    if form[0] == 'first':
+                        if rtl or steep or not shown[ref]:
+                            e['align'] = 'right'
+                        else:
+                            notes.append('%s: label %s would put the H on the bond side; Octet reads it the other way' % (ref, label))
+                    elif form[0] == 'after':
+                        if not shown[ref]:
+                            e['align'] = 'left'
+                        elif rtl:
+                            notes.append('%s: label %s would put the H on the bond side; Octet reads it the other way' % (ref, label))
+                    # the written H stand away from the drawn bonds: where Octet's own reading puts them near a bond and
+                    # another side is clearly freer, that side is set
+                    if shown[ref] and want_h and 'align' not in e:
+                        best, own, room = h_side((x, y), shown[ref])
+                        if room[own] < 60 and room[best] > room[own] + 20:
+                            e['align'] = {'left': 'right', 'right': 'left', 'above': 'above', 'below': 'below'}[best]
+                elif form is not None:
+                    # Octet would count another number of hydrogens: the label is written out as text
+                    e['text'] = label
                     e['chemical'] = False
-                e['align'] = text_side((x, y), shown[ref])
-        elif label == 'C' and el == 'C':
-            e['shown'] = True       # a bare carbon the spec asks to show (the C of CO2): Octet hides carbon symbols unless 'shown'
-        elif label is None and el != 'C' and ELEMENT.match(el):
-            notes.append('%s: %s has no label; Octet draws heteroatoms with their symbol' % (ref, el))
-        if charge:
-            e['charge'] = charge
-            if a.get('circled'):
-                e['circled'] = True
-        if a.get('charge_angle') is not None:
-            e['angles'] = {'charge': round(float(a['charge_angle']) % 360.0, 3)}
-            fixed_angles.append(k)
-        # The page also tries alternate alignments of written labels when
-        # placing H. Preserve the word order chosen above on every pass.
-        if e.get('text') and reversed_badly(e['text']):
-            e['align'] = written_side(e['text'], e['align'])
-            fixed_labels.append(k)
-        elif 'native_align' in a:
-            e['align'] = a['native_align']
-            fixed_labels.append(k)
-        if pairs.get(ref):
-            e['pairs'] = min(4, pairs[ref])
-        if a.get('oxidation') is not None:
-            from iupac_features import roman
-            e['ox'] = int(a['oxidation'])
-            kcap = cap(caption('^{%s}' % roman(a['oxidation']), x + 0.45, -(y + 0.25), 'left'), 'oxidation')
-            attached.append({'caption': kcap, 'atom': k})
-        if color:
-            e['colour'] = color          # (a residue's root vertex shows nothing; its name carries the color too)
-        if a.get('number'):
-            if el == 'H':
-                notes.append('%s: number %r refused: numbers never go on an H drawn as a letter' % (ref, a['number']))
-            else:
-                n = caption(str(a['number']), x, -(y + 0.6), 'center', size=number_pt)
-                if number_font:
-                    n['font'] = number_font
-                numbers.append({'atom': k, 'caption': cap(n, 'number')})
-        doc_atoms.append(e)
+                    if el == 'C':
+                        e['shown'] = True
+                    e['align'] = text_side((x, y), shown[ref])
+                    notes.append('%s: label %s written as text (Octet counts %d H for %s here)' % (ref, label, want_h, el))
+                else:
+                    e['text'] = label
+                    if not a.get('chemical'):
+                        e['chemical'] = False
+                    e['align'] = text_side((x, y), shown[ref])
+            elif label == 'C' and el == 'C':
+                e['shown'] = True       # a bare carbon the spec asks to show (the C of CO2): Octet hides carbon symbols unless 'shown'
+            elif label is None and el != 'C' and ELEMENT.match(el):
+                notes.append('%s: %s has no label; Octet draws heteroatoms with their symbol' % (ref, el))
+            if charge:
+                e['charge'] = charge
+                if a.get('circled'):
+                    e['circled'] = True
+            if a.get('charge_angle') is not None:
+                e['angles'] = {'charge': round(float(a['charge_angle']) % 360.0, 3)}
+                fixed_angles.append(k)
+            # The page also tries alternate alignments of written labels when
+            # placing H. Preserve the word order chosen above on every pass.
+            if e.get('text') and reversed_badly(e['text']):
+                e['align'] = written_side(e['text'], e['align'])
+                fixed_labels.append(k)
+            elif 'native_align' in a:
+                e['align'] = a['native_align']
+                fixed_labels.append(k)
+            if pairs.get(ref):
+                e['pairs'] = min(4, pairs[ref])
+            if a.get('oxidation') is not None:
+                from iupac_features import roman
+                e['ox'] = int(a['oxidation'])
+                kcap = cap(caption('^{%s}' % roman(a['oxidation']), x + 0.45, -(y + 0.25), 'left'), 'oxidation')
+                attached.append({'caption': kcap, 'atom': k})
+            if color:
+                e['colour'] = color          # (a residue's root vertex shows nothing; its name carries the color too)
+            if a.get('number'):
+                if el == 'H':
+                    notes.append('%s: number %r refused: numbers never go on an H drawn as a letter' % (ref, a['number']))
+                else:
+                    n = caption(str(a['number']), x, -(y + 0.6), 'center', size=number_pt)
+                    if number_font:
+                        n['font'] = number_font
+                    numbers.append({'atom': k, 'caption': cap(n, 'number')})
+            doc_atoms.append(e)
+        return doc_atoms, fixed_labels
 
-    doc_bonds, move_ends = [], []
-    # Octet counts hydrogen-bond and other dotted lines as an atom's neighbours when it places a double bond's second line,
-    # so a C=O whose O takes hydrogen bonds is drawn off centre; for a double bond with such an end, the side is set here
-    # by Octet's own rule over the covalent bonds only
-    dotted = {r for p in panels for pair in p.get('hbonds', []) + p.get('pseudobonds', []) for r in pair}
-    cov = collections.defaultdict(list)
-    for edge in bond_rows:
-        cov[edge['a']].append(edge['b'])
-        cov[edge['b']].append(edge['a'])
-    shown_label = {refs[k]: (a.get('el') or 'C') != 'C' or bool(a.get('label')) for k, a in enumerate(atoms)}
-    def double_side(a, b):
-        seen, stack = {a}, [a]
-        while stack:                                        # a ring bond: Octet's ring rule needs no help
-            x = stack.pop()
-            for y in cov[x]:
-                if (x, y) != (a, b) and y not in seen:
-                    if y == b:
-                        return None
-                    seen.add(y)
-                    stack.append(y)
-        p0, p1 = pos[a], pos[b]
-        def cross(r):
-            return (p1[0] - p0[0]) * (pos[r][1] - p0[1]) - (p1[1] - p0[1]) * (pos[r][0] - p0[0])
-        if len(cov[a]) == 1 or len(cov[b]) == 1:
-            inner = b if len(cov[a]) == 1 else a
-            outer = a if inner == b else b
-            if len(cov[inner]) == 2 and not shown_label[inner]:
-                v = cross([r for r in cov[inner] if r != outer][0])
-                return 'left' if v < 0 else 'right'
-            return 'centre'
-        if shown_label[a] and shown_label[b]:
-            return 'centre'
-        v = sum(cross(r) for r in cov[a] + cov[b] if r not in (a, b)) or cross([r for r in cov[a] if r != b][0])
-        return 'left' if v < 0 else 'right'
-    for k, b in enumerate(bond_rows):
-        e = {'atoms': [index[b['a']], index[b['b']]], 'type': int(drawn_order[k])}
-        if b.get('haptic'):
-            e['type'] = 4
-        if b.get('move') in (b['a'], b['b']):
-            move_ends.append({'bond': k, 'atom': index[b['move']]})      # this end moves when the bond is lengthened
-        if b.get('order') == 1.5 and not kek_ok and not b.get('haptic'):
-            e['display'] = 'dashed'
-        st = b.get('style') or 'plain'
-        if st == 'wedge':
-            e['stereo'] = 1
-        elif st == 'hash':
-            e['stereo'] = 6
-        elif st in ('bold', 'dashed', 'wavy', 'hashed', 'hollow', 'partial', '1.5'):
-            e['display'] = 'dashed' if st in ('partial', '1.5') else st
-        elif st not in ('plain', 'coord'):
-            raise OctetError('bond %s-%s: style %r' % (b['a'], b['b'], st))
-        if st == '1.5':
-            # Force a main line on the axis and its dashed companion inside the
-            # shortest ring; without a ring, face the other substituents.
-            adj = {r: [] for r in index}
-            for edge in bond_rows:
-                if edge is not b:
-                    adj[edge['a']].append(edge['b'])
-                    adj[edge['b']].append(edge['a'])
-            styles = {frozenset((edge['a'], edge['b'])): edge.get('style') for edge in bond_rows}
-            ring = delocalized_ring(adj, b['a'], b['b'], styles)
-            p0, p1 = pos[b['a']], pos[b['b']]
-            def cross(r, p0=p0, p1=p1):
+    def bond_lines():
+        doc_bonds, move_ends = [], []
+        # Octet counts hydrogen-bond and other dotted lines as an atom's neighbours when it places a double bond's second line,
+        # so a C=O whose O takes hydrogen bonds is drawn off centre; for a double bond with such an end, the side is set here
+        # by Octet's own rule over the covalent bonds only
+        dotted = {r for p in panels for pair in p.get('hbonds', []) + p.get('pseudobonds', []) for r in pair}
+        cov = collections.defaultdict(list)
+        for edge in bond_rows:
+            cov[edge['a']].append(edge['b'])
+            cov[edge['b']].append(edge['a'])
+        shown_label = {refs[k]: (a.get('el') or 'C') != 'C' or bool(a.get('label')) for k, a in enumerate(atoms)}
+        def double_side(a, b):
+            seen, stack = {a}, [a]
+            while stack:                                        # a ring bond: Octet's ring rule needs no help
+                x = stack.pop()
+                for y in cov[x]:
+                    if (x, y) != (a, b) and y not in seen:
+                        if y == b:
+                            return None
+                        seen.add(y)
+                        stack.append(y)
+            p0, p1 = pos[a], pos[b]
+            def cross(r):
                 return (p1[0] - p0[0]) * (pos[r][1] - p0[1]) - (p1[1] - p0[1]) * (pos[r][0] - p0[0])
-            def angle(end, r, p0=p0, p1=p1, a=b['a']):
-                o, q = (p0, p1) if end == a else (p1, p0)
-                t = math.degrees(math.atan2(pos[r][1] - o[1], pos[r][0] - o[0]) - math.atan2(q[1] - o[1], q[0] - o[0])) % 360
-                return min(t, 360 - t)
-            value = ring_side(ring, styles, cross, angle) if ring else sum(cross(r) for r in adj[b['a']] + adj[b['b']])
-            e['position'] = 'left' if value < 0 else 'right'
-        if drawn_order[k] == 2 and st == 'plain' and not b.get('haptic') and (b['a'] in dotted or b['b'] in dotted):
-            side = double_side(b['a'], b['b'])
-            if side:
-                e['position'] = side
-        if b.get('color'):
-            e['colour'] = b['color'].lower()
-        doc_bonds.append(e)
-    ts_frames = []
-    for p in panels:
-        for pair in p.get('pseudobonds', []):
-            doc_bonds.append({'atoms': [index[r] for r in pair], 'type': 10})
-        for pair in p.get('hbonds', []):
-            if len(pair) != 2 or any(r not in index for r in pair):
-                raise OctetError('panel %s: hydrogen bond %r' % (p.get('id'), pair))
-            doc_bonds.append({'atoms': [index[pair[0]], index[pair[1]]], 'type': 10})
-        for bx in p.get('boxes', []):
-            s = {'kind': bx.get('kind', 'box'), 'x1': round(float(bx['x1']), 4), 'y1': round(-float(bx['y1']), 4),
-                 'x2': round(float(bx['x2']), 4), 'y2': round(-float(bx['y2']), 4)}
-            if s['kind'] not in ('box', 'rounded', 'oval', 'brackets'):
-                raise OctetError('panel %s: box kind %r' % (p.get('id'), s['kind']))
-            if bx.get('color'):
-                s['colour'] = bx['color'].lower()
-            if bx.get('dashed'):
-                s['dashed'] = True
-            if bx.get('polymer'):
-                from specutil import plain_text as _plain_text
-                poly = bx['polymer']
-                sub_plain = _plain_text(poly['subscript'])
-                s['polymer'] = {'usage': 'sru', 'label': sub_plain}
-            shapes.append(s)
-            if bx.get('ts'):
-                k = cap(caption('‡', float(bx['x2']) + .25, baseline(float(bx['y1']) - .2, label_pt),
-                                'left', size=label_pt), 'ts')
-                ts_frames.append({'shape': len(shapes) - 1, 'caption': k,
-                                  'atoms': [index[a['ref']] for a in p['atoms']
-                                            if a.get('species') in (bx.get('ts_species') or [bx['ts']])]})
-            elif bx.get('polymer'):
-                poly = bx['polymer']
-                sub_pt = round(label_pt * 0.85, 2)
-                is_var = bool(re.fullmatch(r'[a-zA-Z]', _plain_text(poly['subscript'])))
-                cap(caption(poly['subscript'], float(bx['x2']) + .30, baseline(float(bx['y2']) + .05, sub_pt),
-                            'left', size=sub_pt, italic=is_var), 'polymer_subscript')
-        for t in p.get('texts', []):
-            size = float(t.get('size') or label_pt)
-            c = caption(t['text'], float(t['x']), baseline(t['y'], size, t['text'].count('\n') + 1), t.get('align', 'center'),
-                        size=t.get('size'), color=t.get('color'))
-            k = cap(c, 'text')
-            if t.get('near') in index:       # a text placed near an atom moves with it (a lengthened bond)
-                attached.append({'caption': k, 'atom': index[t['near']]})
-        title = p.get('title')
-        if title and title.get('text'):
-            tx, ty = title.get('x'), title.get('y')
-            tsize = float(title.get('size') or title_pt)
-            k = cap(caption(title['text'], float(tx or 0.0), baseline(ty, tsize) if ty is not None else 0.0, 'center',
-                            size=tsize if abs(tsize - label_pt) > 1e-6 else None), 'title')
-            titles.append({'caption': k, 'atoms': [index[a['ref']] for a in p.get('atoms', [])], 'autoX': tx is None, 'autoY': ty is None, 'generated': title.get('auto', False)})
-        for c in p.get('curved', []):
-            def end(e, what):
-                kind, rs = e.get('kind'), e.get('refs') or []
-                if kind not in ('atom', 'bond', 'gap') or len(rs) != (1 if kind == 'atom' else 2) or any(r not in index for r in rs):
-                    raise OctetError('curved arrow %s: bad %s %r' % (c.get('id'), what, e))
-                result = {'kind': kind, 'atoms': [index[r] for r in rs]}
-                if kind == 'gap' and what == 'end':
-                    from specutil import gap_receiver
-                    ref = gap_receiver(c)
-                    if ref is not None:
-                        result['receiver'] = index[ref]
-                return result
-            curved.append({'id': str(c.get('id') or 'C%d' % (len(curved) + 1)), 'src': end(c['from'], 'start'), 'snk': end(c['to'], 'end'),
-                           'electrons': int(c.get('electrons', 2)), **({'bend': float(c['bend'])} if c.get('bend') is not None else {})})
-    straight_names, arrow_groups = [], []
-    for k, ra in enumerate(resolved.get('reaction_arrows') or []):
-        kind = ARROW_KINDS.get(ra.get('kind', 'single'))
-        if not kind:
-            raise OctetError('reaction arrow %d: kind %r' % (k, ra.get('kind')))
-        arrows.append({'kind': kind, 'x1': round(float(ra['x1']), 4), 'y1': round(-float(ra['y1']), 4), 'x2': round(float(ra['x2']), 4),
-                       'y2': round(-float(ra['y2']), 4), 'colour': '#000000', **({'style': 'bold'} if ra.get('weight') == 'bold' else {}),
-                       **({'start': 'none', 'end': 'none'} if ra.get('kind') == 'stoich' else {}),
-                       **({'ratio': float(ra['ratio'])} if ra.get('ratio') else {})})
-        arrow_index = len(arrows) - 1
-        if ra.get('kind') in ('both', 'stoich'):
-            first = arrows[-1]
-            second = dict(first)
-            dx, dy = first['x2'] - first['x1'], first['y2'] - first['y1']
-            length = math.hypot(dx, dy) or 1
-            nx, ny = -dy / length * 0.11, dx / length * 0.11
-            for end in ('1', '2'):
-                first['x' + end] += nx
-                first['y' + end] += ny
-                second['x' + end] -= nx
-                second['y' + end] -= ny
-            if ra['kind'] == 'both':
-                second['x1'], second['x2'] = second['x2'], second['x1']
-                second['y1'], second['y2'] = second['y2'], second['y1']
-            arrows.append(second)
-            arrow_groups.append({'kind': ra['kind'], 'indices': [arrow_index, arrow_index + 1]})
-            straight_names.append(str(ra.get('id') or 'R%d' % (k + 1)) + '-back')
-        straight_names.append(str(ra.get('id') or 'R%d' % (k + 1)))
-        for side in ('above', 'below'):
-            if ra.get(side):
-                c = caption(ra[side], 0.0, 0.0, 'center')
-                if re.search(r'\d', c['text']):
-                    c.setdefault('runs', [{'text': c['text']}])  # Octet sets a condition on an arrow as a formula (digits after letters become subscripts) unless it has runs
-                c['on'] = {'arrow': arrow_index, 'side': side}
-                cap(c, 'condition')
-    # Keep a normal molecular graph for editing, with a labelled end-on view
-    # to its right. The six line segments and the circle are native graphics.
-    right = max((x for x, _ in pos.values()), default=0)
-    for panel in panels:
-        for view in panel.get('projections', []):
-            if view['kind'] != 'newman':
-                continue
-            ordered = list(view['points'])
-            right += 4
-            cy = -sum(pos[ref][1] for ref in ordered) / len(ordered)
-            radius = .66
-            shapes.append(dict(kind='oval', x1=right-radius, x2=right+radius, y1=cy+radius, y2=cy-radius))
-            group = []
-            for j, ref in enumerate(ordered[2:]):
-                atom = atoms[index[ref]]
-                text = atom['label'] or atom['el']
-                if atom['kind'] == 'atom':
-                    h = atom.get('h', 0)
-                    text = atom['el'] + ('H' if h else '') + ('_{%d}' % h if h > 1 else '')
-                angle = math.radians((-90, 150, 30, 90, -30, 210)[j])
-                dx, dy = math.cos(angle), math.sin(angle)
-                inner = 0 if j < 3 else radius
-                group.append(len(arrows))
-                arrows.append(dict(kind='reaction', x1=right+inner*dx, y1=cy+inner*dy,
-                                   x2=right+1.38*dx, y2=cy+1.38*dy, start='none', end='none', colour='#000000'))
-                straight_names.append('newman-' + ref)
-                align = 'center' if abs(dx) < .01 else 'right' if dx < 0 else 'left'
-                cap(caption(text, right+1.85*dx, baseline(-cy-1.85*dy, label_pt), align), 'newman')
-            arrow_groups.append({'kind': 'newman', 'indices': group})
-            right += 4
-    # Open delocalized ligands use a native editable headless curve; closed ones use Octet's haptic ellipse.
-    for panel in panels:
-        for eta in panel.get('eta', []):
-            if not eta.get('path'):
-                continue
-            curve_index = len(arrows)
-            points = [pos[ref] for ref in eta['path']]
-            x, y = pos[eta['center']]
-            points = [(x + .65 * (px - x), -(y + .65 * (py - y))) for px, py in points]
-            curve = []
-            for i, point in enumerate(points):
-                before, after = points[max(0, i - 1)], points[min(len(points) - 1, i + 1)]
-                tangent = ((after[0] - before[0]) / 6, (after[1] - before[1]) / 6)
-                curve.append({'at': point, 'c1': [point[k] - tangent[k] for k in (0, 1)], 'c2': [point[k] + tangent[k] for k in (0, 1)]})
-            arrows.append({'kind': 'curve', 'x1': points[0][0], 'y1': points[0][1], 'x2': points[-1][0], 'y2': points[-1][1],
-                           'curve': {'points': curve}, 'start': 'none', 'end': 'none', 'colour': '#000000'})
-            arrow_groups.append({'kind': 'delocalization', 'indices': [curve_index], 'center': eta['center']})
-            straight_names.append('eta-curve-' + eta['center'])
+            if len(cov[a]) == 1 or len(cov[b]) == 1:
+                inner = b if len(cov[a]) == 1 else a
+                outer = a if inner == b else b
+                if len(cov[inner]) == 2 and not shown_label[inner]:
+                    v = cross([r for r in cov[inner] if r != outer][0])
+                    return 'left' if v < 0 else 'right'
+                return 'centre'
+            if shown_label[a] and shown_label[b]:
+                return 'centre'
+            v = sum(cross(r) for r in cov[a] + cov[b] if r not in (a, b)) or cross([r for r in cov[a] if r != b][0])
+            return 'left' if v < 0 else 'right'
+        for k, b in enumerate(bond_rows):
+            e = {'atoms': [index[b['a']], index[b['b']]], 'type': int(drawn_order[k])}
+            if b.get('haptic'):
+                e['type'] = 4
+            if b.get('move') in (b['a'], b['b']):
+                move_ends.append({'bond': k, 'atom': index[b['move']]})      # this end moves when the bond is lengthened
+            if b.get('order') == 1.5 and not kek_ok and not b.get('haptic'):
+                e['display'] = 'dashed'
+            st = b.get('style') or 'plain'
+            if st == 'wedge':
+                e['stereo'] = 1
+            elif st == 'hash':
+                e['stereo'] = 6
+            elif st in ('bold', 'dashed', 'wavy', 'hashed', 'hollow', 'partial', '1.5'):
+                e['display'] = 'dashed' if st in ('partial', '1.5') else st
+            elif st not in ('plain', 'coord'):
+                raise OctetError('bond %s-%s: style %r' % (b['a'], b['b'], st))
+            if st == '1.5':
+                # Force a main line on the axis and its dashed companion inside the
+                # shortest ring; without a ring, face the other substituents.
+                adj = {r: [] for r in index}
+                for edge in bond_rows:
+                    if edge is not b:
+                        adj[edge['a']].append(edge['b'])
+                        adj[edge['b']].append(edge['a'])
+                styles = {frozenset((edge['a'], edge['b'])): edge.get('style') for edge in bond_rows}
+                ring = delocalized_ring(adj, b['a'], b['b'], styles)
+                p0, p1 = pos[b['a']], pos[b['b']]
+                def cross(r, p0=p0, p1=p1):
+                    return (p1[0] - p0[0]) * (pos[r][1] - p0[1]) - (p1[1] - p0[1]) * (pos[r][0] - p0[0])
+                def angle(end, r, p0=p0, p1=p1, a=b['a']):
+                    o, q = (p0, p1) if end == a else (p1, p0)
+                    t = math.degrees(math.atan2(pos[r][1] - o[1], pos[r][0] - o[0]) - math.atan2(q[1] - o[1], q[0] - o[0])) % 360
+                    return min(t, 360 - t)
+                value = ring_side(ring, styles, cross, angle) if ring else sum(cross(r) for r in adj[b['a']] + adj[b['b']])
+                e['position'] = 'left' if value < 0 else 'right'
+            if drawn_order[k] == 2 and st == 'plain' and not b.get('haptic') and (b['a'] in dotted or b['b'] in dotted):
+                side = double_side(b['a'], b['b'])
+                if side:
+                    e['position'] = side
+            if b.get('color'):
+                e['colour'] = b['color'].lower()
+            doc_bonds.append(e)
+        return doc_bonds, move_ends
+
+    def panel_annotations():
+        ts_frames = []
+        for p in panels:
+            for pair in p.get('pseudobonds', []):
+                doc_bonds.append({'atoms': [index[r] for r in pair], 'type': 10})
+            for pair in p.get('hbonds', []):
+                if len(pair) != 2 or any(r not in index for r in pair):
+                    raise OctetError('panel %s: hydrogen bond %r' % (p.get('id'), pair))
+                doc_bonds.append({'atoms': [index[pair[0]], index[pair[1]]], 'type': 10})
+            for bx in p.get('boxes', []):
+                s = {'kind': bx.get('kind', 'box'), 'x1': round(float(bx['x1']), 4), 'y1': round(-float(bx['y1']), 4),
+                     'x2': round(float(bx['x2']), 4), 'y2': round(-float(bx['y2']), 4)}
+                if s['kind'] not in ('box', 'rounded', 'oval', 'brackets'):
+                    raise OctetError('panel %s: box kind %r' % (p.get('id'), s['kind']))
+                if bx.get('color'):
+                    s['colour'] = bx['color'].lower()
+                if bx.get('dashed'):
+                    s['dashed'] = True
+                if bx.get('polymer'):
+                    from spec_data import plain_text as _plain_text
+                    poly = bx['polymer']
+                    sub_plain = _plain_text(poly['subscript'])
+                    s['polymer'] = {'usage': 'sru', 'label': sub_plain}
+                shapes.append(s)
+                if bx.get('ts'):
+                    k = cap(caption('‡', float(bx['x2']) + .25, baseline(float(bx['y1']) - .2, label_pt),
+                                    'left', size=label_pt), 'ts')
+                    ts_frames.append({'shape': len(shapes) - 1, 'caption': k,
+                                      'atoms': [index[a['ref']] for a in p['atoms']
+                                                if a.get('species') in (bx.get('ts_species') or [bx['ts']])]})
+                elif bx.get('polymer'):
+                    poly = bx['polymer']
+                    sub_pt = round(label_pt * 0.85, 2)
+                    is_var = bool(re.fullmatch(r'[a-zA-Z]', _plain_text(poly['subscript'])))
+                    cap(caption(poly['subscript'], float(bx['x2']) + .30, baseline(float(bx['y2']) + .05, sub_pt),
+                                'left', size=sub_pt, italic=is_var), 'polymer_subscript')
+            for t in p.get('texts', []):
+                size = float(t.get('size') or label_pt)
+                c = caption(t['text'], float(t['x']), baseline(t['y'], size, t['text'].count('\n') + 1), t.get('align', 'center'),
+                            size=t.get('size'), color=t.get('color'))
+                k = cap(c, 'text')
+                if t.get('near') in index:       # a text placed near an atom moves with it (a lengthened bond)
+                    attached.append({'caption': k, 'atom': index[t['near']]})
+            title = p.get('title')
+            if title and title.get('text'):
+                tx, ty = title.get('x'), title.get('y')
+                tsize = float(title.get('size') or title_pt)
+                k = cap(caption(title['text'], float(tx or 0.0), baseline(ty, tsize) if ty is not None else 0.0, 'center',
+                                size=tsize if abs(tsize - label_pt) > 1e-6 else None), 'title')
+                titles.append({'caption': k, 'atoms': [index[a['ref']] for a in p.get('atoms', [])], 'autoX': tx is None, 'autoY': ty is None, 'generated': title.get('auto', False)})
+            for c in p.get('curved', []):
+                def end(e, what):
+                    kind, rs = e.get('kind'), e.get('refs') or []
+                    if kind not in ('atom', 'bond', 'gap') or len(rs) != (1 if kind == 'atom' else 2) or any(r not in index for r in rs):
+                        raise OctetError('curved arrow %s: bad %s %r' % (c.get('id'), what, e))
+                    result = {'kind': kind, 'atoms': [index[r] for r in rs]}
+                    if kind == 'gap' and what == 'end':
+                        from spec_data import gap_receiver
+                        ref = gap_receiver(c)
+                        if ref is not None:
+                            result['receiver'] = index[ref]
+                    return result
+                curved.append({'id': str(c.get('id') or 'C%d' % (len(curved) + 1)), 'src': end(c['from'], 'start'), 'snk': end(c['to'], 'end'),
+                               'electrons': int(c.get('electrons', 2)), **({'bend': float(c['bend'])} if c.get('bend') is not None else {})})
+        return ts_frames
+
+    def reaction_arrows():
+        straight_names, arrow_groups = [], []
+        for k, ra in enumerate(resolved.get('reaction_arrows') or []):
+            kind = ARROW_KINDS.get(ra.get('kind', 'single'))
+            if not kind:
+                raise OctetError('reaction arrow %d: kind %r' % (k, ra.get('kind')))
+            arrows.append({'kind': kind, 'x1': round(float(ra['x1']), 4), 'y1': round(-float(ra['y1']), 4), 'x2': round(float(ra['x2']), 4),
+                           'y2': round(-float(ra['y2']), 4), 'colour': '#000000', **({'style': 'bold'} if ra.get('weight') == 'bold' else {}),
+                           **({'start': 'none', 'end': 'none'} if ra.get('kind') == 'stoich' else {}),
+                           **({'ratio': float(ra['ratio'])} if ra.get('ratio') else {})})
+            arrow_index = len(arrows) - 1
+            if ra.get('kind') in ('both', 'stoich'):
+                first = arrows[-1]
+                second = dict(first)
+                dx, dy = first['x2'] - first['x1'], first['y2'] - first['y1']
+                length = math.hypot(dx, dy) or 1
+                nx, ny = -dy / length * 0.11, dx / length * 0.11
+                for end in ('1', '2'):
+                    first['x' + end] += nx
+                    first['y' + end] += ny
+                    second['x' + end] -= nx
+                    second['y' + end] -= ny
+                if ra['kind'] == 'both':
+                    second['x1'], second['x2'] = second['x2'], second['x1']
+                    second['y1'], second['y2'] = second['y2'], second['y1']
+                arrows.append(second)
+                arrow_groups.append({'kind': ra['kind'], 'indices': [arrow_index, arrow_index + 1]})
+                straight_names.append(str(ra.get('id') or 'R%d' % (k + 1)) + '-back')
+            straight_names.append(str(ra.get('id') or 'R%d' % (k + 1)))
+            for side in ('above', 'below'):
+                if ra.get(side):
+                    c = caption(ra[side], 0.0, 0.0, 'center')
+                    if re.search(r'\d', c['text']):
+                        c.setdefault('runs', [{'text': c['text']}])  # Octet sets a condition on an arrow as a formula (digits after letters become subscripts) unless it has runs
+                    c['on'] = {'arrow': arrow_index, 'side': side}
+                    cap(c, 'condition')
+        return straight_names, arrow_groups
+
+    def end_on_views():
+        # Keep a normal molecular graph for editing, with a labelled end-on view
+        # to its right. The six line segments and the circle are native graphics.
+        right = max((x for x, _ in pos.values()), default=0)
+        for panel in panels:
+            for view in panel.get('projections', []):
+                if view['kind'] != 'newman':
+                    continue
+                ordered = list(view['points'])
+                right += 4
+                cy = -sum(pos[ref][1] for ref in ordered) / len(ordered)
+                radius = .66
+                shapes.append(dict(kind='oval', x1=right-radius, x2=right+radius, y1=cy+radius, y2=cy-radius))
+                group = []
+                for j, ref in enumerate(ordered[2:]):
+                    atom = atoms[index[ref]]
+                    text = atom['label'] or atom['el']
+                    if atom['kind'] == 'atom':
+                        h = atom.get('h', 0)
+                        text = atom['el'] + ('H' if h else '') + ('_{%d}' % h if h > 1 else '')
+                    angle = math.radians((-90, 150, 30, 90, -30, 210)[j])
+                    dx, dy = math.cos(angle), math.sin(angle)
+                    inner = 0 if j < 3 else radius
+                    group.append(len(arrows))
+                    arrows.append(dict(kind='reaction', x1=right+inner*dx, y1=cy+inner*dy,
+                                       x2=right+1.38*dx, y2=cy+1.38*dy, start='none', end='none', colour='#000000'))
+                    straight_names.append('newman-' + ref)
+                    align = 'center' if abs(dx) < .01 else 'right' if dx < 0 else 'left'
+                    cap(caption(text, right+1.85*dx, baseline(-cy-1.85*dy, label_pt), align), 'newman')
+                arrow_groups.append({'kind': 'newman', 'indices': group})
+                right += 4
+
+    def delocalized_ligands():
+        # Open delocalized ligands use a native editable headless curve; closed ones use Octet's haptic ellipse.
+        for panel in panels:
+            for eta in panel.get('eta', []):
+                if not eta.get('path'):
+                    continue
+                curve_index = len(arrows)
+                points = [pos[ref] for ref in eta['path']]
+                x, y = pos[eta['center']]
+                points = [(x + .65 * (px - x), -(y + .65 * (py - y))) for px, py in points]
+                curve = []
+                for i, point in enumerate(points):
+                    before, after = points[max(0, i - 1)], points[min(len(points) - 1, i + 1)]
+                    tangent = ((after[0] - before[0]) / 6, (after[1] - before[1]) / 6)
+                    curve.append({'at': point, 'c1': [point[k] - tangent[k] for k in (0, 1)], 'c2': [point[k] + tangent[k] for k in (0, 1)]})
+                arrows.append({'kind': 'curve', 'x1': points[0][0], 'y1': points[0][1], 'x2': points[-1][0], 'y2': points[-1][1],
+                               'curve': {'points': curve}, 'start': 'none', 'end': 'none', 'colour': '#000000'})
+                arrow_groups.append({'kind': 'delocalization', 'indices': [curve_index], 'center': eta['center']})
+                straight_names.append('eta-curve-' + eta['center'])
+
+    doc_atoms, fixed_labels = atom_labels()
+    doc_bonds, move_ends = bond_lines()
+    ts_frames = panel_annotations()
+    straight_names, arrow_groups = reaction_arrows()
+    end_on_views()
+    delocalized_ligands()
+
     # the same atom in several panels (same atom map and element, one per panel): its circled charge goes the same way
     groups = {}
     for k, ref in enumerate(refs):

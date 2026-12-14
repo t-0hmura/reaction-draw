@@ -13,6 +13,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills' / 'reaction-draw' / 'scripts'))
 import layout  # noqa: E402
+import molecule_layout  # noqa: E402
 import layout_repair  # noqa: E402
 import settle  # noqa: E402
 import specutil  # noqa: E402
@@ -75,11 +76,11 @@ def test_fold_guard():
     penalty = lambda q: abs(q[3][0] - q[5][0])
     full = layout.fold_path(mol, xy, (), path, lambda q: span(q) + penalty(q), depth=3)
     assert layout.fold_path(mol, xy, (), path, span, depth=3, penalty=penalty) == full
-    real, layout.ez_wrong = layout.ez_wrong, lambda *a, **k: set()
+    real, molecule_layout.ez_wrong = molecule_layout.ez_wrong, lambda *a, **k: set()
     try:
         free = layout.fold_path(mol, xy, (), path, span, depth=3)
     finally:
-        layout.ez_wrong = real
+        molecule_layout.ez_wrong = real
     assert free is not None and layout.ez_wrong(mol, free, True), 'without the check the fold turns the bond'
     flat = dict(xy)
     flat[4] = xy[3]
