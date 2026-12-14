@@ -168,11 +168,22 @@ def check_first_pass(tmp):
             assert rr.first_pass({'sample': rr.measure(path.parent)}) == valid, counts
 
 
+def check_inputs(tmp):
+    seen = {}
+    for path in rr.INPUTS + rr.LAYOUT + rr.EXAMPLES:
+        key = rr.input_key(json.loads(path.read_bytes()))
+        assert key not in seen, (path, seen.get(key))
+        seen[key] = path
+    sample = {'format': 2, 'panels': [{'id': 'a'}]}
+    assert rr.input_key(sample) == rr.input_key(dict(reversed(list(sample.items())), name='copy', source='new'))
+    assert rr.input_key(sample) != rr.input_key(dict(sample, panels=[]))
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
-        for check in (check_measure, check_compare, check_legacy, check_names, check_first_pass):
+        for check in (check_measure, check_compare, check_legacy, check_names, check_first_pass, check_inputs):
             check(Path(tmp) / check.__name__)
-    print('regression comparison: 5 groups')
+    print('regression comparison: 6 groups')
 
 
 if __name__ == '__main__':

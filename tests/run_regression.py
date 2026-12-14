@@ -19,6 +19,7 @@ Exit status 0 when every drawing passes and the comparison holds, 1 otherwise.
 import argparse
 import collections
 import concurrent.futures
+import hashlib
 import json
 import os
 import subprocess
@@ -233,6 +234,12 @@ def first_pass(rows):
     if failed:
         print('First-pass failures: ' + ', '.join(failed))
     return bool(rows and not failed)
+
+
+def input_key(spec):
+    """Ignore presentation metadata and JSON formatting, retaining all drawing instructions."""
+    data = {k: v for k, v in spec.items() if k not in ('name', 'source')}
+    return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
 def main():

@@ -22,6 +22,23 @@ _ARIAL.update(dict(zip('abcdefghijklmnopqrstuvwxyz', (556, 556, 500, 556, 556, 2
 _ARIAL.update({'{': 334, '|': 260, '}': 334, '~': 584, '′': 191, '″': 382, '−': 584, '–': 556})
 
 
+def transform(pos, rot=0.0, mirror=False, flip=None):
+    """Turn a {key: (x, y)} shape by rot degrees (counterclockwise on the page) after mirroring it up-down (mirror)
+    and/or applying flip ('x' left-right, 'y' up-down, 'xy')."""
+    c, s = math.cos(math.radians(rot)), math.sin(math.radians(rot))
+    out = {}
+    for k, (x, y) in pos.items():
+        if flip and 'x' in flip:
+            x = -x
+        if flip and 'y' in flip:
+            y = -y
+        if mirror:
+            y = -y
+        # rotation on the page (y down): x' = x c + y s, y' = -x s + y c
+        out[k] = (x * c + y * s, -x * s + y * c)
+    return out
+
+
 def text_width(text, size_pt, bond_pt=14.4):
     """Width of a plain text in Arial at size_pt, in bond lengths (digits after a letter in a label count as subscripts)."""
     return sum(_ARIAL.get(ch, 556) for ch in text) / 1000.0 * size_pt / bond_pt

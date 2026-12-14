@@ -110,6 +110,36 @@ class Inputs(unittest.TestCase):
         self.assertIn('geometry at 2=3', questions(alkene, r'[CH3:1]/[CH:2]=[CH:3]\[CH3:4]')[0])
         self.assertFalse(questions('[CH2:1]=[CH2:2]', '[CH2:1]=[CH2:2]'))
 
+    def test_summary_charge_and_missing_product(self):
+        def check(oxygen, leaving=True, summary=True):
+            reactants = [dict(id='m', smiles='[CH3:1][Cl:3]'), dict(id='n', smiles='[OH-:2]')]
+            products = [dict(id='m', smiles='[CH3:1]' + oxygen)]
+            if leaving:
+                products.append(dict(id='ion', smiles='[Cl-:3]'))
+            panels = [dict(id='R', species=reactants), dict(id='P', species=products)]
+            with tempfile.TemporaryDirectory() as tmp:
+                p = Path(tmp) / 'input.json'
+                step = {'from': 'R', 'to': 'P', 'summary': summary}
+                p.write_text(json.dumps(dict(format=2, name='test', panels=panels, reaction_arrows=[step])))
+                with mock.patch.object(layout, 'compute', side_effect=AssertionError):
+                    _, result, lines = dr._preflight(p)
+                return result['failed'], ' '.join(lines)
+
+        self.assertEqual(check('[OH:2]'), ([], ''))
+        failed, message = check('[OH2+:2]')
+        self.assertFalse(failed)
+        self.assertIn('R -> P', message)
+        self.assertIn('charge changes from -1 to 0', message)
+        self.assertIn('forming 1-2', message)
+        self.assertIn('remove "summary"', check('[OH:2]', leaving=False)[1])
+        self.assertIn('arrows_steps', check('[OH:2]', summary=False)[0])
+        panel = dict(state={'1': (0, 0, 'O', 'atom'), '5': (0, 0, 'H', 'atom')},
+                     curved=[{'id': 'a1', 'from': dict(kind='atom', refs=['A.r:1']),
+                              'to': dict(kind='atom', refs=['A.h:5'])}])
+        self.assertIn('O:1-H:5', dr.check_rules._missing_product(panel, {'1', '5'}))
+        self.assertIsNone(dr.check_rules._missing_product(panel, {'1'}))
+        self.assertIsNone(dr.check_rules._missing_product(panel, set()))
+
     def test_input_electron_warning_and_missing_arrow(self):
         template = Path(dr.__file__).resolve().parent.parent / 'templates'
         with tempfile.TemporaryDirectory() as tmp:
@@ -507,6 +537,19 @@ class Search(unittest.TestCase):
         self.assertFalse(dr.check_rules.protected_kept(before, result('old', 'P.a:2')))
         self.assertFalse(dr.check_rules.protected_kept(before, result('old', 'P.a:1', 'missing')))
 
+    def test_layout_independent_of_message(self):
+        cr = dr.check_rules
+        f = SimpleNamespace(curved=[], atoms={'P.s:1': {}, 'Q.s:2': {}}, resolved={'panels': []})
+        for text in ('names old message', 'Q.s:2 is only in the message'):
+            label = cr.Finding(text, atoms=['P.s:1'], arrows=[], kind='overlap', texts=['label'])
+            hit = cr._named(f, 'overlap_text_text', label)
+            self.assertEqual(hit.panels, ('P',))
+            result = dict(failed=[hit.check], checks={hit.check: dict(findings=[hit])})
+            self.assertEqual(dr._text_hits(result), {'label'})
+            self.assertEqual(cr.figure_key(result), cr.figure_key(result, 'P', ()))
+            hit.kind = 'names'
+            self.assertFalse(dr._text_hits(result))
+
     def test_equal_rank_and_reversed_proposals(self):
         current = dict(failed=['labels_drawn'], checks={'labels_drawn': dict(findings=['missing'])})
         ok = dict(failed=[], checks={'labels_drawn': dict(findings=[])})
@@ -672,6 +715,19 @@ class Search(unittest.TestCase):
         self.assertEqual(result['panels'][1]['atoms'][0]['charge_angle'], 240)
         self.assertEqual(atoms[2]['charge_angle'], 240)
 
+    def test_spacing_measurement_and_choice(self):
+        before, a, b = [SimpleNamespace(resolved={'panels': []}) for _ in range(3)]
+        ok = dict(ok=True, failed=[], checks={})
+        def measure(fig, *args, failing):
+            amount = 1. if fig is before else .4 if fig is a else .1
+            return {('x', 'y'): dr.ROOM_PT - amount}
+        with mock.patch.object(dr, '_room_ink', return_value=([], [])), \
+                mock.patch.object(dr, '_room_gaps', side_effect=measure) as gaps:
+            for pair in ((a, b), (b, a)):
+                results = [(f, ok, None) for f in pair]
+                self.assertIs(pair[dr._room_choose(before, ok, results)], b)
+            self.assertEqual(gaps.call_count, 3)
+
     def test_required_spacing_before_whitespace(self):
         a, b, c = 'P.m:1', 'P.m:2', 'P.m:3'
         finding = dr.check_rules.Finding('near', kind='letters near', atoms=[a, b, c])
@@ -730,13 +786,15 @@ class Search(unittest.TestCase):
     def test_cache_and_budget(self):
         stats = {}
         search = dr._Search(None, SimpleNamespace(name='test'), {}, stats, lambda o: o)
-        jobs = [({'x': i}, {}) for i in range(50)]
+        jobs = [({'panels': [{'atoms': [dict(ref='A.a:1', x=i, y=0)], 'bonds': []}]}, {}) for i in range(50)]
         with mock.patch.object(octet_draw, 'score', side_effect=lambda batch, *a, **k: [{'reload': {}}] * len(batch)), \
                 mock.patch.object(dr.check_rules, 'scored_figure', side_effect=lambda *a: SimpleNamespace()), \
                 mock.patch.object(dr.check_rules, 'run_checks', return_value={}):
-            a, b = search.score([jobs[0], ({'x': 0, 'notes': ['another path']}, {})])
+            a, b = search.score([jobs[0], (dict(jobs[0][0], notes=['another path']), {})])
             self.assertIs(a, b)
-            found = search.score(jobs + [jobs[0]])
+            found = search.score(list(reversed(jobs)) + [jobs[0]])
+            self.assertEqual([i for i, (f, _, _) in enumerate(reversed(found[:-1])) if f is not None],
+                             list(range(dr.MAX_RETRY_DRAWS)))
             self.assertEqual(sum(1 for f, _, _ in found[:-1] if f is not None), dr.MAX_RETRY_DRAWS)
             self.assertIs(found[-1], a)
             self.assertEqual(search.left, 0)

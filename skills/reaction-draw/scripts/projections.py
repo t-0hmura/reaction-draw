@@ -127,7 +127,7 @@ def reserve_ink(sp, pos, style):
         return min((math.hypot(x + .5*c - u, y + .5*s - v)
                     for m in labels for x, y in [pos[m]] for j, (u, v) in pos.items() if m != j), default=2.)
     if labels and room(0) < .65:
-        from layout import transform
+        from svg_geometry import transform
         angle = max(range(0, 360, 30), key=lambda d: room(math.radians(d)))
         pos = transform(pos, angle)
         ratio = max(ratio, RULES['STRETCH_CAP'])

@@ -314,11 +314,9 @@ def _closer(result, checked):
     return any(k not in before or g < before[k] - 0.05 for k, g in after.items())
 
 
-def _tighter(result, checked):
-    """True when a candidate has more curved arrows close to other ink (arrows_clear warnings) than the checked figure."""
-    def count(r):
-        return len(r['checks'].get('arrows_clear', {}).get('warnings', []))
-    return count(checked) > count(result)
+def _near_count(result, arrows=None):
+    return sum(1 for w in result['checks'].get('arrows_clear', {}).get('warnings', ())
+               if arrows is None or w.arrows and w.arrows[0] in arrows)
 
 
 def _fixed_curved(saved, keep):
@@ -507,9 +505,8 @@ def _warnings(result):
     return (len(result.get('signals', [])), sum(len(c.get('warnings', ())) for c in result['checks'].values()))
 
 
-def _panel_order(candidate):
-    settings, resolved, _, _, checked = candidate
-    return (_warnings(checked), sum(settings['choice'].values()), sum(settings['extra'].values()), _order(resolved))
+def _panel_cost(settings):
+    return sum(settings['choice'].values()), sum(settings['extra'].values())
 
 
 def _collapsed_bond(resolved):
@@ -525,7 +522,7 @@ def _collapsed_bond(resolved):
 
 def _order(resolved, options=None):
     """Tie breaker for equally good new drawings, first by atom, then coordinates and mark choices."""
-    return (tuple(sorted((a['ref'], a['x'], a['y']) for p in resolved['panels'] for a in p['atoms'])),
+    return (tuple(sorted((a['ref'], a['x'], a['y']) for p in resolved.get('panels', ()) for a in p['atoms'])),
             repr(_job_key((resolved, options))))
 
 
@@ -587,11 +584,13 @@ class _Search:
                 self.stats['duplicates'] += 1
             elif (pair := _collapsed_bond(resolved)):
                 errors[key] = (None, None, 'zero-length bond: %s, %s' % pair)
-            elif len(batch) < self.left:
-                batch[key] = job
             else:
-                key = None  # a later proposal may already be cached
+                batch[key] = job
             keys.append(key)
+        if len(batch) > self.left:
+            # Spend a limited budget on the same distinct jobs in either proposal order.
+            batch = dict(sorted(batch.items(), key=lambda item: _order(*item[1]))[:self.left])
+            keys = [k if k in batch or k in self.cache or k in errors else None for k in keys]
         self.stats['generated'] += len(keys)
         if None in keys:
             self.stats['skipped'] = self.stats.get('skipped', 0) + keys.count(None)
@@ -632,30 +631,42 @@ class _Search:
         """Compare whole-figure alternatives, retaining every protected check."""
         jobs = list(jobs)
         found = self.score(jobs)
-        safe = [(_rank(ch, jobs[k]), k)
-                for k, (_, ch, _) in enumerate(found) if ch is not None
-                and _safe(result, ch) and check_rules.figure_key(ch) < check_rules.figure_key(result)]
-        if not safe:
+        k = _choose(result, found, jobs)
+        if k is None:
             return fig, result, job, []
-        k = min(safe)[-1]
         return found[k][0], found[k][1], jobs[k], [note]
 
 
-def _rank(result, job, *preferences):
-    return check_rules.figure_key(result), _warnings(result), preferences, _order(*job)
-
-
-def _eligible(before, after, *, room=False):
-    """Additional guard for local edits: no detector may gain a finding."""
+def _choose(before, found, jobs, *, target=None, preference=None, room=False, joined=None):
+    """Keep a strict improvement. Local targets return their remaining cost or None to veto.
+    Global and local moves share protection, objective, warnings and deterministic tie breaks.
+    """
+    baseline = check_rules.figure_key(before)
     counts = _counts(before)
-    return (after is not None and _safe(before, after, near_too=not room)
-            and all(count <= counts.get(name, 0) for name, count in _counts(after).items())
-            and (not room or not _tighter(before, after)))
-
-
-def _safe(before, after, near_too=True):
-    return (check_rules.protected_kept(before, after) and not _closer(before, after)
-            and not _more_signals(before, after, near_too=near_too))
+    best = None
+    for k, (fig, after, error) in enumerate(found):
+        if (error or after is None or not check_rules.protected_kept(before, after)
+                or _closer(before, after) or _more_signals(before, after, near_too=joined is None)):
+            continue
+        score = check_rules.figure_key(after)
+        if target is None:
+            if score >= baseline:
+                continue
+            cost = ()
+        else:
+            if any(n > counts.get(name, 0) for name, n in _counts(after).items()):
+                continue
+            if room and before['ok'] and _added_warnings(before, after):
+                continue
+            cost = target(k, fig, after)
+            if cost is None:
+                continue
+        pref = preference(k) if preference else ()
+        job = jobs[k] if jobs else (fig.resolved, {})
+        key = cost, score, k != joined, _warnings(after), pref, _order(*job)
+        if best is None or key < best[0]:
+            best = key, k
+    return best[1] if best else None
 
 
 def _retain_growth(job, previous):
@@ -705,10 +716,7 @@ def _more_signals(before, after, arrows=None, near_too=True):
     are judged by the routes only: the stage of short hooks that follows takes in an arrow they bring close."""
     def routes(r):
         return {s[1] for s in r.get('signals') or [] if s[0] == 'route' and (arrows is None or s[1] in arrows)}
-    def near(r):
-        return sum(1 for w in r['checks'].get('arrows_clear', {}).get('warnings', [])
-                   if arrows is None or w.arrows and w.arrows[0] in arrows)
-    return bool(routes(after) - routes(before)) or near_too and near(after) > near(before)
+    return bool(routes(after) - routes(before)) or near_too and _near_count(after, arrows) > _near_count(before, arrows)
 
 
 def _pair_panel(pair):
@@ -894,6 +902,90 @@ def _affected_panels(*results):
                    for finding in r['checks'][name]['findings'] for pid in finding.panels})
 
 
+def _panel_proposals(spec, search, fig, result, base, initial_job, routes, notes):
+    """Use local scores to combine panel edits, then compare complete layouts."""
+    import layout
+    arrows_in = {p['id']: {c['id'] for c in p['curved']} for p in fig.resolved['panels']}
+    panel_of = {a: pid for pid, ids in arrows_in.items() for a in ids}
+
+    def resolve(settings):
+        return specutil.resolve(specutil._Prepared(spec, _choice=settings['choice'], _extra=settings['extra']))
+
+    panels = sorted(set(_affected_panels(result))
+                    | {panel_of[a] for a in routes if a in panel_of})
+    options = _retain_growth((fig.resolved, _repair_options(fig, result)), initial_job)[1]
+    pool = []                      # (settings, resolved, note, figure, checks)
+
+    def add(cands):
+        found = search.score([(r, options) for _, r, _ in cands])
+        pool.extend((s, r, note, f, ch) for (s, r, note), (f, ch, _) in zip(cands, found))
+        return pool[len(pool) - len(found):]
+
+    def ranks(which, low, high):
+        try:
+            return [(dict(choice=dict.fromkeys(which, k), extra={}), r, 'settled layout %d of panel %s' % (k, ', '.join(which)))
+                    for k, r in specutil.resolve_candidates(spec, which, high) if k >= low]
+        except Exception as exc:
+            notes.append('first layout: settle\'s other layouts: %s: %s' % (type(exc).__name__, exc))
+            return []
+    cands = ranks(panels, 1, FIRST_RANKS[0])
+    gaps = _gaps(result) if 'species_gap' in result['failed'] else {}
+    for margin in GAP_MARGINS if gaps else ():
+        extra = {pair: max(0.0, layout.SPECIES_GAP - g / fig.bond_pt) + margin
+                 for pair, g in gaps.items()}
+        try:
+            settings = dict(choice={}, extra=extra)
+            cands.append((settings, resolve(settings), 'molecules drawn closer than half a bond '
+                          'laid out apart: %s' % ', '.join(' and '.join(sorted(p)) for p in gaps)))
+        except Exception as exc:
+            notes.append('first layout: more white between molecules: %s: %s' % (type(exc).__name__, exc))
+    add(cands)
+    # Keep the current drawing on ties. Rank new layouts by their changes, independently of batch order.
+    picks = {p: (check_rules.figure_key(base, p, arrows_in.get(p, ())), None) for p in panels}
+
+    def order(c):
+        return _warnings(c[4]), _panel_cost(c[0]), _order(c[1])
+
+    def pick(found):
+        for p in panels:
+            for c in found:
+                s, ch = c[0], c[4]
+                applies = p in s['choice'] or any(_pair_panel(pair) == p for pair in s['extra'])
+                if ch is None or not applies or not check_rules.protected_kept(base, ch, p) \
+                        or _more_signals(base, ch, arrows_in.get(p, ()), near_too=False):
+                    continue
+                key = check_rules.figure_key(ch, p, arrows_in.get(p, ()))
+                previous, prior = picks[p]
+                if key < previous or (prior and key == previous and order(c) < order(prior)):
+                    picks[p] = (key, c)
+    pick(pool)
+    still = [p for p in panels if picks[p][0][0] > 0]
+    if still:
+        pick(add(ranks(still, FIRST_RANKS[0] + 1, FIRST_RANKS[1])))
+    chosen = {p: c for p, (_, c) in picks.items() if c is not None}
+    if chosen:
+        choice, extra = {}, {}
+        for p, c in chosen.items():
+            s = c[0]
+            if p in s['choice']:
+                choice[p] = s['choice'][p]
+            extra.update({pair: v for pair, v in s['extra'].items() if _pair_panel(pair) == p})
+        joined = dict(choice=choice, extra=extra)
+        note = 'first layout of panel %s: ' % ', '.join(sorted(chosen)) + '; '.join(dict.fromkeys(c[2] for c in chosen.values()))
+        if not any(c[0] == joined for c in pool):
+            try:
+                add([(joined, resolve(joined), note)])
+            except Exception as exc:
+                notes.append('first layout: %s: %s' % (type(exc).__name__, exc))
+        jobs = [(c[1], options) for c in pool]
+        found = [(c[3], c[4], None) for c in pool]
+        combined = next((i for i, c in enumerate(pool) if c[0] == joined), None)
+        k = _choose(base, found, jobs, joined=combined, preference=lambda i: _panel_cost(pool[i][0]))
+        if k is not None:
+            settings, _, reason, candidate, checked = pool[k]
+            return (candidate, checked, jobs[k], [reason]), settings
+
+
 def optimize_layout(spec, search, fig, result, initial_job=None):
     """Choose complete jobs in memory. Only export after all proposal rounds."""
     import layout
@@ -902,8 +994,7 @@ def optimize_layout(spec, search, fig, result, initial_job=None):
     routes = [s[1] for s in result.get('signals') or [] if s[0] == 'route']
     layout_failed = set(result['failed']) & set(SETTLE_CHECKS)
     numbers = set(result['failed']) & {'number_place', 'number_clear'}
-    hooks = _local_arrows(fig, result)
-    if not (layout_failed or routes or numbers or hooks or _crowded(fig) or _retryable(result)):
+    if not (layout_failed or routes or numbers or _local_arrows(fig, result) or _spacing(fig).gaps or _retryable(result)):
         return search, notes
     base = check_rules.run_checks(fig, scoring=True) if fig.svg_text else result
     jobs = [_retain_growth(job, initial_job) for job in _coupled_layouts(spec, fig, result)]
@@ -912,101 +1003,32 @@ def optimize_layout(spec, search, fig, result, initial_job=None):
         if checked['ok'] and job is not None:
             search.remember(job, checked, reasons)
             return search, notes
-    arrows_in = {p['id']: {c['id'] for c in p['curved']} for p in fig.resolved['panels']}
-    panel_of = {a: pid for pid, ids in arrows_in.items() for a in ids}
-    kept = {'choice': {}, 'extra': {}}
-
-    def prepared(settings):
-        return specutil._Prepared(spec, _choice=settings['choice'], _extra=settings['extra'])
-
-    def laid_out(settings):
-        return specutil.resolve(prepared(settings))
-
-    def with_(choice=None, extra=None):          # (extra's keys are pairs of species: not keywords)
-        return {'choice': {**kept['choice'], **(choice or {})}, 'extra': {**kept['extra'], **(extra or {})}}
-
     cur_fig, cur, cur_job, cur_notes = fig, base, initial_job, []
-    if layout_failed or routes:
-        panels = sorted(set(_affected_panels(result))
-                        | {panel_of[a] for a in routes if a in panel_of})
-        options = _retain_growth((fig.resolved, _repair_options(fig, result)), initial_job)[1]
-        pool = []                      # (settings, resolved, note, figure, checks)
+    prepared = spec
 
-        def add(cands):
-            found = search.score([(r, options) for _, r, _ in cands])
-            pool.extend((s, r, note, f, ch) for (s, r, note), (f, ch, _) in zip(cands, found))
-            return pool[len(pool) - len(found):]
-
-        def ranks(which, low, high):
-            try:
-                return [(with_(choice={p: k for p in which}), r, 'settled layout %d of panel %s' % (k, ', '.join(which)))
-                        for k, r in specutil.resolve_candidates(prepared(kept), which, high) if k >= low]
-            except Exception as exc:
-                notes.append('first layout: settle\'s other layouts: %s: %s' % (type(exc).__name__, exc))
-                return []
-        cands = ranks(panels, 1, FIRST_RANKS[0])
-        gaps = _gaps(result) if 'species_gap' in result['failed'] else {}
-        for margin in GAP_MARGINS if gaps else ():
-            extra = {pair: kept['extra'].get(pair, 0.0) + max(0.0, layout.SPECIES_GAP - g / fig.bond_pt) + margin
-                     for pair, g in gaps.items()}
-            try:
-                cands.append((with_(extra=extra), laid_out(with_(extra=extra)), 'molecules drawn closer than half a bond '
-                              'laid out apart: %s' % ', '.join(' and '.join(sorted(p)) for p in gaps)))
-            except Exception as exc:
-                notes.append('first layout: more white between molecules: %s: %s' % (type(exc).__name__, exc))
-        add(cands)
-        # Keep the current drawing on ties. Rank new layouts by their changes, independently of batch order.
-        picks = {p: (check_rules.panel_key(base, p, arrows_in.get(p, ())), None) for p in panels}
-
-        def pick(found):
-            for p in panels:
-                for c in found:
-                    s, ch = c[0], c[4]
-                    applies = (p in s['choice'] and s['choice'] != kept['choice']
-                               or any(_pair_panel(pair) == p for pair in s['extra'] if pair not in kept['extra']
-                                      or s['extra'][pair] != kept['extra'][pair]))
-                    if ch is None or not applies or not check_rules.protected_kept(base, ch, p) \
-                            or _more_signals(base, ch, arrows_in.get(p, ()), near_too=False):
-                        continue
-                    key = check_rules.panel_key(ch, p, arrows_in.get(p, ()))
-                    previous, prior = picks[p]
-                    if key < previous or (prior and key == previous and _panel_order(c) < _panel_order(prior)):
-                        picks[p] = (key, c)
-        pick(pool)
-        still = [p for p in panels if picks[p][0][0] > 0]
-        if still:
-            pick(add(ranks(still, FIRST_RANKS[0] + 1, FIRST_RANKS[1])))
-        chosen = {p: c for p, (_, c) in picks.items() if c is not None}
-        if chosen:
-            choice, extra = {}, {}
-            for p, c in chosen.items():
-                s = c[0]
-                if p in s['choice'] and s['choice'] != kept['choice']:
-                    choice[p] = s['choice'][p]
-                extra.update({pair: v for pair, v in s['extra'].items() if _pair_panel(pair) == p})
-            joined = with_(choice=choice, extra=extra)
-            note = 'first layout of panel %s: ' % ', '.join(sorted(chosen)) + '; '.join(dict.fromkeys(c[2] for c in chosen.values()))
-            same = next((c for c in pool if c[0] == joined), None)
-            if same is None:
-                try:
-                    resolved = laid_out(joined)
-                    add([(joined, resolved, note)])
-                except Exception as exc:
-                    notes.append('first layout: %s: %s' % (type(exc).__name__, exc))
-                same = next((c for c in pool if c[0] == joined), None)
-            singles = [c for c in pool if c[4] is not None and _safe(base, c[4], near_too=False)]
-            best = min(singles, key=lambda c: check_rules.figure_key(c[4]) + _panel_order(c), default=None)
-            if any(c is same for c in singles) and check_rules.figure_key(same[4]) == check_rules.figure_key(best[4]):
-                best = same
-            if best is not None and check_rules.figure_key(best[4]) < check_rules.figure_key(base):
-                kept = best[0]
-                cur_fig, cur, cur_job, cur_notes = best[3], best[4], (best[1], options), [best[2]]
-    search.remember(cur_job, cur, cur_notes)
-    if cur['failed'] == ['species_gap'] and search.left:
-        cur_fig, cur, cur_job, added = search.improve(
-            _separate_products(cur_fig, cur, cur_job), cur_fig, cur, cur_job, 'molecular groups moved apart')
-        cur_notes += added
+    def keep(selected):
+        nonlocal cur_fig, cur, cur_job
+        cur_fig, cur, cur_job, reasons = selected
+        cur_notes.extend(reasons)
         search.remember(cur_job, cur, cur_notes)
+
+    def improve(jobs, reason):
+        if search.left:
+            keep(search.improve(jobs, cur_fig, cur, cur_job, reason))
+
+    def separate():
+        if cur['failed'] == ['species_gap']:
+            improve(_separate_products(cur_fig, cur, cur_job), 'molecular groups moved apart')
+
+    if layout_failed or routes:
+        proposal = _panel_proposals(spec, search, fig, result, base, initial_job, routes, notes)
+        if proposal:
+            selected, settings = proposal
+            keep(selected)
+            prepared = specutil._Prepared(spec, _choice=settings['choice'], _extra=settings['extra'])
+    if not cur_notes:
+        search.remember(cur_job, cur, [])
+    separate()
     if spec['number_of'] and set(cur['failed']) & {'overlap_arrow_bond', 'arrows_ends', 'overlap_arrow_text'}:
         affected = _affected_panels(base, cur)
         try:
@@ -1016,71 +1038,44 @@ def optimize_layout(spec, search, fig, result, initial_job=None):
             roomy = []
         if roomy:
             jobs = [(r, _repair_options(cur_fig, cur)) for _, r in roomy]
-            cur_fig, cur, cur_job, added = search.improve(jobs, cur_fig, cur, cur_job, 'space around numbered atoms')
-            cur_notes += added
-            search.remember(cur_job, cur, cur_notes)
+            improve(jobs, 'space around numbered atoms')
     # Moving a label to make room for a number can create a collision at
     # the original bond length. Score the joint move before changing the
     # molecular layout, while both original positions are still available.
     joint = _in_turn([iter(_number_spacing_jobs(cur_fig, cur)), iter(_number_owner_jobs(cur_fig, cur))],
                      SECOND_SIZE, notes)
-    if joint and search.left:
-        cur_fig, cur, cur_job, added = search.improve(joint, cur_fig, cur, cur_job, 'number placement with label spacing')
-        cur_notes += added
-        search.remember(cur_job, cur, cur_notes)
+    if joint:
+        improve(joint, 'number placement with label spacing')
     for _ in range(SECOND_ROUNDS if layout_failed or routes else 0):     # (a number, hooks or crowded marks alone: none)
         if not (_retryable(cur) and set(cur['failed']) & (set(SETTLE_CHECKS) | layout_repair.KINDS)) \
                 or search.left <= 0:
             break
-        jobs = _in_turn([_layout_moves(prepared(kept), cur_fig, cur), _pair_moves(cur_fig, cur)],
+        jobs = _in_turn([_layout_moves(prepared, cur_fig, cur), _pair_moves(cur_fig, cur)],
                         SECOND_SIZE, notes)
         if not jobs:
             break
-        found = search.score([(r, o) for r, o, _, _ in jobs])
-        best = None
-        for i, ((r, o, note, tilt), (f, ch, _)) in enumerate(zip(jobs, found)):
-            if ch is None or not _safe(cur, ch):
-                continue
-            key = _rank(ch, (r, o), tilt)
-            if key[0] < check_rules.figure_key(cur) and (best is None or key < best[0]):
-                best = (key, f, ch, (r, o), note)
-        if best is None:
+        moves = [j[:2] for j in jobs]
+        found = search.score(moves)
+        k = _choose(cur, found, moves, preference=lambda i: jobs[i][3])
+        if k is None:
             break
-        cur_fig, cur, cur_job = best[1], best[2], best[3]
-        cur_notes = cur_notes + [best[4]]
-        search.remember(cur_job, cur, cur_notes)
+        keep((*found[k][:2], moves[k], [jobs[k][2]]))
     if set(cur['failed']) & {'number_place', 'number_clear'}:
-        cur_fig, cur, cur_job, seated = _number_round(search, cur_fig, cur, cur_job)
-        cur_notes += seated
-        search.remember(cur_job, cur, cur_notes)
+        keep(_number_round(search, cur_fig, cur, cur_job))
     for maker, reason in ((_text_jobs, 'text moved clear'), (_placement_jobs, 'charge or arrow seat')):
         if not cur['ok'] and search.left:
-            jobs = (_retain_growth(j, cur_job) for j in maker(cur_fig, cur))
-            cur_fig, cur, cur_job, added = search.improve(jobs, cur_fig, cur, cur_job, reason)
-            cur_notes += added
-            search.remember(cur_job, cur, cur_notes)
-    # A failed check takes priority over optional spacing. Leave the latter
-    # its own allowance if the targeted bond growth clears the last failure.
+            improve((_retain_growth(j, cur_job) for j in maker(cur_fig, cur)), reason)
     if not cur['ok'] and search.left:
-        jobs = (_retain_growth(j, cur_job) for j in _growth_jobs(cur_fig, cur, _grown_bonds(cur_job)))
-        cur_fig, cur, cur_job, added = search.improve(jobs, cur_fig, cur, cur_job, 'crowded bond grown')
-        cur_notes += added
-        search.remember(cur_job, cur, cur_notes)
+        jobs = _growth_jobs(cur_fig, cur, _grown_bonds(cur_job))
+        improve((_retain_growth(j, cur_job) for j in jobs), 'crowded bond grown')
     search.room = cur['ok']
-    cur_fig, cur, cur_job, roomed = _room_round(search, cur_fig, cur, cur_job)
+    keep(_room_round(search, cur_fig, cur, cur_job))
     search.room = False
-    cur_notes += roomed
-    search.remember(cur_job, cur, cur_notes)
     if search.left and (ids := _local_arrows(cur_fig, cur)):
-        cur_fig, cur, cur_job, short = _hook_round(search, cur_fig, cur, cur_job, ids)
+        f, ch, job, short = _hook_round(search, cur_fig, cur, cur_job, ids)
         if short:
-            cur_notes.append(_hook_note(short))
-            search.remember(cur_job, cur, cur_notes)
-    if cur['failed'] == ['species_gap'] and search.left:
-        cur_fig, cur, cur_job, added = search.improve(
-            _separate_products(cur_fig, cur, cur_job), cur_fig, cur, cur_job, 'molecular groups moved apart')
-        cur_notes += added
-        search.remember(cur_job, cur, cur_notes)
+            keep((f, ch, job, [_hook_note(short)]))
+    separate()
     return search, notes
 
 
@@ -1341,18 +1336,23 @@ def _room_gaps(fig, items, segs, shift=None, failing=None):
     return out
 
 
+_Spacing = collections.namedtuple('_Spacing', 'gaps crowd shortfall smallest_failure')
+
+
+def _spacing(fig):
+    """Measure a scored figure once. Hypothetical moves use separate, shifted ink."""
+    if not hasattr(fig, '_spacing'):
+        failing = {}
+        gaps = _room_gaps(fig, *_room_ink(fig), failing=failing)
+        crowd = sorted((g, a, b) for (a, b), g in gaps.items())
+        fig._spacing = _Spacing(gaps, crowd, sum(ROOM_PT - g for g in gaps.values()),
+                                min(failing.values(), default=math.inf))
+    return fig._spacing
+
+
 def _room_need(fig, was):
-    """How far a room candidate must lower the summed shortfall was: 0.5 pt (to zero when it is less), or less when
-    that parts the least crowded pair the checks fail (a pair 0.1 pt short counts 0.5 pt)."""
-    failing = {}
-    _room_gaps(fig, *_room_ink(fig), failing=failing)
-    need = min(0.5, was)
-    return min(need, min(failing.values()) - 1e-6) if failing else need
-
-
-def _crowded(fig):
-    """Pairs of ink of two atoms of one molecule standing less than ROOM_PT apart: [(gap pt, atom, atom)], tightest first."""
-    return sorted((g, a, b) for (a, b), g in _room_gaps(fig, *_room_ink(fig)).items())
+    """Close the smallest failing gap, or gain up to half a point of total clearance."""
+    return min(0.5, was, _spacing(fig).smallest_failure - 1e-6)
 
 
 def _spacing_options(fig, result, crowd, done):
@@ -1543,7 +1543,7 @@ def _room_options(fig, crowd, done):
     for row in order(scored):   # each growth once with its fewest atoms moved, then the other sides
         (later if sign(row[2]) in signs else first).append(row)
         signs.add(sign(row[2]))
-    return sum(ROOM_PT - g for g in base.values()), [(p, g, [s[0] for s in c]) for p, g, c in first + later]
+    return was_now, [(p, g, [s[0] for s in c]) for p, g, c in first + later]
 
 
 def _room_job(fig, saved, grown, result):
@@ -1574,13 +1574,8 @@ TEXT_CLEAR_PT = 2.0     # a moved free text keeps this much from letters and ink
 
 def _text_hits(result):
     """The free texts named in failed overlap findings with a letter or a bond."""
-    names = set()
-    for name in ('overlap_text_text', 'overlap_text_bond'):
-        if name in result['failed']:
-            for x in result['checks'][name]['findings']:
-                if not x.startswith('names '):
-                    names.update(x.texts)
-    return names
+    return {t for n in ('overlap_text_text', 'overlap_text_bond') if n in result['failed']
+            for x in result['checks'][n]['findings'] if x.kind != 'names' for t in x.texts}
 
 
 def _text_jobs(fig, result):
@@ -1709,7 +1704,7 @@ def _number_spacing_jobs(fig, result):
     numbers = failed & {'number_place', 'number_clear'}
     if not numbers or not failed & {'overlap_text_text', 'overlap_text_bond'}:
         return []
-    crowd = _crowded(fig)
+    crowd = _spacing(fig).crowd
     if not crowd:
         return []
     was, choices = _spacing_options(fig, result, crowd, set())
@@ -1725,7 +1720,7 @@ def _number_spacing_jobs(fig, result):
 def _number_round(search, cur_fig, cur, cur_job):
     """A number the kept drawing cur_fig fails (number_place, number_clear): its seat searched again, with the H of its
     atom on another side, and with its atom's bonds grown (_number_variants), scored side by side; the candidate with
-    the fewest findings among those better than cur (no detector gains one, a failed one loses one; then the earlier) is
+    the fewest findings among those better than cur (no detector gains one, a failed one loses one; then less growth) is
     kept with its side or growth.  Returns (figure, checks, job, notes)."""
     failed = [n for n in ('number_place', 'number_clear') if n in cur['failed']]
     if not failed or search.left <= 0:
@@ -1746,13 +1741,13 @@ def _number_round(search, cur_fig, cur, cur_job):
     sides = [None] + more_sides
     found = search.score(jobs)
     before = _counts(cur)
-    scored = [(_rank(ch, jobs[k], jobs[k][1].get('stretchAt', {}).get('ratio', 1)), k)
-              for k, (_, ch, error) in enumerate(found) if error is None and _eligible(cur, ch)
-              and any(_counts(ch)[n] < before[n] for n in failed)]
-    if not scored:
+    def seats(k, fig, checked):
+        if any(_counts(checked)[n] < before[n] for n in failed):
+            return ()
+    k = _choose(cur, found, jobs, target=seats, preference=lambda i: jobs[i][1].get('stretchAt', {}).get('ratio', 1))
+    if k is None:
         return cur_fig, cur, cur_job, ['number seats in the first layout (%s): no candidate gave fewer findings'
                                        % ', '.join(failed)]
-    k = min(scored)[-1]
     side = sides[k]
     return found[k][0], found[k][1], jobs[k], ['number seats in the first layout (%s): %s; findings %d -> %d' % (
         ', '.join(failed), 'bonds of %s grown to %.1f' % side[1:] if side and side[0] == 'stretch'
@@ -1771,29 +1766,16 @@ def _room_choose(fig, result, found, jobs=None, proposals=None):
     detector gaining a finding, no stereo finding, no two molecules or arrows coming closer, no route signal the kept
     drawing has not, no pair of ink coming closer below ROOM_PT, and the summed shortfall lowered as far as _room_need
     asks: its index, or None."""
-    before = _room_gaps(fig, *_room_ink(fig))
-    was = sum(ROOM_PT - g for g in before.values())
-    need = _room_need(fig, was)
-    best = None
-    for k, (cand, checked, error) in enumerate(found):
-        if error or cand is None:
-            continue
-        if not _eligible(result, checked, room=True):
-            continue
-        if result['ok'] and _added_warnings(result, checked):
-            continue
-        gaps = _room_gaps(cand, *_room_ink(cand))
-        if any(g < before.get(key, ROOM_PT) - 0.1 for key, g in gaps.items()):
-            continue
-        short = sum(ROOM_PT - g for g in gaps.values())
-        if short <= was - need:
-            # For equal remaining shortfalls, prefer the prediction with less
-            # growth, then the smaller edit. Keep input order out of the ranking.
-            cost = (round(proposals[k][0], 2), proposals[k][1], len(proposals[k][2])) if proposals else ()
-            key = short, _rank(checked, jobs[k] if jobs else (cand.resolved, {}), *cost), k
-            if best is None or key < best:
-                best = key
-    return None if best is None else best[-1]
+    before = _spacing(fig)
+    limit = before.shortfall - _room_need(fig, before.shortfall)
+    def shortfall(k, cand, checked):
+        after = _spacing(cand)
+        if any(g < before.gaps.get(key, ROOM_PT) - 0.1 for key, g in after.gaps.items()):
+            return None
+        return after.shortfall if after.shortfall <= limit else None
+    def growth(k):
+        return (round(proposals[k][0], 2), proposals[k][1], len(proposals[k][2])) if proposals else ()
+    return _choose(result, found, jobs, target=shortfall, preference=growth, room=True)
 
 
 def _grown_bonds(job):
@@ -1812,12 +1794,13 @@ def _room_round(search, cur_fig, cur, cur_job):
     def sign(choice):
         return tuple(sorted((tuple(sorted(c[:2])), c[3]) for c in choice))
     while search.left > 0:
-        crowd = _crowded(cur_fig)
+        spacing = _spacing(cur_fig)
         # When all checks already pass, a shortfall below the precision
         # of a reported clearance is not a reason to redraw the figure.
-        if not crowd or (cur['ok'] and round(sum(ROOM_PT - g for g, _, _ in crowd), 2) == 0):
+        if not spacing.crowd or (cur['ok'] and round(spacing.shortfall, 2) == 0):
             break
-        was, options = _spacing_options(cur_fig, cur, crowd, {frozenset(g[:2]) for g in grown})
+        gap, left, right = spacing.crowd[0]
+        was, options = _spacing_options(cur_fig, cur, spacing.crowd, {frozenset(g[:2]) for g in grown})
         need = _room_need(cur_fig, was)
         batch, uses = [], collections.Counter()
         for o in options:
@@ -1833,7 +1816,7 @@ def _room_round(search, cur_fig, cur, cur_job):
         if not batch:
             if not grown:
                 notes.append('room between crowded labels (%s and %s, %.1f pt): no bond growth gives room' % (
-                    crowd[0][1], crowd[0][2], crowd[0][0]))
+                    left, right, gap))
             break
         tried.update(sign(grown + o[2]) for o in batch)
         jobs = [_room_job(cur_fig, cur_fig.saved, grown + choice, cur) for _, _, choice in batch]
@@ -1844,12 +1827,12 @@ def _room_round(search, cur_fig, cur, cur_job):
             if search.left > 0:
                 continue
             notes.append('room between crowded labels (%s and %s, %.1f pt): no drawing gave more room' % (
-                crowd[0][1], crowd[0][2], crowd[0][0]))
+                left, right, gap))
             break
         grown += batch[k][2]
         cur_fig, cur, cur_job = found[k][0], found[k][1], jobs[k]
         notes.append('room between crowded labels: grew %s; shortfall %.1f -> %.1f pt' % (
-            ', '.join('%s-%s to %.1f' % (u, v, r) for u, v, _, r in batch[k][2]), was, _room_shortfall(cur_fig)))
+            ', '.join('%s-%s to %.1f' % (u, v, r) for u, v, _, r in batch[k][2]), was, _spacing(cur_fig).shortfall))
     return cur_fig, cur, cur_job, notes
 
 
@@ -1921,10 +1904,6 @@ def _growth_jobs(fig, result, grown):
         yield _room_job(fig, fig.saved, grown + choice, result)
 
 
-def _room_shortfall(fig):
-    return sum(ROOM_PT - g for g, _, _ in _crowded(fig))
-
-
 STRETCH_RATIOS = (1.05, 1.1, 1.15, 1.2)    # a local arrow's bond grows only as far as its short hook needs
 HOOK_MAX_LEN = 0.85                        # bond lengths: a longer route is a wide arc, not a short hook
 HOOK_AIM_DEG = 60                          # a hook's head turned further from its atom's center does not point at it
@@ -1983,19 +1962,15 @@ def _hook_round(search, cur_fig, cur, cur_job, ids):
     options = [{'compactArrows': ids}] + [{'compactArrows': ids, 'stretchArrows': {'ids': ids, 'ratio': r}} for r in STRETCH_RATIOS]
     jobs = [_retain_growth((resolved, o), cur_job) for o in options]
     found = search.score(jobs)
-    before, warned = _counts(cur), len(cur['checks'].get('arrows_clear', {}).get('warnings', []))
-    def accept(checked):
-        after = _counts(checked)
-        fewer = len(checked['checks'].get('arrows_clear', {}).get('warnings', []))
-        return (_eligible(cur, checked)
-                and (sum(after.values()) < sum(before.values()) or fewer < warned))
-    usable = [error is None and checked is not None and accept(checked) for _, checked, error in found]
-    pick = min((k for k, (candidate, checked, _) in enumerate(found)
-                if usable[k] and _crowded_arrows(checked).isdisjoint(ids) and _hooks_fit(candidate, ids)),
-               key=lambda k: (options[k].get('stretchArrows', {}).get('ratio', 1), _rank(found[k][1], jobs[k])),
-               default=None)
-    if pick is None and found and usable[0] and _hooks_fit(found[0][0], ids):    # no bond length clears them
-        pick = 0
+    def hook(k, candidate, checked):
+        if (sum(_counts(checked).values()) >= sum(_counts(cur).values()) and _near_count(checked) >= _near_count(cur)
+                or not _hooks_fit(candidate, ids)):
+            return None
+        crowded = not _crowded_arrows(checked).isdisjoint(ids)
+        stretch = options[k].get('stretchArrows')
+        if not (crowded and stretch):
+            return crowded, stretch['ratio'] if stretch else 1
+    pick = _choose(cur, found, jobs, target=hook)
     if pick is None:
         return cur_fig, cur, cur_job, {}
     return found[pick][0], found[pick][1], jobs[pick], options[pick]

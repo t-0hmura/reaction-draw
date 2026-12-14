@@ -13,7 +13,7 @@ import math
 import re
 
 import numpy as np
-from svg_geometry import signed_box_gap as _box_gap, crosses as crossed, text_width, label_width
+from svg_geometry import signed_box_gap as _box_gap, crosses as crossed, text_width, label_width, transform
 from rules import RULES
 
 CONTACT_BASE = 1.3          # distance between the two atoms of a contact (bond lengths), +0.2 per labeled atom
@@ -1300,23 +1300,6 @@ def orientation(old, new, mirror_ok=True):
             best = (res, abs(math.degrees(math.atan2(b, a))), f == -1)
     kept = math.sqrt(sum((p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 for p, q in zip(A, B)) / len(ks))
     return best + (kept,)
-
-
-def transform(pos, rot=0.0, mirror=False, flip=None):
-    """Turn a {key: (x, y)} shape by rot degrees (counterclockwise on the page) after mirroring it up-down (mirror)
-    and/or applying flip ('x' left-right, 'y' up-down, 'xy')."""
-    c, s = math.cos(math.radians(rot)), math.sin(math.radians(rot))
-    out = {}
-    for k, (x, y) in pos.items():
-        if flip and 'x' in flip:
-            x = -x
-        if flip and 'y' in flip:
-            y = -y
-        if mirror:
-            y = -y
-        # rotation on the page (y down): x' = x c + y s, y' = -x s + y c
-        out[k] = (x * c + y * s, -x * s + y * c)
-    return out
 
 
 def six_rings(mol):

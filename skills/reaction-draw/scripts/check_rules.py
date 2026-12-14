@@ -671,7 +671,7 @@ def det_overlap_text_text(f):
             seen.add((a['text'], b['text']))          # once per pair of names, as in its first panel
             out.append(Finding('names %r%s and %r%s stand %.1f pt apart, closer than %.1f pt: which name labels which group '
                        'is unclear' % (a['text'], ' (%s)' % oa if oa else '', b['text'], ' (%s)' % ob if ob else '', g,
-                                       TEXT_APART_BONDS * f.bond_pt), kind='names', texts=[a['text'], b['text']],
+                                       TEXT_APART_BONDS * f.bond_pt), kind='names', arrows=(), texts=[a['text'], b['text']],
                                atoms=[r for r in (oa, ob) if r], value=g, threshold=TEXT_APART_BONDS * f.bond_pt))
     boxes = _boxes([box for _, _, _, box in items])
     for i, cands in enumerate(_near_pairs(boxes, boxes, 0.0)):      # boxes that overlap (box_gap < 0) are among these
@@ -683,6 +683,7 @@ def det_overlap_text_text(f):
             if g < 0:
                 out.append(Finding('%s %r%s and %s %r%s overlap by %.2f pt' % (
                     ka, ta, ' (' + oa + ')' if oa else '', kb, tb, ' (' + ob + ')' if ob else '', -g),
+                    atoms=[r for r in (oa, ob) if r], arrows=(),
                     texts=[t for k, t in ((ka, ta), (kb, tb)) if k == 'text'], value=-g, kind='overlap'))
     # the letters of two atoms of one panel that are neither bonded to each other nor bonded to one atom (the two O of a
     # carboxylate, whose gap the bond angle sets): LETTER_CLEAR_PT apart
@@ -742,6 +743,7 @@ def det_overlap_text_bond(f):
             c = shape_clear(tb, s)
             if c <= 0.0:
                 out.append(Finding('%s %r%s touches %s (%.2f pt)' % (kind, text, ' (' + owner + ')' if owner else '', _ink_name(s), c),
+                                   atoms=((owner,) if owner else ()) + _ink_atoms(s), arrows=(),
                                    texts=[text] if kind == 'text' else [], value=c, kind='touch'))
     # an atom's letters and a bond of its molecule that ends neither at the atom nor at an atom bonded to it:
     # LETTER_CLEAR_PT apart (a charge sign is not a letter; a transition state, drawn in perspective, is exempt as in
@@ -780,6 +782,13 @@ def det_overlap_text_bond(f):
     return out
 
 
+def _ink_atoms(shape):
+    if not shape.owner:
+        return ()
+    key = shape.owner[1]
+    return key if isinstance(key, tuple) else (key,)
+
+
 def _ink_name(s):
     if s.owner is None:
         return 'ink near (%.1f, %.1f)' % (s.pts[0][0], s.pts[0][1])
@@ -790,17 +799,17 @@ def _ink_name(s):
 def det_overlap_arrow_text(f):
     sc = f.scene()
     out = []
-    texts = [(kind, text, box_shape(box)) for _, kind, text, box in f.texts()]
-    text_boxes = _boxes([tb for _, _, tb in texts])
+    texts = [(owner, kind, text, box_shape(box)) for owner, kind, text, box in f.texts()]
+    text_boxes = _boxes([t[-1] for t in texts])
     for aid, shapes in sc['arrows']:
         box = _union_bbox(shapes)
-        for kind, text, tb in (texts[i] for i in _near(text_boxes, box, 1.0)) if box else texts:
+        for owner, kind, text, tb in (texts[i] for i in _near(text_boxes, box, 1.0)) if box else texts:
             if _far(box, tb.bbox, 1.0):
                 continue
             c = min(shape_clear(s, tb, overlap_only=True) for s in shapes)
             if c <= 0.0:
                 out.append(Finding('arrow %s touches %s %r (%.2f pt)' % (aid, kind, text, c), arrows=[aid],
-                                   texts=[text] if kind == 'text' else [], value=c, kind=kind))
+                                   atoms=[owner] if owner else [], texts=[text] if kind == 'text' else [], value=c, kind=kind))
     return out
 
 
@@ -950,6 +959,18 @@ def det_overlap_arrow_bond(f):
         box = _union_bbox(shapes)
         joined = _arrow_hbond(f, aid)
         pivot = _arrow_pivot(f, aid)
+        contacts = set()
+
+        def contact(shape, gap):
+            refs = _ink_atoms(shape)
+            contacts.add(shape.owner)
+            if pivot and shape.owner and shape.owner[0] == 'bond' and pivot in refs:
+                # A local hook cannot clear a second bond on its concave side.
+                return Finding('arrow %s crosses %s at its own atom %s (%.2f pt)' % (aid, _ink_name(shape), pivot, gap),
+                               kind='own crossing', warning=True, arrows=[aid], atoms=refs, value=gap, exception='own atom')
+            return Finding('arrow %s touches %s (%.2f pt)' % (aid, _ink_name(shape), gap), atoms=refs,
+                           arrows=[aid], value=gap, kind=shape.owner[0] if shape.owner else 'ink')
+
         # a clearance of 0 or less needs overlapping bboxes: only those pieces and ink are measured (99 for the rest)
         for s in (ink[i] for i in _near(ink_boxes, box, 0.0)) if box else ink:
             if joined and s.owner and s.owner[0] == 'hbond' and frozenset(s.owner[1]) == joined:
@@ -957,32 +978,22 @@ def det_overlap_arrow_bond(f):
             c = min([shape_clear(a, s, overlap_only=True) for a in shapes if not _far(a.bbox, s.bbox, SLACK)
                      and not _crossing_piece(f, aid, shapes, a, s)] or [99.0 for _ in shapes[:1]])
             if c <= 0.0:
-                if pivot and s.owner and s.owner[0] == 'bond' and pivot in s.owner[1]:
-                    # a local arrow keeps its concave side to its atom; when another bond of that atom lies in the way,
-                    # no route on that side clears it (a warning)
-                    out.append(Finding('arrow %s crosses %s at its own atom %s (%.2f pt)' % (aid, _ink_name(s), pivot, c),
-                                       kind='own crossing', warning=True, arrows=[aid], value=c, exception='own atom'))
-                else:
-                    out.append(Finding('arrow %s touches %s (%.2f pt)' % (aid, _ink_name(s), c), arrows=[aid], value=c,
-                                       kind=s.owner[0] if s.owner else 'ink'))
+                out.append(contact(s, c))
         # a hashed bond is read as its whole outline: an arrow that slips between its strokes still runs over the bond
         arrow = next((x for x in f.curved if x['id'] == aid), None)
         ends = [set(arrow[k].get('refs') or []) for k in ('from', 'to')] if arrow else []
         for key, hull in _hash_hulls(f):
-            if set(key) in ends or any(o.startswith('arrow %s ' % aid) and key[0] in o and key[1] in o for o in out):
+            if set(key) in ends or hull.owner in contacts:
                 continue                                # the arrow's own bond, or a contact named above already
             c = min([shape_clear(a, hull, overlap_only=True) for a in shapes if not _far(a.bbox, hull.bbox, SLACK)] or [99.0])
             if c <= 0.0:
-                if pivot and pivot in key:
-                    out.append(Finding('arrow %s crosses %s at its own atom %s (%.2f pt)' % (aid, _ink_name(hull), pivot, c),
-                                       kind='own crossing', warning=True, arrows=[aid], value=c, exception='own atom'))
-                else:
-                    out.append(Finding('arrow %s touches %s (%.2f pt)' % (aid, _ink_name(hull), c), arrows=[aid], value=c,
-                                       kind=hull.owner[0] if hull.owner else 'ink'))
+                out.append(contact(hull, c))
         # an arrow that runs close beside a line, nearly parallel to it, reads as a second line of that bond
         for s, run in _runs_along(f, aid, shapes):
-            if not any(o.startswith('arrow %s ' % aid) and _ink_name(s) in o for o in out):
-                out.append('arrow %s runs along %s for %.1f pt' % (aid, _ink_name(s), run))
+            if s.owner not in contacts:
+                contacts.add(s.owner)
+                out.append(Finding('arrow %s runs along %s for %.1f pt' % (aid, _ink_name(s), run),
+                                   kind='parallel', atoms=_ink_atoms(s), arrows=[aid], value=run))
     return out
 
 
@@ -3091,7 +3102,7 @@ def _step_bonds(f, pid):
     panel = next(p for p in f.resolved['panels'] if p['id'] == pid)
     mp = lambda ref: ref.rsplit(':', 1)[1]
     count = collections.Counter(mp(a['ref']) for a in panel['atoms'])
-    atoms = {mp(a['ref']) for a in panel['atoms'] if count[mp(a['ref'])] == 1}
+    atoms = {m for m, n in count.items() if n == 1}
     bonds, coord = {}, set()
     for b in panel['bonds']:
         pair = frozenset((mp(b['a']), mp(b['b'])))
@@ -3101,8 +3112,9 @@ def _step_bonds(f, pid):
             else:
                 bonds[pair] = b.get('order', 1)
     ts = any(a.get('ts') for a in panel['atoms']) or any(b.get('style') == 'partial' for b in panel['bonds'])
-    panel = dict(panel, state={mp(a['ref']): (a.get('charge') or 0, a.get('h'), a.get('el'), a.get('kind', 'atom'))
-                               for a in panel['atoms'] if mp(a['ref']) in atoms})
+    state = {mp(a['ref']): (a.get('charge') or 0, a.get('h'), a.get('el'), a.get('kind', 'atom'))
+             for a in panel['atoms'] if mp(a['ref']) in atoms}
+    panel = dict(panel, repeated=count.keys() - atoms, state=state)
     aromatic = set()
     for sid, smiles in (f.resolved.get('stereo_sources') or {}).items():
         if sid.split('.', 1)[0] == pid:
@@ -3110,15 +3122,62 @@ def _step_bonds(f, pid):
     return panel, atoms, bonds, coord, aromatic, ts
 
 
+def _step_info(f):
+    """Share the mapped states of linked panels between validation and input questions."""
+    if not hasattr(f, '_step_info'):
+        ids = {r[k] for r in f.resolved.get('reaction_arrows') or () for k in ('from', 'to') if r.get(k)}
+        f._step_info = {pid: _step_bonds(f, pid) for pid in ids}
+    return f._step_info
+
+
+def _summary_question(left, right):
+    """A summary may intentionally omit arrows. Ask about a new bond between retained heavy atoms."""
+    panel, _, bonds, coord, _, _ = left
+    other, _, final, _, _, _ = right
+    a, b = panel['state'], other['state']
+    if panel.get('curved'):
+        return
+    common = {m for m in a.keys() & b.keys() if a[m][2:] == b[m][2:] and a[m][2] != 'H' and a[m][3] == 'atom'}
+    formed = sorted('-'.join(sorted(pair)) for pair in final.keys() - bonds.keys() - coord if pair <= common)
+    if not formed:
+        return
+    def heavy(state):
+        return {m: v[2:] for m, v in state.items() if v[2] != 'H'}
+    charges = [sum(v[0] for v in state.values()) for state in (a, b)]
+    # An intentionally condensed step alone does not merit a warning.
+    if charges[0] == charges[1] and not heavy(a).keys() - heavy(b).keys():
+        return
+    change = (' Displayed charge changes from %d to %d. Is a proton or electron missing?' % tuple(charges)
+              if charges[0] != charges[1] and heavy(a) == heavy(b) else '')
+    return ('Does the source omit the arrows forming %s? If not, remove "summary" and add the arrows.%s'
+            % (', '.join(formed), change))
+
+
+def _missing_product(panel, lost):
+    """Name a proposed bond whose two endpoints both disappear in the next panel."""
+    for arrow in panel.get('curved', ()):
+        dest, src = arrow['to'], arrow['from']
+        if dest['kind'] == 'gap':
+            refs = dest['refs']
+        elif src['kind'] == dest['kind'] == 'atom':
+            refs = [src['refs'][0], dest['refs'][0]]
+        else:
+            continue
+        pair = {ref.rsplit(':', 1)[1] for ref in refs}
+        if len(pair) == 2 and pair <= lost:
+            return 'Arrow %s points to %s. Is the product containing both atoms intentionally omitted?' % (
+                arrow['id'], '-'.join(panel['state'][m][2] + ':' + m for m in sorted(pair)))
+
+
 def step_questions(f):
     """Ask about changes in the displayed inventory. A species may enter or leave intentionally."""
-    steps = [r for r in f.resolved.get('reaction_arrows', [])
-             if not r.get('summary') and r['kind'] not in ('retro', 'stoich')]
-    info = {pid: _step_bonds(f, pid) for pid in {r[k] for r in steps for k in ('from', 'to')}}
+    steps = [r for r in f.resolved.get('reaction_arrows', []) if r['kind'] not in ('retro', 'stoich')]
+    info = _step_info(f)
+    detailed = {r[k] for r in steps if not r.get('summary') for k in ('from', 'to')}
     views = collections.defaultdict(dict)
     for sid, smiles in f.resolved.get('stereo_sources', {}).items():
         pid = sid.split('.')[0]
-        if pid not in info or info[pid][-1]:
+        if pid not in detailed or info[pid][-1]:
             continue
         for (a, b), neighbors, parity in stereo.alkene_views(smiles):
             if parity is None:
@@ -3130,6 +3189,14 @@ def step_questions(f):
         start, end = step['from'], step['to']
         if info[start][-1] or info[end][-1]:
             continue
+        if info[start][0]['repeated'] or info[end][0]['repeated']:
+            continue
+        prompt = 'INPUT WARNING: panel %s -> %s: ' % (start, end)
+        if step.get('summary'):
+            question = _summary_question(info[start], info[end])
+            if question:
+                yield prompt + question
+            continue
         left, right = (info[p][0]['state'] for p in (start, end))
         if not left or not right or left.keys().isdisjoint(right):
             continue
@@ -3137,14 +3204,14 @@ def step_questions(f):
             return {m: el for m, (_, _, el, kind) in state.items() if kind == 'atom' and el != 'H'}
         a, b = inventory(left), inventory(right)
         changed = sorted(m for m in a.keys() | b.keys() if a.get(m) != b.get(m))
-        prompt = 'INPUT WARNING: panel %s -> %s: ' % (start, end)
         for key in sorted(views[start].keys() & views[end].keys()):
             if views[start][key] != views[end][key]:
                 yield prompt + 'Is the change in geometry at %s=%s intentional?' % key[:2]
         if changed:
             refs = ', '.join((a.get(m) or b[m]) + ':' + m for m in changed[:4])
-            yield prompt + 'heavy atoms differ (%s%s). Are species entering or leaving this step?' % (
-                refs, ', …' if len(changed) > 4 else '')
+            question = _missing_product(info[start][0], left.keys() - right.keys())
+            yield prompt + 'heavy atoms differ (%s%s). %s' % (
+                refs, ', …' if len(changed) > 4 else '', question or 'Are species entering or leaving this step?')
         elif all(x[3] == 'atom' for s in (left, right) for x in s.values()):
             def totals(state):
                 return (sum(x[0] for x in state.values()), sum((x[1] or 0) + (x[2] == 'H') for x in state.values()))
@@ -3163,27 +3230,21 @@ def det_arrows_steps(f):
     if not steps:
         return []
     mp = lambda ref: ref.rsplit(':', 1)[1]
-    info = {pid: _step_bonds(f, pid) for pid in {r[k] for r in steps for k in ('from', 'to')}}
+    info = _step_info(f)
     nxt = collections.defaultdict(list)
     for r in steps:
         nxt[r['from']].append(r)
     out = []
-    def twice(pid):        # maps drawn more than once: their atoms cannot be matched between the panels
-        panel = next(p for p in f.resolved['panels'] if p['id'] == pid)
-        count = collections.Counter(mp(a['ref']) for a in panel['atoms'])
-        return sorted((m for m, n in count.items() if n > 1), key=lambda x: int(x) if x.isdigit() else 0)
     for r in steps:
         if r.get('summary') or r['kind'] in ('stoich', 'retro') or info[r['from']][5]:
             continue
         ends = [r['to']] if not info[r['to']][5] else [n['to'] for n in nxt[r['to']] if not n.get('summary')]
         panel, atoms, bonds, coord, aromatic, _ = info[r['from']]
         for end in ends:
-            if end not in info:
-                info[end] = _step_bonds(f, end)
-            _, atoms2, bonds2, coord2, aromatic2, ts2 = info[end]
+            other, atoms2, bonds2, coord2, aromatic2, ts2 = info[end]
             if ts2:
                 continue
-            dup = sorted(set(twice(r['from']) + twice(end)), key=lambda x: int(x) if x.isdigit() else 0)
+            dup = sorted(panel['repeated'] | other['repeated'], key=lambda x: int(x) if x.isdigit() else 0)
             if dup:
                 out.append('panel %s -> %s: atom map%s %s %s used by more than one species, so the bonds that change in this step '
                            'cannot be matched; give every atom of a panel its own map' % (
@@ -3971,17 +4032,17 @@ def _named(f, check, x):
     x = x if isinstance(x, Finding) else Finding(x)
     x.check = check
     x.warning |= check in ADVISORY
-    if not x.texts and "'" in x:
+    if not x.texts and not (x.explicit_atoms and x.explicit_arrows) and "'" in x:
         x.texts = tuple(t['text'].replace('\n', '') for p in f.resolved['panels']
                         for t in p.get('texts', []) + ([p['title']] if p.get('title') else [])
                         if repr(t['text'].replace('\n', '')) in x)
-    refs, ids = _name_patterns(f)
     if not x.atoms and not x.explicit_atoms:
-        x.atoms = tuple(refs.findall(x))
+        x.atoms = tuple(_name_patterns(f)[0].findall(x))
     if not x.arrows and not x.explicit_arrows:
-        x.arrows = tuple(ids.findall(x))
+        x.arrows = tuple(_name_patterns(f)[1].findall(x))
     starts = {c['id']: c['from']['refs'][0] for c in f.curved if c['from'].get('refs')}
-    x.panels = tuple(sorted({r.split('.', 1)[0] for r in x.atoms} | set(_SPECIES_REF.findall(x))
+    panels = set() if x.explicit_atoms and x.explicit_arrows else set(_SPECIES_REF.findall(x))
+    x.panels = tuple(sorted({r.split('.', 1)[0] for r in x.atoms} | panels
                             | {starts[a].split('.', 1)[0] for a in x.arrows if a in starts}))
     return x
 
@@ -4081,20 +4142,14 @@ def _signal_counts(result, arrows=None):
     return sum(1 for s in sig if s[0] == 'route'), sum(1 for s in sig if s[0] == 'arrows_clear')
 
 
-def figure_key(result):
-    """How good a drawing's layout is, smaller better: (failed checks, findings, route signals, arrows_clear signals).
-    The cdxml check is left out: a candidate drawn only to be checked has no ChemDraw read-back."""
-    checks = {n: c for n, c in result['checks'].items() if n != 'cdxml'}
-    return ((sum(1 for n in result['failed'] if n in checks), sum(len(c['findings']) for c in checks.values()))
-            + _signal_counts(result))
-
-
-def panel_key(result, pid, arrows=()):
-    """figure_key of one panel: the checks failed and the findings that name the panel, and the signals of its arrows
-    (ids)."""
-    named = {n: sum(1 for x in c['findings'] if pid in getattr(x, 'panels', ())) for n, c in result['checks'].items()
-             if n != 'cdxml'}
-    return (sum(1 for n in result['failed'] if named.get(n)), sum(named.values())) + _signal_counts(result, set(arrows))
+def figure_key(result, pid=None, arrows=None):
+    """Failed checks, findings, route and clearance signals, globally or within one panel.
+    There is no CDXML read-back during candidate scoring.
+    """
+    counts = {n: len(c['findings']) if pid is None else sum(pid in x.panels for x in c['findings'])
+              for n, c in result['checks'].items() if n != 'cdxml'}
+    return (sum(n in counts and (pid is None or bool(counts[n])) for n in result['failed']),
+            sum(counts.values())) + _signal_counts(result, arrows)
 
 
 def protected_kept(before, after, pid=None):
