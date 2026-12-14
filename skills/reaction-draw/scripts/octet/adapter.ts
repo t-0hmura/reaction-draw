@@ -56,6 +56,16 @@ const toPath = (polys: number[][][]) => polys.map((poly) => 'M' + poly.map(([x, 
 const dist = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const boxDist = (p: Pt, b: Box) => Math.hypot(Math.max(b[0] - p[0], 0, p[0] - b[2]), Math.max(b[1] - p[1], 0, p[1] - b[3]));
 const boxGap = (a: Box, b: Box) => Math.hypot(Math.max(b[0] - a[2], a[0] - b[2], 0), Math.max(b[1] - a[3], a[1] - b[3], 0));
+// A separation on either axis is a lower bound on the Euclidean gap.
+function nearerBox(best: number, a: Box, b: Box) {
+  if (b[0] - a[2] > best || a[0] - b[2] > best || b[1] - a[3] > best || a[1] - b[3] > best) return best;
+  return Math.min(best, boxGap(a, b));
+}
+
+function beyond(p: Pt, b: Box, limit: number) {
+  return p[0] - b[2] > limit || b[0] - p[0] > limit || p[1] - b[3] > limit || b[1] - p[1] > limit;
+}
+
 const union = (bs: Box[]): Box | null => (bs.length ? [Math.min(...bs.map((b) => b[0])), Math.min(...bs.map((b) => b[1])), Math.max(...bs.map((b) => b[2])), Math.max(...bs.map((b) => b[3]))] : null);
 const pad = (b: Box, m: number): Box => [b[0] - m, b[1] - m, b[2] + m, b[3] + m];
 const segDist = (p: Pt, a: Pt, b: Pt) => {
@@ -2568,8 +2578,17 @@ function placeNumbers(mol: any, ctx: Ctx, job: any, curvedPolys: number[][][], d
     preps.push({rq, i, cap, sizePx, w, asc, ink, si, gaps, maxGap: Math.max(0, ...gaps.map((g) => g.size)), r0: si ? 0.62 : 0.6, ownSet: new Set(pcs[i].map((p) => p.k))});
   }
   // the best place for one number, the other numbers' boxes given; fine: on the repair grid (2.5 degrees, 0.0125 bonds)
+  // Only the other numbers move between passes. Keep the padded obstacles
+  // separate from the glyph ink used to determine number ownership.
+  const captions = otherCaps.map(c => pad(c.box, 0.5));
+  const obstacles = pcs.flat().map(p => ({key: p.k, box: pad(p.box, 0.5)}));
+  for (const P of preps) {
+    P.obstacles = captions.concat(obstacles.filter(p => !P.ownSet.has(p.key)).map(p => p.box));
+    P.letters = pcs.flatMap((ps, j) => j === P.i ? [] : ps.map(p => p.ink));
+    P.bare = px.filter((_, j) => j !== P.i && !pcs[j].length);
+  }
   const search = (P: any, others: Box[], fine = !!opts.repairNumbers) => {
-    const {i, w, asc, ink, si, gaps, maxGap, r0, ownSet, sizePx} = P;
+    const {i, w, asc, ink, si, gaps, maxGap, r0, sizePx} = P;
     const put = others.map((b) => pad(b, 0.5)), lbs = [...lineBoxes, ...others.map((b) => [b[0], b[1] - 0.189 * sizePx, b[2], b[3] + 0.212 * sizePx] as Box)];
     let best: any = null;
     const fixed = opts.fixedNumbers?.[job.refs?.[i]];
@@ -2589,21 +2608,20 @@ function placeNumbers(mol: any, ctx: Ctx, job: any, curvedPolys: number[][][], d
       const limit = optimistic ? 100 : best?.cost ?? Infinity;
       if (ang + rad + (onSymbol ? 2e5 : 0) > limit) continue;
       let clear = field.overBox(box);
-      pcs.forEach((list) => { for (const p of list) if (!ownSet.has(p.k)) clear = Math.min(clear, boxGap(box, pad(p.box, 0.5))); });
-      for (const c of otherCaps) clear = Math.min(clear, boxGap(box, pad(c.box, 0.5)));
-      for (const b of put) clear = Math.min(clear, boxGap(box, b));
-      // room around the glyphs' ink: 12 px (3 pt) wished, 6.5 px (1.6 pt) at least
+      for (const b of P.obstacles) clear = nearerBox(clear, box, b);
+      for (const b of put) clear = nearerBox(clear, box, b);
       const clr = (clear >= 12 ? 0 : ((12 - clear) / 4) ** 2) + (clear < 6.5 ? 100 + (6.5 - clear) * 50 : 0);
       const lb: Box = [adv[0], adv[1] - 0.189 * sizePx, adv[2], adv[3] + 0.212 * sizePx];
       const lineHit = lbs.some((o) => lb[0] < o[2] + 0.5 && lb[2] > o[0] - 0.5 && lb[1] < o[3] + 0.5 && lb[3] > o[1] - 0.5) ? 200 : 0;
       if (ang + rad + clr + lineHit + (clear <= 0 ? 1e5 : 0) > limit) continue;
       const gapB = (b: Box) => boxGap(box, b);
       // gaps to letters are taken between glyph inks (the number's and the letter's), as a reader sees them
-      const gapTo = (j: number) => (pcs[j].length ? Math.min(...pcs[j].map((p) => gapB(p.ink))) : boxDist(px[j], box));
-      // the number must read as its own atom's: the gap to its symbol (or the point of a bare carbon) clearly the smallest
-      let nearestOther = 1e9, nearestLetter = 1e9;
-      for (let j = 0; j < px.length; j++) if (j !== i) { nearestOther = Math.min(nearestOther, gapTo(j)); for (const p of pcs[j]) nearestLetter = Math.min(nearestLetter, gapB(p.ink)); }
-      for (const b of put) nearestOther = Math.min(nearestOther, gapB(b));
+      let nearestLetter = 1e9;
+      for (const b of P.letters) nearestLetter = nearerBox(nearestLetter, box, b);
+      // The nearest competing atom is a letter or a bare vertex.
+      let nearestOther = nearestLetter;
+      for (const q of P.bare) if (!beyond(q, box, nearestOther)) nearestOther = Math.min(nearestOther, boxDist(q, box));
+      for (const b of put) nearestOther = nearerBox(nearestOther, box, b);
       // another atom's charge circle is kept clear (clearance above) but does not take the number: it is not an atom
       const assoc = own + OWN_MARGIN > nearestOther ? 150 + (own + OWN_MARGIN - nearestOther) * 5 : 0;
       // never between two labels: the letters of every other atom stay LETTER_MIN away (a rule), LETTER_CLEAR if there is

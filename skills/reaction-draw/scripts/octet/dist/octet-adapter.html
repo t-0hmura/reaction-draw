@@ -8954,6 +8954,13 @@ var toPath = (polys) => polys.map((poly) => "M" + poly.map(([x, y]) => `${x.toFi
 var dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 var boxDist = (p, b) => Math.hypot(Math.max(b[0] - p[0], 0, p[0] - b[2]), Math.max(b[1] - p[1], 0, p[1] - b[3]));
 var boxGap = (a, b) => Math.hypot(Math.max(b[0] - a[2], a[0] - b[2], 0), Math.max(b[1] - a[3], a[1] - b[3], 0));
+function nearerBox(best, a, b) {
+  if (b[0] - a[2] > best || a[0] - b[2] > best || b[1] - a[3] > best || a[1] - b[3] > best) return best;
+  return Math.min(best, boxGap(a, b));
+}
+function beyond(p, b, limit) {
+  return p[0] - b[2] > limit || b[0] - p[0] > limit || p[1] - b[3] > limit || b[1] - p[1] > limit;
+}
 var union3 = (bs) => bs.length ? [Math.min(...bs.map((b) => b[0])), Math.min(...bs.map((b) => b[1])), Math.max(...bs.map((b) => b[2])), Math.max(...bs.map((b) => b[3]))] : null;
 var pad = (b, m) => [b[0] - m, b[1] - m, b[2] + m, b[3] + m];
 var segDist = (p, a, b) => {
@@ -11355,8 +11362,15 @@ function placeNumbers(mol, ctx, job, curvedPolys, dry = false, optimistic) {
     });
     preps.push({ rq, i, cap, sizePx, w, asc, ink: ink2, si, gaps, maxGap: Math.max(0, ...gaps.map((g) => g.size)), r0: si ? 0.62 : 0.6, ownSet: new Set(pcs[i].map((p) => p.k)) });
   }
+  const captions = otherCaps.map((c) => pad(c.box, 0.5));
+  const obstacles = pcs.flat().map((p) => ({ key: p.k, box: pad(p.box, 0.5) }));
+  for (const P of preps) {
+    P.obstacles = captions.concat(obstacles.filter((p) => !P.ownSet.has(p.key)).map((p) => p.box));
+    P.letters = pcs.flatMap((ps, j) => j === P.i ? [] : ps.map((p) => p.ink));
+    P.bare = px.filter((_, j) => j !== P.i && !pcs[j].length);
+  }
   const search = (P, others, fine = !!opts.repairNumbers) => {
-    const { i, w, asc, ink: ink2, si, gaps, maxGap, r0, ownSet, sizePx } = P;
+    const { i, w, asc, ink: ink2, si, gaps, maxGap, r0, sizePx } = P;
     const put = others.map((b) => pad(b, 0.5)), lbs = [...lineBoxes, ...others.map((b) => [b[0], b[1] - 0.189 * sizePx, b[2], b[3] + 0.212 * sizePx])];
     let best = null;
     const fixed = opts.fixedNumbers?.[job.refs?.[i]];
@@ -11376,23 +11390,18 @@ function placeNumbers(mol, ctx, job, curvedPolys, dry = false, optimistic) {
         const limit = optimistic ? 100 : best?.cost ?? Infinity;
         if (ang + rad + (onSymbol ? 2e5 : 0) > limit) continue;
         let clear = field.overBox(box);
-        pcs.forEach((list) => {
-          for (const p of list) if (!ownSet.has(p.k)) clear = Math.min(clear, boxGap(box, pad(p.box, 0.5)));
-        });
-        for (const c of otherCaps) clear = Math.min(clear, boxGap(box, pad(c.box, 0.5)));
-        for (const b of put) clear = Math.min(clear, boxGap(box, b));
+        for (const b of P.obstacles) clear = nearerBox(clear, box, b);
+        for (const b of put) clear = nearerBox(clear, box, b);
         const clr = (clear >= 12 ? 0 : ((12 - clear) / 4) ** 2) + (clear < 6.5 ? 100 + (6.5 - clear) * 50 : 0);
         const lb = [adv[0], adv[1] - 0.189 * sizePx, adv[2], adv[3] + 0.212 * sizePx];
         const lineHit = lbs.some((o) => lb[0] < o[2] + 0.5 && lb[2] > o[0] - 0.5 && lb[1] < o[3] + 0.5 && lb[3] > o[1] - 0.5) ? 200 : 0;
         if (ang + rad + clr + lineHit + (clear <= 0 ? 1e5 : 0) > limit) continue;
         const gapB = (b) => boxGap(box, b);
-        const gapTo = (j) => pcs[j].length ? Math.min(...pcs[j].map((p) => gapB(p.ink))) : boxDist(px[j], box);
-        let nearestOther = 1e9, nearestLetter = 1e9;
-        for (let j = 0; j < px.length; j++) if (j !== i) {
-          nearestOther = Math.min(nearestOther, gapTo(j));
-          for (const p of pcs[j]) nearestLetter = Math.min(nearestLetter, gapB(p.ink));
-        }
-        for (const b of put) nearestOther = Math.min(nearestOther, gapB(b));
+        let nearestLetter = 1e9;
+        for (const b of P.letters) nearestLetter = nearerBox(nearestLetter, box, b);
+        let nearestOther = nearestLetter;
+        for (const q of P.bare) if (!beyond(q, box, nearestOther)) nearestOther = Math.min(nearestOther, boxDist(q, box));
+        for (const b of put) nearestOther = nearerBox(nearestOther, box, b);
         const assoc = own + OWN_MARGIN > nearestOther ? 150 + (own + OWN_MARGIN - nearestOther) * 5 : 0;
         const ownH = si && si.hInks.length ? Math.min(...si.hInks.map(gapB)) : 1e9;
         const between = (nearestLetter < LETTER_MIN ? 150 + (LETTER_MIN - nearestLetter) * 5 : 0) + (nearestLetter < LETTER_CLEAR ? ((LETTER_CLEAR - nearestLetter) / 4) ** 2 * 0.6 : 0) + (ownH < OWN_H_MIN ? 150 + (OWN_H_MIN - ownH) * 5 : 0);
