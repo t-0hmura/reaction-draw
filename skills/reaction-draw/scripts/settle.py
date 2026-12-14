@@ -1050,6 +1050,21 @@ def _signature(lay, pairs, start):
     return tuple(out)
 
 
+def _move_scores(lay, sids, panel, moves):
+    """Measure each distinct position once. Row order is the proposal order for stable ties."""
+    columns = {sid: i for i, sid in enumerate(sids)}
+    places = {s: [lay.xy[s]] for s in sids}
+    indexes = {s: {specutil.frozen(lay.xy[s]): 0} for s in sids}
+    rows = np.zeros((len(moves), len(sids)), dtype=int)
+    for r, (change, _) in enumerate(moves):
+        for sid, xy in change.items():
+            index = indexes[sid].setdefault(specutil.frozen(xy), len(places[sid]))
+            if index == len(places[sid]):
+                places[sid].append(xy)
+            rows[r, columns[sid]] = index
+    return panel.score(sids, {s: panel.geometry(s, places[s]) for s in sids}, rows)
+
+
 def _descend(lay, pid, sids, panel, seats_now, quick=False, held=None):
     """Settle's local search from where the molecules stand: (score, the moves taken).  quick (other candidates, which
     the drawing judges): each round takes the move with the lowest pair part, without pricing the letters, and the whole
@@ -1065,13 +1080,7 @@ def _descend(lay, pid, sids, panel, seats_now, quick=False, held=None):
                 moves = [move for move in moves if held not in move[0]]
             if not moves:
                 break
-            places = {s: [lay.xy[s]] for s in sids}
-            rows = np.zeros((len(moves), len(sids)), dtype=int)
-            for r, (change, _) in enumerate(moves):
-                for s, xy in change.items():
-                    places[s].append(xy)
-                    rows[r, sids.index(s)] = len(places[s]) - 1
-            got = panel.score(sids, {s: panel.geometry(s, places[s]) for s in sids}, rows)
+            got = _move_scores(lay, sids, panel, moves)
             r = int(np.argmin(got))
             if got[r] >= score - 1e-6:
                 break
@@ -1085,16 +1094,7 @@ def _descend(lay, pid, sids, panel, seats_now, quick=False, held=None):
         moves = _moves(lay, pid, sids, seats_now)
         if not moves:
             break
-        # every species' candidate places: where it stands (0) and the places the moves give it
-        places = {s: [lay.xy[s]] for s in sids}
-        rows = np.zeros((len(moves), len(sids)), dtype=int)
-        for r, (change, _) in enumerate(moves):
-            for s, xy in change.items():
-                k = sids.index(s)
-                places[s].append(xy)
-                rows[r, k] = len(places[s]) - 1
-        geo = {s: panel.geometry(s, places[s]) for s in sids}
-        part = panel.score(sids, geo, rows)
+        part = _move_scores(lay, sids, panel, moves)
         best = None
         for r in np.argsort(part, kind='stable')[:PRICED]:
             change, kind = moves[int(r)]

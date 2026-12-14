@@ -1461,7 +1461,8 @@ def _spec_key(spec):
     """The input as the search reads it: its panels and molecules (hand coordinates and all), and the layout settings
     the drawing's retries change are left out on purpose (they keep the chosen ways)."""
     from specutil import frozen
-    return frozen((spec.get('name'), spec.get('drawing'), spec.get('style'), spec['panels'], spec['species_by_id']))
+    return frozen((spec.get('name'), spec.get('drawing'), spec.get('style'), spec.get('number_of'),
+                   spec['panels'], spec['species_by_id']))
 
 
 class Layout(object):

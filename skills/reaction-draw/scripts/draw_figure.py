@@ -564,8 +564,12 @@ class _Search:
             return {k: v for k, v in r.items() if k != 'notes'}
         return _changes(instructions(self.seed), instructions(resolved)), specutil.frozen(options or {})
 
-    def reset_counts(self, stats):
+    def reset_counts(self, stats, exported=None):
         self.stats = stats
+        self.exported = self.key((exported[0], self.wrap(exported[1]))) if exported else None
+        if exported:
+            self.history = [entry for entry in self.history
+                            if self.key((entry[0][0], self.wrap(entry[0][1]))) != self.exported]
         stats.update(generated=0, draws=0, accepted=[], duplicates=0, room_draws=0)
 
     @property
@@ -619,7 +623,9 @@ class _Search:
         return [errors[key] if key in errors else self.cache[key] for key in keys]
 
     def remember(self, job, result, notes):
-        if job is not None and (not self.history or self.history[-1][0] is not job):
+        if job is None or self.exported is not None and self.key((job[0], self.wrap(job[1]))) == self.exported:
+            return
+        if not self.history or self.history[-1][0] is not job:
             self.history.append((job, result, list(notes)))
 
     def improve(self, jobs, fig, result, job, note):
@@ -2116,7 +2122,7 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
         # A discrepancy found by full export checks is a real retry. Keep
         # its counters independent from all pre-render measurements.
         if native_backend and not result['ok']:
-            search.reset_counts(retry_counts['first_layout'])
+            search.reset_counts(retry_counts['first_layout'], (resolved, options))
             search, notes_after = optimize_layout(spec, search, fig, result, (resolved, options))
             fig, result, laid = _export_choice(search, fig, result, export, notes_after)
             notes.extend(laid)

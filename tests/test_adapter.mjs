@@ -7,7 +7,7 @@ const scripts = new URL('../skills/reaction-draw/scripts/', import.meta.url);
 const html = fs.readFileSync(new URL('octet/dist/octet-adapter.html', scripts), 'utf8');
 const source = html.match(/<script type="module">([\s\S]+)<\/script>/)[1];
 const exportsForTest = `
-export {L, terminalLigands, pairDots, pairInRange, frameBottom, gapFraction, unpairedTarget, frameInk, partnerGap, polysMeet, drawnShapes, stretchArrowBonds, arrowShapes, arrowPath, frameStyle, DEFAULT_STYLE};
+export {L, restorePlacement, terminalLigands, pairDots, pairInRange, frameBottom, gapFraction, unpairedTarget, frameInk, partnerGap, polysMeet, drawnShapes, stretchArrowBonds, arrowShapes, arrowPath, frameStyle, DEFAULT_STYLE};
 export const setRules = (r) => { R = r; };
 `;
 globalThis.window = globalThis;
@@ -18,6 +18,21 @@ A.setRules({STRETCH_CAP: CAP});
 const cases = [];
 const test = (name, fn) => cases.push([name, fn]);
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != ${b}`);
+
+test('export: derived metrics follow the selected style only for a matching job', () => {
+  const style = {...A.DEFAULT_STYLE, hash: 0.8};
+  const snapshot = {signature: 'A', data: JSON.stringify({mol: {style}})};
+  assert.equal(A.restorePlacement(snapshot, 'B'), null);
+  globalThis.document = {createElement: () => ({getContext: () => ({})})};
+  try {
+    const {ctx} = A.restorePlacement(snapshot, 'A');
+    near(ctx.f.hash, 0.8 * ctx.pt, 'short hashed wedge pitch');
+    ctx.style.hash = 3;
+    assert.equal(A.restorePlacement(snapshot, 'A').ctx.style.hash, 0.8);
+  } finally {
+    delete globalThis.document;
+  }
+});
 
 test('frames: attached labels after bond growth, including a bare root', () => {
   const pieces = [[], [{box: [1, 2, 4, 5]}], []];

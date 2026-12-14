@@ -521,7 +521,9 @@ class Search(unittest.TestCase):
         search.cache[key] = cached
         search.remaining, search.room_left = 1, 0
         search.remember((r, {'repairCharges': True}), {}, ['alternate'])
-        search.reset_counts({})
+        search.reset_counts({}, (r, {}))
+        search.remember((r, {}), {}, ['already exported'])
+        self.assertEqual(len(search.history), 1)
         self.assertIs(search.score([(dict(r, notes=[]), {})])[0], cached)
         self.assertEqual((search.left, search.room_left), (1, 0))
         self.assertTrue(search.history[0][0][1]['repairCharges'])

@@ -1564,7 +1564,7 @@ def _seat_key(lay, pid, sats):
     species = [(sid, sp, lay.xy[sid]) for sid, sp in lay.sp.items()
                if sp['panel'] in panels and sid in lay.xy]
     return specutil.frozen((panel, lay.style, lay.spec.get('drawing'), sats, species,
-                            getattr(lay, 'number_sizes', {}), lay.text_over))
+                            lay.spec.get('number_of'), getattr(lay, 'number_sizes', {}), lay.text_over))
 
 
 def panel_cost(lay, pid):

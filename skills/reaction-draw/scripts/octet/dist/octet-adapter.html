@@ -11756,21 +11756,34 @@ function placeFigure(mol, ctx, job, T) {
     routed: { problems: routed.problems, done: routed.done.map(({ req, info }) => ({ req, info })) }
   };
 }
+function restorePlacement(prepared, signature) {
+  if (!prepared || prepared.signature !== signature) return null;
+  const placed2 = JSON.parse(prepared.data);
+  return { placed: placed2, ctx: makeCtx(placed2.mol) };
+}
 function layoutFigure(input, planning) {
   const { prepared, ...job } = input;
   if (!job.rules) throw new Error("job.rules missing: the page reads the rules the checks judge from rules.py (octet_draw.py build_job)");
   R = job.rules;
   const T = {}, tAll = now();
-  const source = parse(job.doc);
-  restoreTsHydrogens(source);
-  source.style = { ...DEFAULT_STYLE, ...job.style ?? {} };
-  source.arrows ??= [];
-  source.captions ??= [];
-  const ctx = makeCtx(source), { f, pt: pt2, measure } = ctx;
+  const style = { ...DEFAULT_STYLE, ...job.style ?? {} };
+  const initial = makeCtx({ style });
   const refs = job.refs ?? [];
-  const signature = JSON.stringify([job, fontCheck(ctx)]);
-  const reuse = !planning && prepared?.signature === signature;
-  const placed2 = reuse ? JSON.parse(prepared.data) : placeFigure(source, ctx, job, T);
+  const signature = JSON.stringify([job, fontCheck(initial)]);
+  const saved = planning ? null : restorePlacement(prepared, signature);
+  const ctx = saved?.ctx ?? initial;
+  const { f, pt: pt2, measure } = ctx;
+  let placed2;
+  if (saved) {
+    placed2 = saved.placed;
+  } else {
+    const source = parse(job.doc);
+    restoreTsHydrogens(source);
+    source.style = style;
+    source.arrows ??= [];
+    source.captions ??= [];
+    placed2 = placeFigure(source, ctx, job, T);
+  }
   const { mol, before, lengthen, stretched, charges, joint, boxed, numbers, titles, names, routed } = placed2;
   const snapshot = planning ? { signature, data: JSON.stringify(placed2) } : void 0;
   let t = now();

@@ -2939,24 +2939,39 @@ function placeFigure(mol: any, ctx: Ctx, job: any, T: Record<string, number>) {
           routed: {problems: routed.problems, done: routed.done.map(({req, info}) => ({req, info}))}};
 }
 
+function restorePlacement(prepared: any, signature: string) {
+  if (!prepared || prepared.signature !== signature) return null;
+  const placed: ReturnType<typeof placeFigure> = JSON.parse(prepared.data);
+  // Placement can refine the stroke pitch. Rebuild all derived metrics from
+  // the selected style, including the pitch of short hashed wedges.
+  return {placed, ctx: makeCtx(placed.mol)};
+}
+
 function layoutFigure(input: any, planning: boolean) {
   const {prepared, ...job} = input;
   if (!job.rules) throw new Error('job.rules missing: the page reads the rules the checks judge from rules.py (octet_draw.py build_job)');
   R = job.rules;
   const T: Record<string, number> = {}, tAll = now();
-  const source = parse(job.doc);
-  restoreTsHydrogens(source);
-  source.style = {...DEFAULT_STYLE, ...(job.style ?? {})};
-  source.arrows ??= [];
-  source.captions ??= [];
-  const ctx = makeCtx(source), {f, pt, measure} = ctx;
+  const style = {...DEFAULT_STYLE, ...(job.style ?? {})};
+  const initial = makeCtx({style});
   const refs: string[] = job.refs ?? [];
   // A snapshot is private to a measured job. A different page instruction
   // or font metric invalidates it. No live page or DOM nodes are retained.
-  const signature = JSON.stringify([job, fontCheck(ctx)]);
-  const reuse = !planning && prepared?.signature === signature;
-  const placed: ReturnType<typeof placeFigure> = reuse
-    ? JSON.parse(prepared.data) : placeFigure(source, ctx, job, T);
+  const signature = JSON.stringify([job, fontCheck(initial)]);
+  const saved = planning ? null : restorePlacement(prepared, signature);
+  const ctx = saved?.ctx ?? initial;
+  const {f, pt, measure} = ctx;
+  let placed: ReturnType<typeof placeFigure>;
+  if (saved) {
+    placed = saved.placed;
+  } else {
+    const source = parse(job.doc);
+    restoreTsHydrogens(source);
+    source.style = style;
+    source.arrows ??= [];
+    source.captions ??= [];
+    placed = placeFigure(source, ctx, job, T);
+  }
   const {mol, before, lengthen, stretched, charges, joint, boxed, numbers, titles, names, routed} = placed;
   const snapshot = planning ? {signature, data: JSON.stringify(placed)} : undefined;
   let t = now();
