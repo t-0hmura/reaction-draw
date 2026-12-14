@@ -137,9 +137,7 @@ def check_names(tmp):
 
 
 def check_first_pass(tmp):
-    import contextlib
-    import io
-    good = dict(initial=[], selected=[], final=[], exports=1, draws=0, made=0, evaluations=3)
+    good = dict(initial=[], selected=[], final=[], exports=1, draws=0, made=0, evaluations=3, retries_recorded=True)
     rows = {str(n): good for n in range(100)}
     with contextlib.redirect_stdout(io.StringIO()):
         assert rr.first_pass(rows)
@@ -149,6 +147,21 @@ def check_first_pass(tmp):
             rows['0'] = dict(good, **bad)
             assert not rr.first_pass(rows), bad
         assert not rr.first_pass({})
+        # Missing counts must not turn into a measured zero in the reader.
+        state(tmp, 'sample')
+        path = tmp / 'sample' / '.state.json'
+        data = json.loads(path.read_bytes())
+        checks = data['checks']
+        checks.update(exports=1, layout_plan={'evaluations': 1})
+        for counts, valid in [(None, False), ({}, False), ({'first_layout': {}}, False),
+                              ({'first_layout': {'draws': False}}, False), ({'other': {'draws': 0}}, False),
+                              ({'first_layout': {'draws': 0}}, True)]:
+            if counts is None:
+                del checks['retry_counts']
+            else:
+                checks['retry_counts'] = counts
+            path.write_text(json.dumps(data), encoding='utf-8')
+            assert rr.first_pass({'sample': rr.measure(path.parent)}) == valid, counts
 
 
 def main():

@@ -67,10 +67,17 @@ def measure(dest):
     except (OSError, ValueError, KeyError, TypeError):
         return {'initial': None, 'selected': None, 'final': None, 'signals': None, 'draws': 0, 'made': 0, 'kept': [],
                 'seconds': None}
-    counts = checks.get('retry_counts', {})
+    # Historical totals are still useful for comparison, but only a recorded
+    # first-layout count can establish that a new run made no retries.
+    counts = checks.get('retry_counts')
+    if not isinstance(counts, dict) or not all(
+            isinstance(c, dict) and type(c.get('draws')) is int and c['draws'] >= 0
+            and type(c.get('generated', 0)) is int and c.get('generated', 0) >= 0 for c in counts.values()):
+        counts = {}
     signals = checks.get('result', {}).get('signals')
     plan = checks.get('layout_plan', {})
-    return {'exports': checks.get('exports'), 'evaluations': plan.get('evaluations'), 'errors': plan.get('errors', []),
+    return {'retries_recorded': 'first_layout' in counts, 'exports': checks.get('exports'),
+            'evaluations': plan.get('evaluations'), 'errors': plan.get('errors', []),
             'initial': checks.get('initial_drawing', {}).get('failed'),
             'selected': checks.get('first_drawing', {}).get('failed'),
             'final': checks.get('result', {}).get('failed'),
@@ -189,7 +196,7 @@ def first_pass(rows):
     """Every input must pass on its only export, without a post-render search."""
     failed = [name for name, m in rows.items()
               if m['initial'] != [] or m['selected'] != [] or m['final'] != []
-              or m.get('exports') != 1 or m['draws'] or m['made'] or m.get('errors')
+              or m.get('exports') != 1 or not m.get('retries_recorded') or m['draws'] or m['made'] or m.get('errors')
               or not m.get('evaluations')]
     print('First pass: %d/%d on one export, %d layout evaluations before export' % (
         len(rows) - len(failed), len(rows), sum(m.get('evaluations') or 0 for m in rows.values())))
