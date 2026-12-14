@@ -151,6 +151,17 @@ class Inputs(unittest.TestCase):
             self.assertIn('CDXML', next(projections.check(view, reload)))
         self.assertEqual(len({repr(s) for s in shapes}), 3)
 
+    def test_product_skips_transition_state_coordinates(self):
+        mol = dict(id='s', smiles='[CH2:1]1[CH2:2][CH2:3][CH2:4][CH2:5][CH2:6]1')
+        xy = {'1': [0, 0], '2': [1, 0], '3': [2, 0]}
+        spec = load([dict(id='R', species=[mol]), dict(id='TS', species=[dict(mol, ts=True, xy=xy)]),
+                     dict(id='P', species=[mol])])
+        lay = layout.Layout(specutil.prepare(spec))
+        lay.xy['TS.s'] = lay.sp['TS.s']['xy']
+        self.assertIsNone(lay.reference('P.s'))
+        lay.xy['R.s'] = {1: (0, 0)}
+        self.assertEqual(lay.reference('P.s'), 'R.s')
+
     def test_cross_panel_reference(self):
         source = dict(id='P', species=[dict(id='m', smiles='[CH3:1][OH:2].[Cl-:3]')], hbonds=[['m:2', 'm:3']])
         target = dict(id='Q', species=[dict(id='b', smiles='[OH2:6]')], texts=[dict(text='ion', near='P.m:3')])
@@ -702,12 +713,29 @@ class Resources(unittest.TestCase):
             self.assertIn('previous output', messages[-1])
             self.assertTrue(all((out / name).read_bytes() == b'previous' for name in dr.OUTPUTS))
 
+    def test_measurement_rejects_rendered_candidates(self):
+        import octet_run
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(octet_run, '_adapter_page') as open_page:
+            path = Path(tmp) / 'metrics.json'
+            req = dict(html='adapter', out=str(path), jobs=[{}])
+            page = open_page.return_value
+            browser = SimpleNamespace(version='test')
+            for key in ('svg', 'cdxml', 'oct'):
+                page.evaluate.return_value = [{'geometry': [], key: 'unexpected file'}]
+                with self.assertRaisesRegex(ValueError, 'returned a drawing'):
+                    octet_run.score_jobs(browser, req)
+                self.assertFalse(path.exists())
+            page.evaluate.return_value = [dict(geometry=[], report={}, reload={})]
+            octet_run.score_jobs(browser, req)
+            self.assertEqual(set(json.loads(path.read_bytes())[0]), {'geometry', 'report', 'reload'})
+            self.assertEqual(open_page.call_args[0][2], 'measureLayouts')
+
     def test_adapter_page_load(self):
         import octet_run
         api = SimpleNamespace(TimeoutError=TimeoutError)
         html = Path(__file__).resolve()
         with mock.patch.dict(sys.modules, {'playwright.sync_api': api}):
-            for entry in ('drawFigures', 'drawFigure', 'readCdxml'):
+            for entry in ('measureLayouts', 'drawFigure', 'readCdxml'):
                 for step in ('goto', 'wait_for_function'):
                     browser, first, second = mock.Mock(), mock.Mock(), mock.Mock()
                     browser.new_page.side_effect = [first, second]
@@ -721,7 +749,7 @@ class Resources(unittest.TestCase):
                 page = browser.new_page.return_value
                 page.goto.side_effect = error()
                 with self.assertRaises(error):
-                    octet_run._adapter_page(browser, html, 'drawFigures', [])
+                    octet_run._adapter_page(browser, html, 'measureLayouts', [])
                 self.assertEqual(page.close.call_count, attempts)
 
     def test_bad_browser_response(self):

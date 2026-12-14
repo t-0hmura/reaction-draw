@@ -2435,6 +2435,10 @@ class Layout(object):
                 out += 1.0 if mirrored else deg / 180.0
         return out
 
+    def _planar_reference(self, sid):
+        # Perspective coordinates belong to their own panel, even when the species name is reused.
+        return sid in self.xy and not (self.sp[sid].get('ts') or self.sp[sid].get('projection'))
+
     def reference(self, sid):
         """The placed appearance of the same molecule this one copies: the nearest earlier panel, else the nearest later one."""
         sp = self.sp[sid]
@@ -2442,7 +2446,7 @@ class Layout(object):
         cands = []
         for p in self.panels:
             other = '%s.%s' % (p['id'], sp['key'])
-            if other != sid and other in self.xy and not self.sp[other].get('projection'):
+            if other != sid and self._planar_reference(other):
                 k = self.pidx[p['id']]
                 # a drawing kept turned against the panels before it (align_hand) is copied last
                 cands.append(((other in self.deviant and sp['panel'] not in self.orient_off | self.whole, 0 if k < here else 1,
@@ -2460,7 +2464,7 @@ class Layout(object):
             seen.add(prev)
             for key in self.panels[self.pidx[prev]]['species']:
                 other = '%s.%s' % (prev, key)
-                if other not in self.xy or self.sp[other].get('ts') or self.sp[other].get('projection'):
+                if not self._planar_reference(other):
                     continue
                 for m in mol.idx:
                     if m in self.xy[other]:

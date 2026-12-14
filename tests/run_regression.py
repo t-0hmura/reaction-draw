@@ -1,16 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Regression test: draw every reaction template and every input in tests/specs/, and fail unless each drawing passes
-all checks.
+"""Each input must pass all checks on its first and only export, without a post-render search.
 
-    python tests/run_regression.py [-j JOBS] [--out DIR] [--layout] [--baseline DIR] [NAME ...]
+    python tests/run_regression.py [-j JOBS] [--out DIR] [--layout | --examples] [--baseline DIR] [NAME ...]
 
-NAME limits the run to inputs whose file name (without .json) contains it; a NAME that matches no input fails the run.
-Each drawing goes to DIR/NAME with its log in DIR/NAME.log.  Each line also gives the candidates drawn (each distinct
-one scored once; "made" counts the repeats too), the checks failed by the initial drawing (before the first layout's
-candidates; "?" when not recorded) and by the selected layout (after them, before the later fixes), the layout signals
-left in the final drawing (warnings the layout should remove: an arrow too close to other ink, an arrow with no clean
-route, a chain angle far off 120) and the first layout's reasons for keeping a candidate.
+NAME selects inputs whose file names contain the substring. A name matching no input fails the run.
+Each figure goes to DIR/NAME with its log in DIR/NAME.log. The run reports pre-export geometry evaluations
+separately from retries. A missing measurement fails the first-pass check.
+--examples selects the fixed representation examples.
 --layout adds the inputs in tests/layout/ (agent-written inputs whose layout went wrong).
 --baseline DIR compares each drawing with an earlier run's.  The run also fails when a drawing of the run or one of
 DIR's within its inputs and NAMEs is not measured in both, when a drawing fails at a stage (initial, selected, final)
@@ -72,7 +69,9 @@ def measure(dest):
                 'seconds': None}
     counts = checks.get('retry_counts', {})
     signals = checks.get('result', {}).get('signals')
-    return {'initial': checks.get('initial_drawing', {}).get('failed'),
+    plan = checks.get('layout_plan', {})
+    return {'exports': checks.get('exports'), 'evaluations': plan.get('evaluations'), 'errors': plan.get('errors', []),
+            'initial': checks.get('initial_drawing', {}).get('failed'),
             'selected': checks.get('first_drawing', {}).get('failed'),
             'final': checks.get('result', {}).get('failed'),
             'signals': None if signals is None else [s[0] + ' ' + s[1] for s in signals],
@@ -91,6 +90,8 @@ def line(name, ok, seconds, why, m):
     parts = ['%-4s %-28s %6.1f s' % ('ok' if ok else 'FAIL', name, seconds),
              '%3d drawn%s' % (m['draws'], ' (%d made)' % m['made'] if m['made'] != m['draws'] else ''),
              'initial ' + verdict(m['initial']), 'selected ' + verdict(m['selected'])]
+    if m.get('exports') is not None:
+        parts.append('%s layouts, %s exports' % (m['evaluations'], m['exports']))
     if m['signals']:
         parts.append('signals ' + ', '.join(m['signals']))
     if m['kept']:
@@ -184,14 +185,17 @@ def compare(rows, base_dir, in_scope=lambda name: True):
     return lines, not (missing or worse or slow)
 
 
-def example_gate(rows):
-    """Count every input once, including a failed run without a drawing."""
-    total = len(rows)
-    initial = sum(m['initial'] == [] for m in rows.values())
-    extra = sum(m['draws'] > 0 for m in rows.values())
-    final = sum(m['final'] == [] for m in rows.values())
-    print('Examples (%d): %d pass initially, %d reoptimized, %d pass after export' % (total, initial, extra, final))
-    return bool(total and 100 * initial >= 95 * total and 100 * extra <= 5 * total and final == total)
+def first_pass(rows):
+    """Every input must pass on its only export, without a post-render search."""
+    failed = [name for name, m in rows.items()
+              if m['initial'] != [] or m['selected'] != [] or m['final'] != []
+              or m.get('exports') != 1 or m['draws'] or m['made'] or m.get('errors')
+              or not m.get('evaluations')]
+    print('First pass: %d/%d on one export, %d layout evaluations before export' % (
+        len(rows) - len(failed), len(rows), sum(m.get('evaluations') or 0 for m in rows.values())))
+    if failed:
+        print('First-pass failures: ' + ', '.join(failed))
+    return bool(rows and not failed)
 
 
 def main():
@@ -223,16 +227,17 @@ def main():
             rows[name] = m
     ms = rows.values()
     print('%d of %d drawings pass; %d pass at the initial drawing (%d not recorded), %d at the selected layout; '
-          '%d candidates drawn (%d made); %d layout signals left' % (
+          '%d post-render candidates scored (%d proposed); %d layout signals left' % (
               len(specs) - len(failed), len(specs), sum(m['initial'] == [] for m in ms),
               sum(m['initial'] is None for m in ms), sum(m['selected'] == [] for m in ms),
               sum(m['draws'] for m in ms), sum(m['made'] for m in ms), sum(len(m['signals'] or []) for m in ms)))
     if failed:
         print('failed: ' + ', '.join(failed) + ' (logs in %s)' % out)
-    holds = example_gate(rows) if args.examples and not args.names else True
+    holds = first_pass(rows) and len(rows) == len(specs)
     if args.baseline:
         in_scope = lambda name: (split(name)[0] != 'layout' or args.layout) and picked(split(name)[1])
-        lines, holds = compare(rows, Path(args.baseline).resolve(), in_scope)
+        lines, compared = compare(rows, Path(args.baseline).resolve(), in_scope)
+        holds = holds and compared
         print('\n'.join(lines))
     return 1 if failed or not holds else 0
 

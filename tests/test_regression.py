@@ -112,8 +112,9 @@ def check_names(tmp):
     for name in ('template_t', 'st', 'layout_c'):
         state(base, name)
     specs = [Path('x', d, n + '.json') for d, n in (('templates', 't'), ('specs', 'st'), ('layout', 'c'))]
-    drawn = lambda spec, out: (rr.PREFIX[spec.parent.name] + spec.stem, True, 1.0, '',
-                               rr.measure(base / (rr.PREFIX[spec.parent.name] + spec.stem)))
+    def drawn(spec, out):
+        name = rr.PREFIX[spec.parent.name] + spec.stem
+        return name, True, 1.0, '', dict(rr.measure(base / name), exports=1, evaluations=1, draws=0, made=0)
     saved = sys.argv, rr.run, rr.INPUTS, rr.LAYOUT
 
     def main(inputs, *args):
@@ -135,27 +136,24 @@ def check_names(tmp):
     assert rc == 0 and '(1 drawings in both)' in said, said
 
 
-def check_examples(tmp):
+def check_first_pass(tmp):
     import contextlib
     import io
-    good = {'initial': [], 'final': [], 'draws': 0}
-    retry = {'initial': ['number_place'], 'final': [], 'draws': 3}
-    rows = {n: good for n in range(20)}
+    good = dict(initial=[], selected=[], final=[], exports=1, draws=0, made=0, evaluations=3)
+    rows = {str(n): good for n in range(100)}
     with contextlib.redirect_stdout(io.StringIO()):
-        rows[0] = retry
-        assert rr.example_gate(rows)
-        rows[1] = dict(good, draws=1)
-        assert not rr.example_gate(rows)
-        rows[1] = dict(good, initial=None)
-        assert not rr.example_gate(rows)
-        rows[0] = dict(good, final=None)
-        assert not rr.example_gate(rows)
-        assert not rr.example_gate({})
+        assert rr.first_pass(rows)
+        for bad in [dict(initial=['number_place']), dict(selected=['number_place']), dict(final=['cdxml']),
+                    dict(draws=1), dict(made=1), dict(initial=None), dict(final=None), dict(exports=2),
+                    dict(exports=None), dict(evaluations=0), dict(errors=['measurement failed'])]:
+            rows['0'] = dict(good, **bad)
+            assert not rr.first_pass(rows), bad
+        assert not rr.first_pass({})
 
 
 def main():
     with tempfile.TemporaryDirectory() as tmp:
-        for check in (check_measure, check_compare, check_legacy, check_names, check_examples):
+        for check in (check_measure, check_compare, check_legacy, check_names, check_first_pass):
             check(Path(tmp) / check.__name__)
     print('regression comparison: 5 groups')
 

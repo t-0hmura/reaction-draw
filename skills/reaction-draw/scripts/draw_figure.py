@@ -846,7 +846,7 @@ def _coupled_layouts(spec, fig, result):
         yield specutil._assemble(spec, lay.arrange()), {}
 
 
-def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
+def optimize_layout(spec, out, fig, result, draw_args, wrap, stats):
     """Choose complete jobs in memory. Only export after all proposal rounds."""
     import layout
     import layout_repair
@@ -858,16 +858,14 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
     numbers = set(result['failed']) & {'number_place', 'number_clear'}
     hooks = _local_arrows(fig, result)
     if not (layout_failed or routes or numbers or hooks or _crowded(fig) or _retryable(result)):
-        octet_draw.make_pngs(out, check_rules.load_state(out)['resolved'], **draw_args)
-        return fig, result, notes
-    fig.saved = check_rules.load_state(out)['reload']
-    base = check_rules.run_checks(fig, scoring=True)          # judged as the candidates are (no cdxml check)
+        return search, notes
+    base = check_rules.run_checks(fig, scoring=True) if fig.svg_text else result
     jobs = list(_coupled_layouts(spec, fig, result))
     if jobs:
         chosen, checked, job, reasons = search.improve(jobs, fig, base, None, 'joint label, number and charge spacing')
         if checked['ok'] and job is not None:
             search.remember(job, checked, reasons)
-            return _export_choice(search, fig, result, draw, notes)
+            return search, notes
     arrows_in = {p['id']: {c['id'] for c in p['curved']} for p in fig.resolved['panels']}
     panel_of = {a: pid for pid, ids in arrows_in.items() for a in ids}
     kept = {'choice': {}, 'extra': {}}
@@ -1041,7 +1039,27 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
             _separate_products(cur_fig, cur, cur_job), cur_fig, cur, cur_job, 'molecular groups moved apart')
         cur_notes += added
         search.remember(cur_job, cur, cur_notes)
-    return _export_choice(search, fig, result, draw, notes)
+    return search, notes
+
+
+def _plan_layout(spec, resolved, out, args, wrap, plan):
+    """Solve on type metrics and path coordinates. No output figure exists here."""
+    import octet_draw
+    data = octet_draw.score([(resolved, wrap({}))], out, **args)[0]
+    if isinstance(data, Exception):
+        raise data
+    fig = check_rules.scored_figure(data)
+    start = check_rules.run_checks(fig, scoring=True)
+    search, notes = optimize_layout(spec, out, fig, start, args, wrap, plan)
+    plan['seed'] = _verdict(start)
+    plan['evaluations'] = 1 + plan.pop('draws')
+    plan['spacing_evaluations'] = plan.pop('room_draws')
+    if not search.history:
+        return (resolved, {}), notes
+    job, predicted, reasons = search.history[-1]
+    plan['accepted'] = reasons
+    plan['predicted'] = _verdict(predicted)
+    return job, notes + reasons
 
 
 def _export_choice(search, original, initial, draw, notes):
@@ -1071,7 +1089,6 @@ def _export_choice(search, original, initial, draw, notes):
                 return chosen, full, notes + reasons + [n for n in resolved.get('notes', []) if n not in known]
         except (check_rules.InputError, octet_draw.OctetError, ValueError) as exc:
             notes.append('candidate export failed: %s' % exc)
-    octet_draw.make_pngs(out, check_rules.load_state(out)['resolved'], **search.args)
     return original, initial, notes
 
 
@@ -2027,22 +2044,35 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
     _write_state(out, resolved=resolved)
     t1 = time.time()
     native_backend = draw is None
-    _progress('first drawing')
+    _progress('initial layout')
     # an arrow from a bare vertex's pair into its bond to a label is drawn as a short hook on its bond grown to the
     # largest of STRETCH_RATIOS from the first drawing on, every later drawing keeping it so
     pinched = _pinched_hooks(resolved) if native_backend else []
     early = {'compactArrows': pinched, 'stretchArrows': {'ids': pinched, 'ratio': STRETCH_RATIOS[-1]}} if pinched else {}
     draw_args = {'png_width': png_width, 'dpi': dpi, 'octet_dir': octet_dir, 'node_modules': node_modules,
                  'browser_cmd': browser_cmd}
+    plan, exports = {}, 0
     try:
-        draw = draw or _backend()
+        backend = draw or _backend()
         if early:
             notes.append(_hook_note(early))
-            drawn_plain = draw
-            def draw(resolved, dest, options=None, **kw):
-                return drawn_plain(resolved, dest, options=_merge_hooks(early, options), **kw)
-        # the native backend's first drawing makes its PNGs only once first_layout keeps it
-        draw(resolved, out, **dict(draw_args, **({'pngs': False} if native_backend else {})))
+        wrap = (lambda o: _merge_hooks(early, o)) if early else (lambda o: o)
+
+        def export(resolved, dest, options=None, **kw):
+            nonlocal exports
+            exports += 1
+            if native_backend:
+                kw['options'] = wrap(options)
+            return backend(resolved, dest, **kw)
+
+        options = {}
+        if native_backend:
+            (resolved, options), planned = _plan_layout(spec, resolved, out, draw_args, wrap, plan)
+            notes.extend(planned)
+            times['layout'] = time.time() - t1
+            t1 = time.time()
+        _progress('first drawing')
+        export(resolved, out, options=options, **draw_args)
     except Exception as e:
         _failed(out, 'drawing failed', '%s: %s' % (type(e).__name__, e), notes, times, log, input_lines)
         return 2, {'error': str(e), 'times_s': times}
@@ -2053,10 +2083,12 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
         fig.name = str(out.parent)
         result = check_rules.run_checks(fig)
         initial = _verdict(result)
-        if native_backend:
-            fig, result, laid = first_layout(spec, out, fig, result, draw, draw_args,
-                                             (lambda o: _merge_hooks(early, o)) if early else (lambda o: o),
-                                             retry_counts['first_layout'])
+        # A discrepancy found by full export checks is a real retry. Keep
+        # its counters independent from all pre-render measurements.
+        if native_backend and not result['ok']:
+            fig.saved = check_rules.load_state(out)['reload']
+            search, notes_after = optimize_layout(spec, out, fig, result, draw_args, wrap, retry_counts['first_layout'])
+            fig, result, laid = _export_choice(search, fig, result, export, notes_after)
             notes.extend(laid)
         selected = retry_counts['first_layout'].pop('selected', None) or _verdict(result)
     except check_rules.InputError as e:
@@ -2093,6 +2125,7 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
     audit = check_rules.audit_lines(fig.features)
     _write_state(out, checks={'result': result, 'times_s': times,
                              'backend_times_s': backend_times, 'files': files, 'retry_counts': retry_counts,
+                             'layout_plan': plan, 'exports': exports,
                              'initial_drawing': initial, 'first_drawing': selected},
                  summary=lines + audit)
     for line in lines + audit:                       # the audit items are the agent's next step

@@ -1136,9 +1136,7 @@ def draw(resolved, out_dir, png_width=None, octet_dir=None, node_modules=None, b
 
 def score(jobs, where, octet_dir=None, node_modules=None, browser_cmd=None, browser='auto', cache_dir=None, node='node',
           workers=4, **_):
-    """Draw the (resolved, options) jobs to be checked only, split over `workers` browser sessions, each drawing its
-    share in one page (octet_run.py score_jobs): no figure files.  where: a directory the browser machine sees, for the
-    exchange files.  Returns one {'resolved', 'report', 'reload', 'svg'} per job, or the exception its share raised."""
+    """Measure layout jobs in batches. Each returns polygons, label metrics and the live model, or an exception."""
     import concurrent.futures
     built = [build_job(resolved, options) for resolved, options in jobs]
     octet_dir = octet_dir or os.environ.get('OCTET_DRAW_CHECKOUT')

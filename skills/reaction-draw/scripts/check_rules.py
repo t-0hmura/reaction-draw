@@ -1154,9 +1154,16 @@ def det_graph(f):
     return out
 
 
+def _models(f, native='native', cdxml='CDXML'):
+    """Layout has only the live model. After export require both independent read-backs."""
+    if getattr(f, 'planning', False):
+        return (('layout', f.reload),)
+    return ((native, f.reload), (cdxml, f.reload.get('cdxml')))
+
+
 def det_stereochemistry(f):
     out = []
-    for when, rl in (('after .oct reload', f.reload), ('CDXML alone', f.reload.get('cdxml'))):
+    for when, rl in _models(f, 'after .oct reload', 'CDXML alone'):
         if rl is None or not rl['present']:
             out.append(when + ': no saved structure to check stereochemistry')
             continue
@@ -2441,7 +2448,7 @@ def det_ts_brackets(f):
         if a.get('ts'):
             groups[a['species']].append(ref)
     for sid, refs in groups.items():
-        for when, rl in (('reload', f.reload), ('CDXML', f.reload.get('cdxml'))):
+        for when, rl in _models(f, 'reload'):
             if not rl:
                 out.append('%s: no %s TS frame' % (sid, when))
                 continue
@@ -2505,7 +2512,7 @@ def det_polymer_sru(f):
     cdxml_root = None
     node_by_ref, node_pos, bond_by_pair, bond_ends, bracket_box = {}, {}, {}, {}, {}
     has_poly = any(bx.get('polymer') for p in f.resolved.get('panels', []) for bx in p.get('boxes', []))
-    if has_poly:
+    if has_poly and not getattr(f, 'planning', False):
         if not f.cdxml_text or not f.cdxml_text.strip() or '<CDXML' not in f.cdxml_text:
             out.append('figure.cdxml is missing or empty; cannot verify native SRU metadata')
         else:
@@ -2586,7 +2593,7 @@ def det_polymer_sru(f):
                 continue
             laref, raref = la_refs[0], ra_refs[0]
             sub_plain = plain_text(poly['subscript'])
-            for when, rl in (('reload', f.reload), ('CDXML', f.reload.get('cdxml'))):
+            for when, rl in _models(f, 'reload'):
                 if not rl:
                     out.append('%s: no %s polymer SRU frame' % (sid, when))
                     continue
@@ -3001,7 +3008,7 @@ def det_radical_marks(f):
         marks = [m for m in f.report['radicals'] if m.get('ref') == ref]
         if sum(m.get('multiplier', 1) for m in marks) != n:
             out.append('%s: %d unpaired electrons requested, %d measured marks' % (ref, n, len(marks)))
-        for when, saved in (('native', f.reload), ('CDXML', f.reload.get('cdxml'))):
+        for when, saved in _models(f):
             if saved and int(saved['atoms'].get(ref, {}).get('radical') or 0) != n:
                 out.append('%s: %s lost the unpaired-electron count' % (ref, when))
         pieces = [p['box'] for p in f.report['pieces'].get(ref, []) if '•' not in p['text'] and not re.fullmatch(r'\d*[+–−-]', p['text'])]
@@ -3301,7 +3308,7 @@ def det_isotopes(f):
     out = []
     for ref, a in f.atoms.items():
         isotope = int(a.get('isotope') or 0)
-        for when, saved in (('native', f.reload), ('CDXML', f.reload.get('cdxml'))):
+        for when, saved in _models(f):
             if saved and int(saved['atoms'].get(ref, {}).get('isotope') or 0) != isotope:
                 out.append('%s: %s isotope differs from mass %d' % (ref, when, isotope))
         if isotope:
@@ -3320,7 +3327,7 @@ def det_hydrogen_display(f):
         if a['el'] != 'H':
             continue
         hidden = bool(a.get('hidden_h'))
-        for when, saved in (('native', f.reload), ('CDXML', f.reload.get('cdxml'))):
+        for when, saved in _models(f):
             if saved and bool(saved['atoms'].get(ref, {}).get('hidden_h')) != hidden:
                 out.append('%s: %s hydrogen display differs' % (ref, when))
         if hidden and (ref in touched or f.label_box(ref)):
@@ -3334,7 +3341,7 @@ def det_coordination(f):
     from iupac_features import roman
     out = []
     for panel in f.resolved['panels']:
-        for saved in (f.reload, f.reload.get('cdxml')):
+        for _, saved in _models(f):
             if not saved:
                 continue
             for pair in panel.get('pseudobonds', []):
@@ -3351,7 +3358,7 @@ def det_coordination(f):
         if b.get('style') != 'coord' and not b.get('coord'):
             continue
         key = tuple(sorted((b['a'], b['b'])))
-        for when, saved in (('native', f.reload), ('CDXML', f.reload.get('cdxml'))):
+        for when, saved in _models(f):
             got = saved['bonds'].get(key) if saved else None
             style = 'plain' if b.get('style') == 'coord' else b.get('style', 'plain')
             if got is None or got['style'] != style or got['order'] != 1 or style not in ('plain', 'wedge', 'hash'):
@@ -3364,7 +3371,7 @@ def det_coordination(f):
                     out.append('%s: hydrogens of the coordinated atom are not shown' % ref)
     for ref, a in f.atoms.items():
         if a.get('center'):
-            for saved in (f.reload, f.reload.get('cdxml')):
+            for _, saved in _models(f):
                 if saved and sorted(saved['atoms'].get(ref, {}).get('center') or []) != sorted(a['center']):
                     out.append('%s: multicenter attachment lost its ligand atoms' % ref)
         if a.get('oxidation') is not None and not any(t['role'] == 'oxidation' and t['text'] == roman(a['oxidation']) for t in f.report['texts']):
@@ -3558,7 +3565,7 @@ def det_reaction_kinds(f):
     for r in f.resolved['reaction_arrows']:
         if r.get('kind', 'single') not in REACTION_KINDS:
             out.append('unknown reaction-arrow kind %s' % r.get('kind'))
-    for when, saved in (('native', f.reload), ('CDXML', f.reload.get('cdxml'))):
+    for when, saved in _models(f):
         if saved:
             out += _arrow_counts(f, saved, when)
             for arrow in saved['arrows']:
@@ -4008,25 +4015,38 @@ def _named(f, check, x):
 
 
 def scored_figure(drawn, name='candidate'):
-    """The Figure of a candidate drawn only to be checked (octet_draw.score: its ChemDraw file was not read back):
-    the CDXML read-back is taken to be the page's own, so the checks of it see the same document; run_checks with
-    scoring=True leaves the cdxml check out."""
-    reload = dict(drawn['reload'])
-    reload['cdxml_only'] = copy.deepcopy(drawn['reload'])
+    """Apply the geometry checks to polygon coordinates before any files are rendered."""
     report = drawn['report']
-    report.setdefault('reload', {}).setdefault('cdxml_file_lost', report['reload'].get('lost'))
-    return Figure(drawn['resolved'], report, reload, drawn['svg'], name=name, cdxml_text=drawn.get('cdxml'))
+    fig = Figure(drawn['resolved'], report, drawn['reload'], None, name=name)
+    fig.planning = True
+    fig.saved = drawn['reload']
+    scene = {'bonds': [], 'marks': [], 'arrows': []}
+    scale = report['px_per_pt']
+    for role, key, polygons in drawn['geometry']:
+        shapes = []
+        for polygon in polygons:
+            # Use the same precision and units as the vector writer.
+            points = [(round(x, 2) / scale, round(y, 2) / scale) for x, y in polygon]
+            closed = len(points) > 2
+            shapes.append(co.Shape(role, 'poly' if closed else 'line', points, closed, closed, 0. if closed else .3, ''))
+        if role == 'arrow':
+            scene['arrows'].append((key, shapes))
+        else:
+            scene['marks' if role == 'mark' else 'bonds'].extend(shapes)
+    fig._scene = scene
+    fig._assign_ink()
+    return fig
 
 
 def run_checks(f, input_only=False, scoring=False):
     """{'checks': {name: {'ok', 'findings'}}, 'ok', 'failed': [names], 'tables': {...}}.  Each finding and warning is a
-    Finding.  scoring: a candidate drawn only to be checked (scored_figure), without the cdxml check."""
+    Finding.  scoring: a layout without file checks. Every actual export receives all applicable checks."""
     res = {}
     applicable = applicable_detectors(f)
     if input_only:
         applicable = [n for n in applicable if n in INPUT_CHECKS]
     if scoring:
-        applicable = [n for n in applicable if n != 'cdxml']
+        applicable = [n for n in applicable if n != 'cdxml' and (n != 'frame' or f.svg_text)]
     for name in DETECTORS:
         if name not in applicable:
             res[name] = {'ok': True, 'findings': [], 'warnings': [], 'applicable': False}

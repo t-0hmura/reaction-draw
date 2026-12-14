@@ -9611,8 +9611,32 @@ function growRingEdge(mol, ctx, bi, visible) {
 }
 var LINE_SHOW = 0.6 * L;
 var LINE_DOT = 0.25 * L;
+function terminalLigands(mol) {
+  const degree = mol.atoms.map(() => 0), ends = /* @__PURE__ */ new Map();
+  const edges = mol.bonds.filter((b) => b.type !== HBOND2 && !b.atoms.some((i) => mol.atoms[i].hidden));
+  for (const b of edges) for (const i of b.atoms) degree[i]++;
+  for (const { atoms: [i, j] } of edges) {
+    if (degree[i] >= 5 && degree[j] === 1) ends.set(j, i);
+    if (degree[j] >= 5 && degree[i] === 1) ends.set(i, j);
+  }
+  const counts2 = /* @__PURE__ */ new Map();
+  for (const center of ends.values()) counts2.set(center, (counts2.get(center) ?? 0) + 1);
+  for (const [end, center] of ends) if (counts2.get(center) === 1) ends.delete(end);
+  return ends;
+}
 function lengthenLabelBonds(mol, ctx, job, extra = /* @__PURE__ */ new Set()) {
   const t0 = now(), rows = [], skipped = [], moveEnds = job.moveEnds ?? [];
+  const terminals = terminalLigands(mol), radius = /* @__PURE__ */ new Map();
+  if (terminals.size) {
+    const { d, cls } = drawn2(mol, ctx);
+    mol.bonds.forEach((b, bi) => {
+      const end = b.atoms.find((i) => terminals.has(i)), center = terminals.get(end);
+      if (center == null || !b.atoms.includes(center) || b.type === HBOND2 || !d.label[end] || !d.label[center]) return;
+      const visible = bondVisible(mol, d, ctx, cls, bi)?.visible ?? 0;
+      const length = dist(mol.atoms[center].location, mol.atoms[end].location);
+      radius.set(center, Math.min(R.STRETCH_CAP, Math.max(radius.get(center) ?? 0, length + (LINE_SHOW - visible) / L)));
+    });
+  }
   const bondOf = (e) => mol.bonds.findIndex((b) => b.type !== HBOND2 && b.atoms.includes(e.atoms[0]) && b.atoms.includes(e.atoms[1]));
   const withArrow = new Set((job.curved ?? []).flatMap((r) => [r.src, r.snk]).filter((e) => e.kind === "bond").map(bondOf));
   const side = (start, across, cut) => branchSide(mol, start, across, cut) ?? branchSide(mol, start, across, cut, true);
@@ -9622,7 +9646,9 @@ function lengthenLabelBonds(mol, ctx, job, extra = /* @__PURE__ */ new Set()) {
     if (!b.atoms.every((i) => d.label[i])) return;
     const v = bondVisible(mol, d, ctx, cls, bi), visible = v?.visible ?? 0;
     const marked = [1, 2].includes(b.type) && b.display === "dashed";
-    if (visible >= LINE_SHOW || visible >= LINE_DOT && !withArrow.has(bi) && !extra.has(bi) && !marked) return;
+    const end = b.atoms.find((i) => terminals.has(i));
+    const target = end == null ? void 0 : radius.get(terminals.get(end));
+    if (target == null && (visible >= LINE_SHOW || visible >= LINE_DOT && !withArrow.has(bi) && !extra.has(bi) && !marked)) return;
     const asked = moveEnds.find((r) => r.bond === bi)?.atom;
     const ends = b.atoms.map((i) => ({ i, atoms: side(i, b.atoms[0] === i ? b.atoms[1] : b.atoms[0], bi) })).filter((c) => c.atoms).sort((p, q) => Number(q.i === asked) - Number(p.i === asked) || p.atoms.length - q.atoms.length);
     if (!ends.length) {
@@ -9633,7 +9659,9 @@ function lengthenLabelBonds(mol, ctx, job, extra = /* @__PURE__ */ new Set()) {
     }
     const { i: moving, atoms } = ends[0], anchor = b.atoms[0] === moving ? b.atoms[1] : b.atoms[0];
     const from = mol.atoms[anchor].location, to = mol.atoms[moving].location, length = Math.hypot(to[0] - from[0], to[1] - from[1]);
-    const grow = (LINE_SHOW - visible) / L, ux = (to[0] - from[0]) / length, uy = (to[1] - from[1]) / length;
+    const grow = target == null ? (LINE_SHOW - visible) / L : target - length;
+    if (grow <= 0) return;
+    const ux = (to[0] - from[0]) / length, uy = (to[1] - from[1]) / length;
     for (const j of atoms) {
       const q = mol.atoms[j].location;
       mol.atoms[j].location = [q[0] + ux * grow, q[1] + uy * grow, ...q.slice(2)];
@@ -9647,7 +9675,7 @@ function lengthenLabelBonds(mol, ctx, job, extra = /* @__PURE__ */ new Set()) {
       length_before_px: length * L,
       length_px: (length + grow) * L,
       visible_before_px: visible,
-      visible_px: LINE_SHOW,
+      visible_px: visible + grow * L,
       target_px: LINE_SHOW
     });
   });
@@ -9805,8 +9833,9 @@ function placeCharges(mol, ctx, job, only) {
     });
     for (const b of mol.bonds) if (b.type !== HBOND2 && !b.atoms.includes(i)) room = Math.min(room, segDist(c, px[b.atoms[0]], px[b.atoms[1]]) - Rout - hw);
     const total = ownership + (sep < R.CHARGE_OPEN_DEG + 1 ? 1e6 : 0) + (ringNear ? 500 : 0) + (clear < 2 ? 1e3 + (2 - clear) * 200 : 0) + (clear < 10 ? (10 - clear) ** 2 * 0.8 : 0) + (room < R.LETTER_CLEAR_PT * ctx.pt ? 1e3 * ((R.LETTER_CLEAR_PT * ctx.pt - room) / (R.LETTER_CLEAR_PT * ctx.pt)) ** 2 : 0) + Math.max(0, 50 - sep) * 2 + corr + near + 0.03 * angDiff(th, 45) + crowded * 20;
-    return { total, clear, th, ownership, sep, corr, crowded, ringNear };
+    return { total, clear, th, ownership, sep, corr, crowded, ringNear, room };
   };
+  const radial = terminalLigands(mol);
   const groups = [];
   const inGroup = /* @__PURE__ */ new Set();
   for (const g of job.sameAtom ?? []) {
@@ -9837,7 +9866,7 @@ function placeCharges(mol, ctx, job, only) {
     const diagonals = [45, 135, 315, 225, 0, 180, 90, 270].map((a) => angles.indexOf(a));
     const open = (i, k) => {
       const c = cost(i, k);
-      return c.clear >= minClear && !c.ownership && (c.sep ?? 0) >= 35 && !c.corr && !c.crowded && !c.ringNear;
+      return (!radial.has(i) || (c.room ?? 0) >= R.LETTER_CLEAR_PT * ctx.pt) && c.clear >= minClear && !c.ownership && (c.sep ?? 0) >= 35 && !c.corr && !c.crowded && !c.ringNear;
     };
     const shared = diagonals.find((k) => g.every((i) => open(i, k)));
     const cheapest = (i) => {
@@ -11525,7 +11554,7 @@ function labelNumberDots(mol, d, cls, ctx, arrows, numbered) {
   }
   return skip;
 }
-function paint(mol, ctx, numbered = []) {
+function measureScene(mol, ctx, planning, names, numbered = []) {
   const { style, f, pt: pt2, measure, capWidth } = ctx;
   const d = render2(mol, f, measure, L), cls = classify(mol, d, ctx), arrows = fittedArrows(mol, ctx);
   const gapDots = crossingDots(mol, d, cls, arrows, f);
@@ -11533,13 +11562,22 @@ function paint(mol, ctx, numbered = []) {
   const canvas = document.querySelector("svg");
   canvas.replaceChildren();
   for (const a of ["width", "height", "viewBox"]) canvas.removeAttribute(a);
-  const g = node("g", {}, canvas);
+  const g = node("g", planning ? { visibility: "hidden" } : {}, canvas);
+  const geometry = [];
+  const path = (role, polys, fill, index) => {
+    if (planning) {
+      const kind = role === "arrow" || role === "mark" ? role : "bond";
+      geometry.push([kind, index == null ? null : names[index], polys]);
+    } else {
+      node("path", { d: toPath(polys), fill, id: index == null ? id(role) : "role-arrow-" + index }, g);
+    }
+  };
   const ids = /* @__PURE__ */ new Map(), id = (role) => {
     const k = ids.get(role) ?? 0;
     ids.set(role, k + 1);
     return `role-${role}-${k}`;
   };
-  (mol.shapes ?? []).forEach((s) => node("path", { d: toPath(shapeInk(s, f, L)), fill: s.colour ?? "#000000", id: id("box") }, g));
+  (mol.shapes ?? []).forEach((s) => path("box", shapeInk(s, f, L), s.colour ?? "#000000"));
   const groups = /* @__PURE__ */ new Map();
   d.polygons.forEach((poly, i) => {
     if (gapDots.has(i)) return;
@@ -11550,11 +11588,11 @@ function paint(mol, ctx, numbered = []) {
   if (![...groups.keys()].some((k) => k.startsWith("bond|"))) groups.set("bond|#000000", []);
   for (const [key, polys] of groups) {
     const [role, color] = key.split("|");
-    node("path", { d: toPath(polys), fill: color, id: id(role) }, g);
+    path(role, polys, color);
   }
   d.labels.forEach((l) => node("text", { x: l.x, y: l.y, transform: labelTurn(l), "font-family": fontStack(l.font ?? style.labelFont), "font-size": l.size, "font-weight": l.bold ? "bold" : void 0, "font-style": l.italic ? "italic" : void 0, fill: l.colour ?? "#000000" }, g, l.text));
   const delocalized = new Set((mol.annotations ?? []).filter((a) => a.keyword === "figure-arrow-groups").flatMap((a) => JSON.parse(a.content)).filter((a) => a.kind === "delocalization" || a.kind === "newman").flatMap((a) => a.indices));
-  arrows.forEach((a, i) => node("path", { d: toPath(drawnShapes(a, f, L)), fill: a.colour ?? "#000000", id: delocalized.has(i) ? id("bond") : `role-arrow-${i}` }, g));
+  arrows.forEach((a, i) => path(delocalized.has(i) ? "bond" : "arrow", drawnShapes(a, f, L), a.colour ?? "#000000", delocalized.has(i) ? void 0 : i));
   const caps = placed(mol, d, ctx, arrows);
   const capOf = new Map((mol.captions ?? []).map((c) => [c.id, c]));
   for (const c of caps) {
@@ -11575,10 +11613,11 @@ function paint(mol, ctx, numbered = []) {
     }
   }
   const bb = g.getBBox(), bounds = [bb.x - 14, bb.y - 14, bb.x + bb.width + 14, bb.y + bb.height + 14];
+  if (planning) return { d, cls, canvas, g, bounds, geometry };
   canvas.setAttribute("width", String(bounds[2] - bounds[0]));
   canvas.setAttribute("height", String(bounds[3] - bounds[1]));
   canvas.setAttribute("viewBox", `${bounds[0]} ${bounds[1]} ${bounds[2] - bounds[0]} ${bounds[3] - bounds[1]}`);
-  return { d, cls, canvas, g, bounds, arrows, caps };
+  return { d, cls, canvas, g, bounds, geometry };
 }
 function exportSvg(canvas, bounds, pt2, names) {
   const svg0 = standaloneSvg(canvas, bounds, 1 / pt2), svg = withMargin(svg0, 6);
@@ -11643,7 +11682,7 @@ window.readCdxml = async (text, refs = [], numberReqs = [], ids = [], roles = []
   restoreTsHydrogens(r.mol, text);
   return { ...viewOf(r.mol, refs, numberReqs, ids, roles), lost: r.lost, foreign: !!r.foreign };
 };
-window.drawFigure = async (job) => {
+function layoutFigure(job, planning) {
   if (!job.rules) throw new Error("job.rules missing: the page reads the rules the checks judge from rules.py (octet_draw.py build_job)");
   R = job.rules;
   const T = {}, tAll = now();
@@ -11703,16 +11742,28 @@ window.drawFigure = async (job) => {
   T.titles = now() - t;
   const names = [...(job.straightNames ?? []).slice(0, mol.arrows.length - routed.done.length), ...routed.done.map((p) => p.req.id)];
   while (names.length < mol.arrows.length) names.push(`arrow${names.length}`);
+  let M = mol, oct = "", cdxmlText = "", lost = {}, foreign = false;
+  if (!planning) {
+    t = now();
+    oct = writeOct(mol, mol.style, {}, tsCdxml(mol));
+    const re = readOct(oct);
+    M = re.mol;
+    lost = re.lost;
+    foreign = !!re.foreign;
+    restoreTsHydrogens(M);
+    cdxmlText = fitChemDrawPages(oct.slice(0, oct.lastIndexOf("<!--Octet 1 ")));
+    T.save_reload = now() - t;
+  }
   t = now();
-  const oct = writeOct(mol, mol.style, {}, tsCdxml(mol));
-  const re = readOct(oct), M = re.mol;
-  restoreTsHydrogens(M);
-  const cdxmlText = fitChemDrawPages(oct.slice(0, oct.lastIndexOf("<!--Octet 1 ")));
-  T.save_reload = now() - t;
-  t = now();
-  const { d, cls, canvas, g, bounds } = paint(M, ctx, (job.attached ?? []).filter((t2) => job.captionRoles?.[t2.caption] === "label_number"));
-  const svg = exportSvg(canvas, bounds, pt2, names);
-  T.draw_export = now() - t;
+  const { d, cls, canvas, g, bounds, geometry } = measureScene(
+    M,
+    ctx,
+    planning,
+    names,
+    (job.attached ?? []).filter((t2) => job.captionRoles?.[t2.caption] === "label_number")
+  );
+  const svg = planning ? void 0 : exportSvg(canvas, bounds, pt2, names);
+  T[planning ? "geometry" : "draw_export"] = now() - t;
   t = now();
   const P = (v) => r2(v / pt2, 1e3), PB = (b) => b ? [P(b[0]), P(b[1]), P(b[2]), P(b[3])] : null, PP = (p) => [P(p[0]), P(p[1])];
   const px = atomPxOf(M);
@@ -11867,12 +11918,10 @@ window.drawFigure = async (job) => {
     fontProblems.push(`font: the browser has no ${font.font} or a font with its widths (Liberation Sans, Arimo): text is ${r2(Math.abs(font.ratio - 1) * 100, 10)} % ${font.ratio > 1 ? "wider" : "narrower"} than ${font.font}, so labels, gaps and visible lines are measured, and the PNG drawn, in another font (install Arial or Liberation Sans, for example the package fonts-liberation)`);
   T.measure = now() - t;
   const view = (m) => viewOf(m, refs, job.numbers ?? [], placedIds, job.captionRoles ?? []);
-  const reload = { ...view(M), lost: re.lost, foreign: !!re.foreign };
+  const reload = { ...view(M), lost, foreign };
   T.total_page = now() - tAll;
   return {
-    oct,
-    cdxml: cdxmlText,
-    svg,
+    ...planning ? { geometry } : { oct, cdxml: cdxmlText, svg },
     names,
     reload,
     meta: { refs, numbers: job.numbers ?? [], curvedIds: placedIds, captionRoles: job.captionRoles ?? [] },
@@ -11920,14 +11969,11 @@ window.drawFigure = async (job) => {
       problems: [...routed.problems, ...numbers.problems, ...fontProblems],
       // a bond between two labels in a ring keeps its length (a ring cannot be lengthened on one side)
       notes: lengthen.skipped.map((s) => `bond ${refOf(M.bonds[s.bond].atoms[0])}-${refOf(M.bonds[s.bond].atoms[1])} between two labels is a ring bond: not lengthened (a ring cannot be lengthened on one side); visible line ${bondsOut[s.bond]?.visible_line_pt ?? "?"} pt`),
-      reload: { lost: re.lost, foreign: !!re.foreign },
+      reload: { lost, foreign },
       timings_ms: T
     }
   };
-};
-window.drawFigures = async (jobs) => {
-  const out = [];
-  for (const job of jobs) out.push(await window.drawFigure(job));
-  return out;
-};
+}
+window.drawFigure = (job) => layoutFigure(job, false);
+window.measureLayouts = (jobs) => jobs.map((job) => layoutFigure(job, true));
 </script>

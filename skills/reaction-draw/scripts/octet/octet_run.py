@@ -244,24 +244,23 @@ def _finish(job, t0, T, res, cdxml_file, page_errors, compat_error, version):
 
 
 def score_jobs(browser, req):
-    """Draw the page jobs of a "score" request one after another in one page (adapter.ts drawFigures), without the
-    read-back of the ChemDraw file, the PNGs or the figure files, and write [{svg, cdxml, report, reload}] to req['out']:
-    for candidates that are only checked."""
+    """Return polygon coordinates and text metrics, without rendering or exporting a figure."""
     t0 = time.perf_counter()
     errors = []
-    page = _adapter_page(browser, Path(req['html']), 'drawFigures', errors)
+    page = _adapter_page(browser, Path(req['html']), 'measureLayouts', errors)
     try:
-        results = page.evaluate('async js => await drawFigures(js)', req['jobs'])
+        results = page.evaluate('js => measureLayouts(js)', req['jobs'])
     finally:
         page.close()
     out = []
-    for res, page_job in zip(results, req['jobs']):
-        cdxml, _ = _chemdraw(res, page_job)
+    for res in results:
+        if 'geometry' not in res or any(key in res for key in ('svg', 'cdxml', 'oct')):
+            raise ValueError('layout measurement returned a drawing')
         report = res['report']
         report['page_errors'] = list(errors)
         report['browser'] = browser.version
         report['timings_s'] = {'page_' + k: round(v / 1000.0, 3) for k, v in report.pop('timings_ms', {}).items()}
-        out.append({'svg': res['svg'], 'cdxml': cdxml, 'report': report, 'reload': res['reload']})
+        out.append({'geometry': res['geometry'], 'report': report, 'reload': res['reload']})
     Path(req['out']).write_text(json.dumps(out, ensure_ascii=False), encoding='utf-8')
     return {'ok': True, 'drawn': len(out), 'runner_s': round(time.perf_counter() - t0, 3)}
 

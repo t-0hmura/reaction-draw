@@ -90,13 +90,13 @@ Exit codes: `0` when rendering succeeds (any layout/drawing failures are printed
 
 ## Layout selection and verification
 
-The initial drawing receives the full checks, including CDXML. When placement fails a check or leaves a crowded label or arrow, the program compares alternatives in batches. It scores the rendered shapes and keeps each candidate’s settings separate. The drawing can change position and orientation, but a move must preserve the specified stereochemistry.
+Before drawing, the program measures glyphs and compares the polygons of bonds, labels and arrows. Layout candidates stay in memory. Only the selected layout is rendered to SVG, CDXML and PNG. The drawing can change position and orientation, but a move must preserve the specified stereochemistry.
 
 1. The search compares alternative panel layouts, adds space between close molecules and checks the combined layout. It ranks candidates by failed checks, findings, route warnings and the number of arrow clearance warnings. The current layout wins a tie.
 2. Further candidates can move branches, molecules, labels, numbers and charges. It rejects moves that introduce stereochemistry findings.
 3. A short hook can lengthen its bond to 1.05, 1.10, 1.15 or 1.20 standard lengths. A separate request for room around a crowded bond can reach 1.40. The longest applicable request for each open-chain bond determines its target length.
-4. The search scores up to 30 distinct candidates. If all checks pass at the start of the spacing step, that step has a separate allowance of up to 10 candidates. The record in `checks.retry_counts.first_layout` gives proposals including repeats (`generated`), distinct rendering attempts including errors (`draws`) and the reasons for the selected changes (`accepted`).
-5. The program reads the selected output back and runs the full checks, including the CDXML check omitted during candidate scoring. If that export fails verification, it can fall back to an earlier layout from the same run.
+4. The search scores up to 30 distinct alternatives and up to 10 more for spacing when all placement checks pass. `checks.layout_plan` records the starting geometry and the number of evaluations, including the starting layout.
+5. The program checks the first export and reads back the CDXML. A failed check can trigger another search. Regression tests require every drawing to pass on its first export (`checks.exports` = 1) without any further search (`checks.retry_counts`).
 
 ## The resolved figure (`resolved/1`)
 

@@ -7,7 +7,7 @@ const scripts = new URL('../skills/reaction-draw/scripts/', import.meta.url);
 const html = fs.readFileSync(new URL('octet/dist/octet-adapter.html', scripts), 'utf8');
 const source = html.match(/<script type="module">([\s\S]+)<\/script>/)[1];
 const exportsForTest = `
-export {L, pairDots, pairInRange, frameBottom, gapFraction, unpairedTarget, frameInk, partnerGap, polysMeet, drawnShapes, stretchArrowBonds, arrowShapes, arrowPath, frameStyle, DEFAULT_STYLE};
+export {L, terminalLigands, pairDots, pairInRange, frameBottom, gapFraction, unpairedTarget, frameInk, partnerGap, polysMeet, drawnShapes, stretchArrowBonds, arrowShapes, arrowPath, frameStyle, DEFAULT_STYLE};
 export const setRules = (r) => { R = r; };
 `;
 globalThis.window = globalThis;
@@ -169,6 +169,17 @@ test('stretch: ring bonds, bonds already long enough and the cap', () => {
   assert.deepEqual(s.mol.atoms, molecule().atoms);
   assert.deepEqual(stretch({stretchArrows: {ids: ['a'], ratio: 1}}).rows, [], 'no longer than it is');
   near(stretch({stretchArrows: {ids: ['a'], ratio: 2}}).len(0), CAP, 'at most STRETCH_CAP');
+});
+
+test('terminal ligands: common radius only at crowded centers with multiple free ends', () => {
+  const mol = {atoms: Array.from({length: 7}, () => ({})),
+    bonds: [1, 2, 3, 4, 5].map(i => ({atoms: [0, i], type: 1}))};
+  assert.deepEqual([...A.terminalLigands(mol).keys()], [1, 2, 3, 4, 5]);
+  mol.atoms[1].hidden = true;
+  assert.equal(A.terminalLigands(mol).size, 0);
+  mol.atoms[1].hidden = false;
+  mol.bonds.push({atoms: [2, 3], type: 1}, {atoms: [4, 5], type: 1});
+  assert.equal(A.terminalLigands(mol).size, 0);
 });
 
 let failed = 0;
