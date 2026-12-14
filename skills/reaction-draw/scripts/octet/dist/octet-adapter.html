@@ -9251,23 +9251,26 @@ var Field = class {
     return m;
   }
 };
-var FieldSet = class {
-  parts;
-  constructor(parts) {
-    this.parts = parts;
-  }
-  at(p) {
-    return this.atXY(p[0], p[1]);
-  }
-  atXY(x, y) {
-    let m = 1e3;
-    for (const f of this.parts) {
-      const v = f.atXY(x, y);
-      if (v < m) m = v;
-    }
-    return m;
-  }
-};
+function byColumn(items, bounds) {
+  const columns = [], empty = [];
+  let origin = Infinity;
+  const boxes = items.map(bounds);
+  for (const b of boxes) origin = Math.min(origin, Math.floor(b[0] / L));
+  if (!items.length) return () => empty;
+  boxes.forEach((b, j) => {
+    const end = Math.floor(b[2] / L) - origin;
+    for (let k = Math.floor(b[0] / L) - origin; k <= end; k++) (columns[k] ??= []).push(items[j]);
+  });
+  return (x) => columns[Math.floor(x / L) - origin] ?? empty;
+}
+function arrowClearance(fields) {
+  const nearby = byColumn(fields, (f) => [f.x0, f.y0, f.x0 + f.w, f.y0 + f.h]);
+  return (base, x, y, omit) => {
+    let best = Math.min(1e3, base.atXY(x, y));
+    for (const f of nearby(x)) if (f !== omit) best = Math.min(best, f.atXY(x, y));
+    return best;
+  };
+}
 function makeCtx(mol) {
   const style = mol.style, f = frameStyle(style, L), family = fontStack(style.labelFont), pt2 = 4 / 3 * f.k;
   const measure = (t, face) => measurer2(face?.font ? fontStack(face.font) : family, f.size, !!face?.bold, !!face?.italic)(t);
@@ -10490,6 +10493,12 @@ function routeArrows(mol, ctx, job, seats = []) {
   const rings2 = d0.electrons.filter((e) => e.key === "charge" && mol.atoms[e.atom].circled);
   const ink0 = inkOf2(mol, ctx, job, d0, { fixed: fixedInkOf(mol, ctx, job, caps0, straight) });
   const textBoxes = [...ink0.filter((x) => x.box).map((x) => x.box), ...rings2.map(ringBox)];
+  const textReach = 4;
+  const nearText = byColumn(textBoxes, (b) => pad(b, textReach));
+  const crossLines = mol.bonds.filter((b) => !b.stereo && !b.atoms.some((i) => mol.atoms[i].hidden)).map((b) => {
+    const p = px[b.atoms[0]], q = px[b.atoms[1]];
+    return { p, q, hb: b.type === HBOND2, x0: Math.min(p[0], q[0]), x1: Math.max(p[0], q[0]), y0: Math.min(p[1], q[1]), y1: Math.max(p[1], q[1]) };
+  });
   const basePolys = ink0.filter((x) => x.poly).map((x) => x.poly);
   const bb = union3([...px.map((p) => [p[0], p[1], p[0], p[1]]), ...textBoxes]) ?? [0, 0, 1, 1], bounds = pad(bb, 2 * L);
   const baseField = new Field(bounds, { polys: basePolys, boxes: textBoxes.map((b) => pad(b, 2)) });
@@ -10608,12 +10617,13 @@ function routeArrows(mol, ctx, job, seats = []) {
     const b = atomBox(j);
     return b ? boxDist(p, b) : dist(p, px[j]);
   };
+  const siteBoxes = px.map((q, j) => atomBox(j) ?? [q[0], q[1], q[0], q[1]]);
   const aimMargin = (p, end) => {
     const members = new Set(end.atoms);
     const mine = end.kind === "atom" ? site(end.atoms[0], p) : end.kind === "gap" ? Math.min(site(end.atoms[0], p), site(end.atoms[1], p)) : segDist(p, px[end.atoms[0]], px[end.atoms[1]]);
-    let others = 1e9;
-    px.forEach((_, j) => {
-      if (!members.has(j)) others = Math.min(others, site(j, p));
+    let others = Math.min(1e9, mine + 6);
+    siteBoxes.forEach((b, j) => {
+      if (!beyond(p, b, others) && !members.has(j)) others = Math.min(others, site(j, p));
     });
     if (end.kind !== "gap") mol.bonds.forEach((b) => {
       if (b.type === HBOND2 || b.atoms.some((x) => members.has(x))) return;
@@ -10784,35 +10794,17 @@ function routeArrows(mol, ctx, job, seats = []) {
         if (!ownBase.has(k)) ownBase.set(k, [new Field(bounds, { polys: ownPolys, boxes: textBoxes.map((b) => pad(b, 2)) }), new Field(bounds, { polys: ownPolys })]);
         bases = ownBase.get(k);
       }
-      const doneFields = done.map(fieldOf);
-      const field = new FieldSet([bases[0], ...doneFields]);
-      const crossLines = mol.bonds.filter((b) => !b.stereo && !b.atoms.some((i) => mol.atoms[i].hidden)).map((b) => {
-        const p = px[b.atoms[0]], q = px[b.atoms[1]];
-        return { p, q, hb: b.type === HBOND2, x0: Math.min(p[0], q[0]), x1: Math.max(p[0], q[0]), y0: Math.min(p[1], q[1]), y1: Math.max(p[1], q[1]) };
-      });
+      const clearance = arrowClearance(done.map(fieldOf));
       const mate = req.electrons === 1 && req.snk.kind === "gap" ? done.find((q) => q.req.electrons === 1 && q.req.snk.kind === "gap" && req.snk.atoms.every((i) => q.req.snk.atoms.includes(i))) : void 0;
       const meetAt = mate ? [mate.arrow.to[0] * L, -mate.arrow.to[1] * L] : null;
       const matePath = mate ? arrowPath(mate.arrow, L) : [];
       const mateDir = mate ? norm([matePath[matePath.length - 1][0] - matePath[Math.max(0, matePath.length - 3)][0], matePath[matePath.length - 1][1] - matePath[Math.max(0, matePath.length - 3)][1]]) : null;
-      const fieldNoMate = mate ? new FieldSet([bases[0], ...done.filter((q) => q !== mate).map(fieldOf)]) : field;
+      const partner = mate ? fieldOf(mate) : void 0;
       const mateClear = R.ARROW_CLEAR_BOND * L + 0.01;
       const gapToMate = mate ? partnerGap(mate.polys, mateClear) : null;
-      const at = (p) => (meetAt && dist(p, meetAt) < MEET_FREE * L ? fieldNoMate : field).at(p);
-      const inkField2 = new FieldSet([bases[1], ...doneFields]);
-      const inkNoMate = mate ? new FieldSet([bases[1], ...done.filter((q) => q !== mate).map(fieldOf)]) : inkField2;
-      const inkAt = (p) => (meetAt && dist(p, meetAt) < MEET_FREE * L ? inkNoMate : inkField2).at(p);
-      const inkAtXY = (x, y) => (meetAt && Math.hypot(x - meetAt[0], y - meetAt[1]) < MEET_FREE * L ? inkNoMate : inkField2).atXY(x, y);
-      const rankAt = (p, pd) => {
-        if (pd >= 2) return pd;
-        let t = pd;
-        for (const b of textBoxes) {
-          const dx = Math.max(b[0] - p[0], p[0] - b[2]), dy = Math.max(b[1] - p[1], p[1] - b[3]);
-          if (Math.max(dx, dy) - 2 >= t) continue;
-          const d = (dx > 0 || dy > 0 ? Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) : Math.max(dx, dy)) - 2;
-          if (d < t) t = d;
-        }
-        return t;
-      };
+      const omit = (x, y) => meetAt && Math.hypot(x - meetAt[0], y - meetAt[1]) < MEET_FREE * L ? partner : void 0;
+      const at = (p) => clearance(bases[0], p[0], p[1], omit(p[0], p[1]));
+      const inkAtXY = (x, y) => clearance(bases[1], x, y, omit(x, y));
       let fusedDx = 0, fusedDr = 0;
       const clearRank = (p, pd) => {
         if (pd >= 2) {
@@ -10820,14 +10812,17 @@ function routeArrows(mol, ctx, job, seats = []) {
           fusedDr = pd;
           return;
         }
-        let t = inkAt(p), r = pd;
-        for (const b of textBoxes) {
-          const dx = Math.max(b[0] - p[0], p[0] - b[2]), dy = Math.max(b[1] - p[1], p[1] - b[3]), lb = Math.max(dx, dy);
-          if (lb >= t && lb - 2 >= r) continue;
-          const v = dx > 0 || dy > 0 ? Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) : Math.max(dx, dy);
-          t = Math.min(t, v);
-          const d = v - 2;
-          if (d < r) r = d;
+        let t = inkAtXY(p[0], p[1]), r = pd;
+        for (let pass = 0; pass < 2; pass++) {
+          for (const b of pass ? textBoxes : nearText(p[0])) {
+            const dx = Math.max(b[0] - p[0], p[0] - b[2]), dy = Math.max(b[1] - p[1], p[1] - b[3]), lb = Math.max(dx, dy);
+            if (lb >= t && lb - 2 >= r) continue;
+            const v = dx > 0 || dy > 0 ? Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) : Math.max(dx, dy);
+            t = Math.min(t, v);
+            const d = v - 2;
+            if (d < r) r = d;
+          }
+          if (t <= textReach) break;
         }
         fusedDx = t;
         fusedDr = r;
@@ -10992,32 +10987,34 @@ function routeArrows(mol, ctx, job, seats = []) {
               }
               if (hits.length !== 1) continue;
               const { t, ang, x } = hits[0];
-              if (t < R.CROSS_END || t > 1 - R.CROSS_END || ang < R.CROSS_DEG || textBoxes.some((b) => boxDist(x, b) < R.CROSS_TEXT_PT * ctx.pt)) continue;
+              if (t < R.CROSS_END || t > 1 - R.CROSS_END || ang < R.CROSS_DEG || textBoxes.some((b) => !beyond(x, b, R.CROSS_TEXT_PT * ctx.pt) && boxDist(x, b) < R.CROSS_TEXT_PT * ctx.pt)) continue;
               crossAt.push({ x, r: (2 / Math.sin(ang * Math.PI / 180) + 2) * ctx.pt, p: ln.p, q: ln.q });
               crossCost += ln.hb ? 60 : 120;
             }
             const crossing2 = (q, dd) => crossAt.some((c) => dist(q, c.x) <= c.r && dd >= segDist(q, c.p, c.q) - f.line / 2 - 1);
-            const boundAtPd = (p, pd) => {
-              if (crossAt.length) {
-                clearRank(p, pd);
-                return crossing2(p, fusedDx) ? 1e9 : fusedDr;
-              }
-              return rankAt(p, pd);
-            };
-            const boundAt = (p) => boundAtPd(p, at(p));
-            if (bestFree && path.some((p) => {
-              const dd = boundAt(p), hard2 = dd < 5.5 ? (5.5 - dd) * 1e4 : 0;
-              return hard2 > lim;
-            })) continue;
             const exempt = (p) => dist(p, s.p) < 0.17 * L || dist(p, e.p) < 0.17 * L;
+            let lineWorst = 1e9, lineExact = 1e9, lineSoft = 0, exceeded = false;
+            const penalties = [];
+            for (const p of path) {
+              const pd = at(p);
+              clearRank(p, pd);
+              if (!crossAt.length || !crossing2(p, fusedDx)) {
+                if (fusedDr < lineWorst) lineWorst = fusedDr;
+                if (fusedDx < lineExact) lineExact = fusedDx;
+                if (lineWorst < 5.5 && (5.5 - lineWorst) * 1e4 > lim) {
+                  exceeded = true;
+                  break;
+                }
+              }
+              if (pd < 8 && !exempt(p)) {
+                const penalty = (8 - pd) * 0.5;
+                penalties.push(penalty);
+                lineSoft += penalty;
+              }
+            }
+            if (exceeded) continue;
             const loop = len3 > ARC_MAX * chord ? 300 + (len3 / chord - ARC_MAX) * 200 : 0;
             if (bestFree) {
-              let lineWorst = 1e9, lineSoft = 0;
-              for (const p of path) {
-                const pd = at(p), dd = boundAtPd(p, pd);
-                if (dd < lineWorst) lineWorst = dd;
-                if (pd < 8 && !exempt(p)) lineSoft += (8 - pd) * 0.5;
-              }
               if (around2 + wrongW + (lineWorst < 5.5 ? (5.5 - lineWorst) * 1e4 : 0) + amb + loop + s.pen + e.pen + lineSoft * 20 + len3 * 0.04 + Math.max(0, wishLen - len3) * 1.5 + Math.max(0, wishChord - chord) * 2.5 + Math.abs(bend) * 18 + (s.ex + e.ex) * 1.2 + (Math.abs(s.t - s.tm) + Math.abs(e.t - e.tm)) * T_OFF > lim) continue;
             }
             let worst = 1e9, headWorst = 1e9, soft = 0, worstExact = 1e9, headExact = 1e9;
@@ -11041,16 +11038,9 @@ function routeArrows(mol, ctx, job, seats = []) {
                 if (pd < 8 && !exempt(sample)) soft += (8 - pd) / count2;
               }
             }
-            for (const p of path) {
-              const pd = at(p);
-              clearRank(p, pd);
-              const dx = fusedDx, dr = fusedDr;
-              if ((dr < worst || dx < worstExact) && !(crossAt.length && crossing2(p, dx))) {
-                if (dr < worst) worst = dr;
-                if (dx < worstExact) worstExact = dx;
-              }
-              if (pd < 8 && !exempt(p)) soft += (8 - pd) * 0.5;
-            }
+            if (lineWorst < worst) worst = lineWorst;
+            if (lineExact < worstExact) worstExact = lineExact;
+            for (const penalty of penalties) soft += penalty;
             if (bestFree && past()) continue;
             let gone = false;
             for (let k = 1; k < path.length && !gone; k++) {

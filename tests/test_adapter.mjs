@@ -7,7 +7,7 @@ const scripts = new URL('../skills/reaction-draw/scripts/', import.meta.url);
 const html = fs.readFileSync(new URL('octet/dist/octet-adapter.html', scripts), 'utf8');
 const source = html.match(/<script type="module">([\s\S]+)<\/script>/)[1];
 const exportsForTest = `
-export {L, betterRoute, routeLimit, routeChecks, restorePlacement, terminalLigands, pairDots, pairInRange, frameBottom, gapFraction, unpairedTarget, frameInk, partnerGap, polysMeet, drawnShapes, stretchArrowBonds, arrowShapes, arrowPath, frameStyle, DEFAULT_STYLE};
+export {L, nearerBox, beyond, arrowClearance, betterRoute, routeLimit, routeChecks, restorePlacement, terminalLigands, pairDots, pairInRange, frameBottom, gapFraction, unpairedTarget, frameInk, partnerGap, polysMeet, drawnShapes, stretchArrowBonds, arrowShapes, arrowPath, frameStyle, DEFAULT_STYLE};
 export const setRules = (r) => { R = r; };
 `;
 globalThis.window = globalThis;
@@ -31,6 +31,36 @@ if (process.argv[2] === '--route-cases') {
 const cases = [];
 const test = (name, fn) => cases.push([name, fn]);
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != ${b}`);
+
+test('distance bounds: exact gaps even on ties and touching edges', () => {
+  const a = [-2, 1, 5, 8];
+  for (const [b, gap] of [[[0, 1, 2, 4], 0], [[5, 6, 8, 9], 0], [[-6, 4, -3, 6], 1], [[8, 12, 9, 13], 5]]) {
+    for (const best of [0, 0.5, 1, 4, 5, 10, Infinity]) {
+      assert.equal(A.nearerBox(best, a, b), Math.min(best, gap));
+      assert.equal(A.nearerBox(best, b, a), Math.min(best, gap));
+    }
+  }
+  assert.ok(!A.beyond([8, 12], a, 4));
+  assert.ok(A.beyond([8, 12], a, 3.99));
+  assert.ok(!A.beyond([-2, 8], a, 0));
+});
+
+test('arrow obstacles: indexed lookup against exhaustive minimum, including the partner exception', () => {
+  const field = (x0, w, value) => ({x0, y0: -10, w, h: 20,
+    atXY(x, y) { return x < x0 || x >= x0 + w || y < -10 || y >= 10 ? 1000 : value; }});
+  const base = field(-500, 1000, 80);
+  const parts = [field(-2 * A.L, A.L, 4), field(-A.L, 2 * A.L, 3), field(-7, 17, 2), field(A.L, 2, 0)];
+  for (const prior of [[], parts, [...parts].reverse()]) {
+    const clearance = A.arrowClearance(prior);
+    for (const omit of [undefined, ...prior]) {
+      for (const y of [-10.1, -10, 0, 9.9, 10]) for (let x = -3 * A.L; x <= 3 * A.L; x += 0.5) {
+        const all = [base, ...prior].filter(f => f !== omit);
+        assert.equal(clearance(base, x, y, omit), Math.min(1000, ...all.map(f => f.atXY(x, y))));
+      }
+    }
+  }
+  assert.equal(A.arrowClearance([])({atXY: () => 1e6}, 0, 0), 1000);
+});
 
 test('route priority and bounds: a clear route wins on either side', () => {
   const clear = {broken: [], cost: 1e6, seat: 100};

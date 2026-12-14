@@ -316,11 +316,30 @@ class Field {
 
 // The smallest distance over several fields: one over the whole figure and small ones over single arrows (a field
 // returns 1000 outside its own box, which is at least 20 px from its ink).
-class FieldSet {
-  parts: Field[];
-  constructor(parts: Field[]) { this.parts = parts; }
-  at(p: Pt): number { return this.atXY(p[0], p[1]); }
-  atXY(x: number, y: number): number { let m = 1e3; for (const f of this.parts) { const v = f.atXY(x, y); if (v < m) m = v; } return m; }
+// Group obstacles by bond-width columns, preserving input order. Include
+// both ends of every interval, also for negative coordinates.
+function byColumn<T>(items: T[], bounds: (item: T) => Box): (x: number) => T[] {
+  const columns: T[][] = [], empty: T[] = [];
+  let origin = Infinity;
+  const boxes = items.map(bounds);
+  for (const b of boxes) origin = Math.min(origin, Math.floor(b[0] / L));
+  if (!items.length) return () => empty;
+  boxes.forEach((b, j) => {
+    const end = Math.floor(b[2] / L) - origin;
+    for (let k = Math.floor(b[0] / L) - origin; k <= end; k++) (columns[k] ??= []).push(items[j]);
+  });
+  return x => columns[Math.floor(x / L) - origin] ?? empty;
+}
+
+// Outside a previously placed arrow's field atXY returns the cap (1000).
+// Share the same lookup for both base fields and for paired fishhooks.
+function arrowClearance(fields: Field[]) {
+  const nearby = byColumn(fields, f => [f.x0, f.y0, f.x0 + f.w, f.y0 + f.h]);
+  return (base: Field, x: number, y: number, omit?: Field) => {
+    let best = Math.min(1e3, base.atXY(x, y));
+    for (const f of nearby(x)) if (f !== omit) best = Math.min(best, f.atXY(x, y));
+    return best;
+  };
 }
 
 // ---------------------------------------------------------------- shared context ---------
@@ -1661,6 +1680,13 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
   // numbers as boxes), with each ring as its whole box
   const ink0 = inkOf(mol, ctx, job, d0, {fixed: fixedInkOf(mol, ctx, job, caps0, straight)});
   const textBoxes: Box[] = [...ink0.filter((x) => x.box).map((x) => x.box!), ...rings.map(ringBox)];
+  // Padded text can lower a rank only within 2 + 2 pixels of the box.
+  const textReach = 4;
+  const nearText = byColumn(textBoxes, b => pad(b, textReach));
+  // the lines an arrow's body may cross (plain bonds and hydrogen bonds; never a wedge, hash or wavy bond)
+  const crossLines = mol.bonds.filter((b: any) => !b.stereo && !b.atoms.some((i: number) => mol.atoms[i].hidden))
+    .map((b: any) => { const p = px[b.atoms[0]], q = px[b.atoms[1]];
+      return {p, q, hb: b.type === HBOND, x0: Math.min(p[0], q[0]), x1: Math.max(p[0], q[0]), y0: Math.min(p[1], q[1]), y1: Math.max(p[1], q[1])}; });
   const basePolys = ink0.filter((x) => x.poly).map((x) => x.poly!);
   const bb = union([...px.map((p) => [p[0], p[1], p[0], p[1]] as Box), ...textBoxes]) ?? [0, 0, 1, 1], bounds = pad(bb, 2 * L);
   // a field over the whole figure is the costly part of routing: the shared ink (letters padded 2 px) and the drawn ink
@@ -1788,12 +1814,16 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
   };
   // an end nearer to some other atom or bond than to its own target is misleading
   const site = (j: number, p: Pt) => { const b = atomBox(j); return b ? boxDist(p, b) : dist(p, px[j]); };
+  const siteBoxes = px.map((q, j) => atomBox(j) ?? [q[0], q[1], q[0], q[1]] as Box);
   const aimMargin = (p: Pt, end: End) => {
     const members = new Set(end.atoms);
     const mine = end.kind === 'atom' ? site(end.atoms[0], p) : end.kind === 'gap' ? Math.min(site(end.atoms[0], p), site(end.atoms[1], p))
       : segDist(p, px[end.atoms[0]], px[end.atoms[1]]);
-    let others = 1e9;
-    px.forEach((_, j) => { if (!members.has(j)) others = Math.min(others, site(j, p)); });
+    // The aim penalty is zero once all competitors are at least six pixels farther.
+    let others = Math.min(1e9, mine + 6);
+    siteBoxes.forEach((b, j) => {
+      if (!beyond(p, b, others) && !members.has(j)) others = Math.min(others, site(j, p));
+    });
     if (end.kind !== 'gap') mol.bonds.forEach((b: any) => { if (b.type === HBOND || b.atoms.some((x: number) => members.has(x))) return; others = Math.min(others, segDist(p, px[b.atoms[0]], px[b.atoms[1]])); });
     return {mine, others};
   };
@@ -1959,12 +1989,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
       if (!ownBase.has(k)) ownBase.set(k, [new Field(bounds, {polys: ownPolys, boxes: textBoxes.map((b) => pad(b, 2))}), new Field(bounds, {polys: ownPolys})]);
       bases = ownBase.get(k)!;
     }
-    const doneFields = done.map(fieldOf);
-    const field = new FieldSet([bases[0], ...doneFields]);
-    // the lines an arrow's body may cross (plain bonds and hydrogen bonds; never a wedge, hash or wavy bond)
-    const crossLines = mol.bonds.filter((b: any) => !b.stereo && !b.atoms.some((i: number) => mol.atoms[i].hidden))
-      .map((b: any) => { const p = px[b.atoms[0]], q = px[b.atoms[1]];
-        return {p, q, hb: b.type === HBOND, x0: Math.min(p[0], q[0]), x1: Math.max(p[0], q[0]), y0: Math.min(p[1], q[1]), y1: Math.max(p[1], q[1])}; });
+    const clearance = arrowClearance(done.map(fieldOf));
     // the two fishhooks of one forming bond meet tip to tip: the second ends at the head of the first, facing it, and near
     // that head the first is no obstacle (it must still not be touched)
     const mate = req.electrons === 1 && req.snk.kind === 'gap' ? done.find((q) => q.req.electrons === 1 && q.req.snk.kind === 'gap' &&
@@ -1972,42 +1997,32 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
     const meetAt: Pt | null = mate ? [mate.arrow.to[0] * L, -mate.arrow.to[1] * L] : null;
     const matePath = mate ? arrowPath(mate.arrow, L) as Pt[] : [];
     const mateDir: Pt | null = mate ? norm([matePath[matePath.length - 1][0] - matePath[Math.max(0, matePath.length - 3)][0], matePath[matePath.length - 1][1] - matePath[Math.max(0, matePath.length - 3)][1]]) : null;
-    const fieldNoMate = mate ? new FieldSet([bases[0], ...done.filter((q) => q !== mate).map(fieldOf)]) : field;
+    const partner = mate ? fieldOf(mate) : undefined;
     const mateClear = R.ARROW_CLEAR_BOND * L + 0.01;  // allow for rounding in the exported SVG
     const gapToMate = mate ? partnerGap(mate.polys as Pt[][], mateClear) : null;
-    const at = (p: Pt) => (meetAt && dist(p, meetAt) < MEET_FREE * L ? fieldNoMate : field).at(p);
-    // the drawn ink alone (no letters): what lies under the body or inside the head is measured against it
-    const inkField = new FieldSet([bases[1], ...doneFields]);
-    const inkNoMate = mate ? new FieldSet([bases[1], ...done.filter((q) => q !== mate).map(fieldOf)]) : inkField;
-    const inkAt = (p: Pt) => (meetAt && dist(p, meetAt) < MEET_FREE * L ? inkNoMate : inkField).at(p);
-    const inkAtXY = (x: number, y: number) => (meetAt && Math.hypot(x - meetAt[0], y - meetAt[1]) < MEET_FREE * L ? inkNoMate : inkField).atXY(x, y);
+    const omit = (x: number, y: number) => meetAt && Math.hypot(x - meetAt[0], y - meetAt[1]) < MEET_FREE * L ? partner : undefined;
+    const at = (p: Pt) => clearance(bases[0], p[0], p[1], omit(p[0], p[1]));
+    const inkAtXY = (x: number, y: number) => clearance(bases[1], x, y, omit(x, y));
     // the clearance on the padded scale (letters 2 px larger), carried on toward and into a letter as its true distance less
-    // 2 px: it falls as a route comes nearer, so it ranks routes; clearRank also gives the true distance, which the rule judges
-    const rankAt = (p: Pt, pd: number): number => {
-      if (pd >= 2) return pd;
-      let t = pd;
-      for (const b of textBoxes) {
-        const dx = Math.max(b[0] - p[0], p[0] - b[2]), dy = Math.max(b[1] - p[1], p[1] - b[3]);
-        if (Math.max(dx, dy) - 2 >= t) continue;
-        const d = (dx > 0 || dy > 0 ? Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) : Math.max(dx, dy)) - 2;
-        if (d < t) t = d;
-      }
-      return t;
-    };
-    // in one pass over the letters (pd = at(p)): the clearance a sample keeps, as check_rules.py measures it (the padded
-    // field where it gives 2 px or more; nearer, the drawn ink and each letter's own box, inside which the clearance is
-    // minus the depth), and rankAt(p, pd); a letter that cannot lower either is skipped
+    // 2 px: it falls as a route comes nearer, so it ranks routes.
+    // Only points within two pixels of padded ink need the exact letter
+    // distances. Use the signed gaps for both ranking and contact checks.
     let fusedDx = 0, fusedDr = 0;
     const clearRank = (p: Pt, pd: number) => {
       if (pd >= 2) { fusedDx = pd; fusedDr = pd; return; }
-      let t = inkAt(p), r = pd;
-      for (const b of textBoxes) {
-        const dx = Math.max(b[0] - p[0], p[0] - b[2]), dy = Math.max(b[1] - p[1], p[1] - b[3]), lb = Math.max(dx, dy);
-        if (lb >= t && lb - 2 >= r) continue;
-        const v = dx > 0 || dy > 0 ? Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) : Math.max(dx, dy);
-        t = Math.min(t, v);
-        const d = v - 2;
-        if (d < r) r = d;
+      let t = inkAtXY(p[0], p[1]), r = pd;
+      // Exact clearance can exceed the padded neighborhood. In that case
+      // retain the complete search, including more distant glyphs.
+      for (let pass = 0; pass < 2; pass++) {
+        for (const b of pass ? textBoxes : nearText(p[0])) {
+          const dx = Math.max(b[0] - p[0], p[0] - b[2]), dy = Math.max(b[1] - p[1], p[1] - b[3]), lb = Math.max(dx, dy);
+          if (lb >= t && lb - 2 >= r) continue;
+          const v = dx > 0 || dy > 0 ? Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) : Math.max(dx, dy);
+          t = Math.min(t, v);
+          const d = v - 2;
+          if (d < r) r = d;
+        }
+        if (t <= textReach) break;
       }
       fusedDx = t; fusedDr = r;
     };
@@ -2186,31 +2201,38 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
           }
           if (hits.length !== 1) continue;
           const {t, ang, x} = hits[0];
-          if (t < R.CROSS_END || t > 1 - R.CROSS_END || ang < R.CROSS_DEG || textBoxes.some((b) => boxDist(x, b) < R.CROSS_TEXT_PT * ctx.pt)) continue;
+          if (t < R.CROSS_END || t > 1 - R.CROSS_END || ang < R.CROSS_DEG || textBoxes.some((b) => !beyond(x, b, R.CROSS_TEXT_PT * ctx.pt) && boxDist(x, b) < R.CROSS_TEXT_PT * ctx.pt)) continue;
           crossAt.push({x, r: (2 / Math.sin((ang * Math.PI) / 180) + 2) * ctx.pt, p: ln.p, q: ln.q});
           crossCost += ln.hb ? 60 : 120;
         }
         // near a clean crossing a sample whose nearest ink is the crossed line itself is no contact; any other ink there
         // (another arrow, a charge ring, a letter) still is (check_rules.py exempts that one bond only)
         const crossing = (q: Pt, dd: number) => crossAt.some((c) => dist(q, c.x) <= c.r && dd >= segDist(q, c.p, c.q) - f.line / 2 - 1);
-        // each sample as the cost below measures it (the ranking scale, a clean crossing left out): the bounds stay below the cost
-        const boundAtPd = (p: Pt, pd: number) => { if (crossAt.length) { clearRank(p, pd); return crossing(p, fusedDx) ? 1e9 : fusedDr; } return rankAt(p, pd); };
-        const boundAt = (p: Pt) => boundAtPd(p, at(p));
-        // A seat costs at most 60 + 4 * 10. Even the best route's full seat penalty cannot rescue this path.
-        // Sample the centerline first; surviving candidates keep the original order of all cost additions.
-        if (bestFree && path.some((p) => {
-          const dd = boundAt(p), hard = dd < 5.5 ? (5.5 - dd) * 1e4 : 0;
-          return hard > lim;
-        })) continue;
-        // the deliberate gaps at both ends (within 0.17 bond length of the end points) are not penalized again
+        // Measure the centerline once for both bounds and the final cost.
+        // Save its soft penalties in path order: the edges are added first.
         const exempt = (p: Pt) => dist(p, s.p) < 0.17 * L || dist(p, e.p) < 0.17 * L;
+        let lineWorst = 1e9, lineExact = 1e9, lineSoft = 0, exceeded = false;
+        const penalties: number[] = [];
+        for (const p of path) {
+          const pd = at(p);
+          clearRank(p, pd);
+          if (!crossAt.length || !crossing(p, fusedDx)) {
+            if (fusedDr < lineWorst) lineWorst = fusedDr;
+            if (fusedDx < lineExact) lineExact = fusedDx;
+            if (lineWorst < 5.5 && (5.5 - lineWorst) * 1e4 > lim) { exceeded = true; break; }
+          }
+          if (pd < 8 && !exempt(p)) {
+            const penalty = (8 - pd) * 0.5;
+            penalties.push(penalty);
+            lineSoft += penalty;
+          }
+        }
+        if (exceeded) continue;
         // an arc, not a loop: a route much longer than the distance between its ends reads as a loop (check_rules.py
         // arrows_shape allows 2.0 times); it is taken only when nothing else is left
         const loop = len > ARC_MAX * chord ? 300 + (len / chord - ARC_MAX) * 200 : 0;
         // the same bound with what the centerline alone gives (its gaps and softness, the length terms), in the cost's order
         if (bestFree) {
-          let lineWorst = 1e9, lineSoft = 0;
-          for (const p of path) { const pd = at(p), dd = boundAtPd(p, pd); if (dd < lineWorst) lineWorst = dd; if (pd < 8 && !exempt(p)) lineSoft += (8 - pd) * 0.5; }
           if (around + wrongW + (lineWorst < 5.5 ? (5.5 - lineWorst) * 1e4 : 0) + amb + loop + s.pen + e.pen + lineSoft * 20 + len * 0.04 + Math.max(0, wishLen - len) * 1.5
             + Math.max(0, wishChord - chord) * 2.5 + Math.abs(bend) * 18 + (s.ex + e.ex) * 1.2 + (Math.abs(s.t - s.tm) + Math.abs(e.t - e.tm)) * T_OFF > lim) continue;
         }
@@ -2237,13 +2259,9 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
             if (pd < 8 && !exempt(sample)) soft += (8 - pd) / count;
           }
         }
-        for (const p of path) {
-          const pd = at(p);
-          clearRank(p, pd);
-          const dx = fusedDx, dr = fusedDr;
-          if ((dr < worst || dx < worstExact) && !(crossAt.length && crossing(p, dx))) { if (dr < worst) worst = dr; if (dx < worstExact) worstExact = dx; }
-          if (pd < 8 && !exempt(p)) soft += (8 - pd) * 0.5;
-        }
+        if (lineWorst < worst) worst = lineWorst;
+        if (lineExact < worstExact) worstExact = lineExact;
+        for (const penalty of penalties) soft += penalty;
         if (bestFree && past()) continue;
         // ink under the body or inside the head, between their edges (a hydrogen bond's dot, 0.3 pt across), is missed
         // by the edge samples, but check_rules.py sees it: the centerline every 1 px less half the line (not its first
