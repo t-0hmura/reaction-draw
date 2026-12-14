@@ -737,11 +737,7 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
         return {'choice': {**kept['choice'], **(choice or {})}, 'extra': {**kept['extra'], **(extra or {})}}
 
     cur_fig, cur, cur_job, cur_notes = fig, base, None, []
-    if base['failed'] == ['species_gap']:
-        cur_fig, cur, cur_job, cur_notes = search.improve(
-            _separate_products(fig, base, None), fig, base, None, 'molecular groups moved apart')
-        search.remember(cur_job, cur, cur_notes)
-    if (layout_failed or routes) and not (cur_job and cur['ok']):
+    if layout_failed or routes:
         panels = sorted({p for n in result['failed'] for x in result['checks'][n]['findings'] for p in x.panels}
                         | {panel_of[a] for a in routes if a in panel_of})
         options = _repair_options(fig, result)
@@ -816,11 +812,16 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
                     and not _more_signals(base, same[4], near_too=False) and (
                     best is None or check_rules.figure_key(same[4]) <= check_rules.figure_key(best[4])):
                 best = same
-            if best is not None and check_rules.figure_key(best[4]) < check_rules.figure_key(cur) \
-                    and not _closer(cur, best[4]):
+            if best is not None and check_rules.figure_key(best[4]) < check_rules.figure_key(base) \
+                    and not _closer(base, best[4]):
                 kept = best[0]
                 cur_fig, cur, cur_job, cur_notes = best[3], best[4], (best[1], options), [best[2]]
     search.remember(cur_job, cur, cur_notes)
+    if cur['failed'] == ['species_gap'] and search.left:
+        cur_fig, cur, cur_job, added = search.improve(
+            _separate_products(cur_fig, cur, cur_job), cur_fig, cur, cur_job, 'molecular groups moved apart')
+        cur_notes += added
+        search.remember(cur_job, cur, cur_notes)
     if spec['number_of'] and set(cur['failed']) & {'overlap_arrow_bond', 'arrows_ends', 'overlap_arrow_text'}:
         affected = sorted({pid for name in cur['failed'] for x in cur['checks'][name]['findings'] for pid in x.panels})
         try:
