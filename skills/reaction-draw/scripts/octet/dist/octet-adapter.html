@@ -9868,7 +9868,9 @@ function seatWithNumbers(mol, ctx, job) {
   const movable = (j) => mol.atoms[j].circled && Math.abs(mol.atoms[j].charge ?? 0) === 1 && !fixed.has(j);
   let stuck = placeNumbers(mol, ctx, job, [], true).stuck ?? [];
   rows.push({ stuck: [...stuck] });
+  const blocked = stuck.length ? new Set(placeNumbers(mol, ctx, job, [], true, new Set(stuck)).stuck) : /* @__PURE__ */ new Set();
   for (const i of [...stuck]) {
+    if (blocked.has(i)) continue;
     if (!stuck.includes(i)) continue;
     const near = [i, ...mol.bonds.filter((b) => b.type !== HBOND2 && b.atoms.includes(i)).map((b) => b.atoms[0] === i ? b.atoms[1] : b.atoms[0])].filter(movable);
     let kept = null;
@@ -11262,7 +11264,7 @@ function fitBoxes(mol, ctx, job) {
   });
   return { rows, ms: now() - t0 };
 }
-function placeNumbers(mol, ctx, job, curvedPolys, dry = false) {
+function placeNumbers(mol, ctx, job, curvedPolys, dry = false, optimistic) {
   const { f, measure, pt: pt2, style, capWidth } = ctx, t0 = now(), opts = job.options ?? {};
   const reqs = job.numbers ?? [];
   if (!reqs.length) return { rows: [], problems: [], seats: [], ms: 0, stuck: [], costs: [] };
@@ -11273,7 +11275,7 @@ function placeNumbers(mol, ctx, job, curvedPolys, dry = false) {
   const marks = d0.electrons.filter((e) => e.key && e.key !== "charge").map((e) => ({ atom: e.atom, c: e.at }));
   const ink = inkOf2(mol, ctx, job, d0, { curved: curvedPolys, fixed: fixedInkOf(mol, ctx, job, caps0, straight) });
   const bb = union3([...px.map((p) => [p[0], p[1], p[0], p[1]]), ...pcs.flat().map((p) => p.box), ...otherCaps.map((c) => c.box)]) ?? [0, 0, 1, 1];
-  const field = inkField(ink, pad(bb, 2 * L), (x) => x.poly !== void 0);
+  const field = inkField(ink, pad(bb, 2 * L), (x) => x.poly !== void 0 && !(optimistic && x.kind === "mark"));
   const lineBoxes = [...d0.labels.map((l) => {
     const m = measure(l.text), s = l.size / f.size;
     return [l.x, l.y - m.ascent * s - 0.189 * l.size, l.x + m.width * s, l.y + 0.212 * l.size];
@@ -11297,6 +11299,7 @@ function placeNumbers(mol, ctx, job, curvedPolys, dry = false) {
   };
   const preps = [];
   for (const rq of reqs) {
+    if (optimistic && !optimistic.has(rq.atom)) continue;
     const i = rq.atom, cap = mol.captions[rq.caption], a = mol.atoms[i];
     if (!cap) continue;
     if (a.label === "H" && !a.text && pcs[i].length) {
@@ -11336,12 +11339,15 @@ function placeNumbers(mol, ctx, job, curvedPolys, dry = false) {
       return { cost: 0, deg: pageDeg(px[i], [cx, cy]), r: dist(px[i], [cx, cy]) / L, cx, cy, box, clear: 100, own: 0, nearestOther: 100, nearestLetter: 100, terms: { fixed: true, measured: false } };
     }
     for (let deg2 = 0; deg2 < 360; deg2 += fine ? 2.5 : 5) {
-      const ang = gaps.length ? Math.min(...gaps.map((g) => (angDiff(deg2, g.mid) / 30) ** 2 + 3 * (1 - g.size / maxGap))) : 0;
+      const ang = !optimistic && gaps.length ? Math.min(...gaps.map((g) => (angDiff(deg2, g.mid) / 30) ** 2 + 3 * (1 - g.size / maxGap))) : 0;
       for (let r = r0 - (fine ? 0.4 : 0.25); r <= r0 + (fine ? 0.9 : 0.6) + 1e-9; r += fine ? 0.0125 : 0.025) {
         const th = deg2 * Math.PI / 180, cx = px[i][0] + r * L * Math.cos(th), cy = px[i][1] - r * L * Math.sin(th), base = cy + asc / 2;
         const adv = [cx - w / 2, cy - asc / 2, cx + w / 2, base], box = [cx + ink2[0], base + ink2[1], cx + ink2[2], base + ink2[3]];
         const rad = ((r - r0) / 0.15) ** 2 * 0.5;
-        if (best && ang + rad > best.cost) continue;
+        const own = si ? boxGap(box, si.symInk) : boxDist(px[i], box);
+        const onSymbol = si && own === 0;
+        const limit = optimistic ? 100 : best?.cost ?? Infinity;
+        if (ang + rad + (onSymbol ? 2e5 : 0) > limit) continue;
         let clear = field.overBox(box);
         pcs.forEach((list) => {
           for (const p of list) if (!ownSet.has(p.k)) clear = Math.min(clear, boxGap(box, pad(p.box, 0.5)));
@@ -11351,10 +11357,9 @@ function placeNumbers(mol, ctx, job, curvedPolys, dry = false) {
         const clr = (clear >= 12 ? 0 : ((12 - clear) / 4) ** 2) + (clear < 6.5 ? 100 + (6.5 - clear) * 50 : 0);
         const lb = [adv[0], adv[1] - 0.189 * sizePx, adv[2], adv[3] + 0.212 * sizePx];
         const lineHit = lbs.some((o) => lb[0] < o[2] + 0.5 && lb[2] > o[0] - 0.5 && lb[1] < o[3] + 0.5 && lb[3] > o[1] - 0.5) ? 200 : 0;
-        if (best && ang + rad + clr + lineHit > best.cost) continue;
+        if (ang + rad + clr + lineHit + (clear <= 0 ? 1e5 : 0) > limit) continue;
         const gapB = (b) => boxGap(box, b);
         const gapTo = (j) => pcs[j].length ? Math.min(...pcs[j].map((p) => gapB(p.ink))) : boxDist(px[j], box);
-        const own = si ? gapB(si.symInk) : boxDist(px[i], box);
         let nearestOther = 1e9, nearestLetter = 1e9;
         for (let j = 0; j < px.length; j++) if (j !== i) {
           nearestOther = Math.min(nearestOther, gapTo(j));
@@ -11367,14 +11372,19 @@ function placeNumbers(mol, ctx, job, curvedPolys, dry = false) {
         const ix = (box[0] + box[2]) / 2, iy = (box[1] + box[3]) / 2;
         const side = si && si.tails.length && (si.dir > 0 && ix > si.sym[2] - 1 || si.dir < 0 && ix < si.sym[0] + 1 || si.vdir < 0 && iy < si.sym[1] + 1 || si.vdir > 0 && iy > si.sym[3] - 1) ? 300 : 0;
         const ownTerm = si ? own < OWN_MIN ? 100 + (OWN_MIN - own) * 50 : ((own - OWN_WISH) / 4) ** 2 * 0.6 : 0;
-        const violations = Number(nearestOther < own) + Number(ownH < job.rules.NUMBER_LETTER_CLEAR_PT * pt2) + Number(side > 0) + Number(clear <= 0);
+        const violations = Number(nearestOther < own + 1) + Number(ownH < job.rules.NUMBER_LETTER_CLEAR_PT * pt2) + Number(side > 0) + Number(clear <= 0) + (onSymbol ? 2 : 0);
         const cost = violations * 1e5 + ang + rad + clr + lineHit + assoc + between + side + ownTerm;
         const terms = { angle: r2(ang), radius: r2(rad), clearance: r2(clr), line_box: lineHit, ownership: r2(assoc), between_labels: r2(between), symbol_side: side, own_gap: r2(ownTerm) };
+        if (optimistic && cost < 100) return { cost };
         if (!best || cost < best.cost) best = { cost, deg: deg2, r, cx, cy, box, clear, own, nearestOther, nearestLetter, terms };
       }
     }
     return best;
   };
+  if (optimistic) {
+    const stuck = preps.filter((p) => (search(p, [], true)?.cost ?? Infinity) >= 100).map((p) => p.i);
+    return { rows, problems, seats: [], ms: now() - t0, stuck, costs: [] };
+  }
   const state = [];
   preps.forEach((P, k) => {
     state[k] = search(P, state.slice(0, k).map((s) => s.box));

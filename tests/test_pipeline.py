@@ -433,6 +433,26 @@ class Inputs(unittest.TestCase):
 
 
 class Search(unittest.TestCase):
+    def test_coupled_spacing_preserves_graph_and_explicit_poses(self):
+        species = dict(id='s', smiles='[CH3:1][CH2:2][CH2:3][CH3:4]', show=[1, 2, 3, 4])
+        def jobs(extra):
+            spec = specutil.prepare(load([dict(id='A', species=[dict(species, **extra)])], numbers={'2': '2'}))
+            before = specutil.resolve(spec)
+            copy_before = copy.deepcopy(before)
+            fig = dr.check_rules.Figure(before, {}, {}, None)
+            checks = {k: {'findings': [SimpleNamespace(atoms=('A.s:2', 'A.s:3'))]}
+                      for k in ('number_place', 'overlap_text_text', 'overlap_charge')}
+            result = dict(failed=list(checks), checks=checks)
+            found = list(dr._coupled_layouts(spec, fig, result))
+            self.assertEqual(before, copy_before)
+            for r, _ in found:
+                self.assertEqual(before['stereo_sources'], r['stereo_sources'])
+                self.assertEqual(before['panels'][0]['bonds'], r['panels'][0]['bonds'])
+                self.assertEqual([a['number'] for a in r['panels'][0]['atoms']], [None, '2', None, None])
+            return found
+        self.assertTrue(jobs({}))
+        self.assertFalse(jobs({'xy': {'1': [0, 0], '2': [1, 0]}}))
+
     def test_pivot_only_on_existing_bonds(self):
         atom = dict(kind='atom', refs=['P.a:1'])
         bond = dict(kind='bond', refs=['P.a:1', 'P.a:2'])

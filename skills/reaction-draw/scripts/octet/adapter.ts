@@ -938,7 +938,11 @@ function seatWithNumbers(mol: any, ctx: Ctx, job: any) {
   const movable = (j: number) => mol.atoms[j].circled && Math.abs(mol.atoms[j].charge ?? 0) === 1 && !fixed.has(j);
   let stuck = placeNumbers(mol, ctx, job, [], true).stuck ?? [];
   rows.push({stuck: [...stuck]});
+  // If even the fine grid without charges or other numbers has no legal
+  // seat, moving a charge cannot help. Do not rerun the entire figure for it.
+  const blocked = stuck.length ? new Set(placeNumbers(mol, ctx, job, [], true, new Set(stuck)).stuck) : new Set<number>();
   for (const i of [...stuck]) {
+    if (blocked.has(i)) continue;
     if (!stuck.includes(i)) continue;
     // the rings that can crowd the number's seats: the atom's own and those of the atoms bonded to it
     const near = [i, ...mol.bonds.filter((b: any) => b.type !== HBOND && b.atoms.includes(i)).map((b: any) => (b.atoms[0] === i ? b.atoms[1] : b.atoms[0]))].filter(movable);
@@ -2455,7 +2459,7 @@ function fitBoxes(mol: any, ctx: Ctx, job: any) {
 // (between its bonds, label and marks), and by the rules: on the side of the atom's own symbol (for CH3 next to the C,
 // never after the H3), clearly nearer its own atom than anything else, never between two labels.
 // dry: only find the places (the seats the curved arrows are asked to leave free), do not move the captions.
-function placeNumbers(mol: any, ctx: Ctx, job: any, curvedPolys: number[][][], dry = false) {
+function placeNumbers(mol: any, ctx: Ctx, job: any, curvedPolys: number[][][], dry = false, optimistic?: Set<number>) {
   const {f, measure, pt, style, capWidth} = ctx, t0 = now(), opts = job.options ?? {};
   const reqs: NumberReq[] = job.numbers ?? [];
   if (!reqs.length) return {rows: [], problems: [], seats: [] as Box[], ms: 0, stuck: [] as number[], costs: [] as number[]};
@@ -2467,7 +2471,7 @@ function placeNumbers(mol: any, ctx: Ctx, job: any, curvedPolys: number[][][], d
   // the shared ink with the routed curved arrows; letters and captions are measured below against the number's glyphs
   const ink = inkOf(mol, ctx, job, d0, {curved: curvedPolys, fixed: fixedInkOf(mol, ctx, job, caps0, straight)});
   const bb = union([...px.map((p) => [p[0], p[1], p[0], p[1]] as Box), ...pcs.flat().map((p) => p.box), ...otherCaps.map((c: any) => c.box)]) ?? [0, 0, 1, 1];
-  const field = inkField(ink, pad(bb, 2 * L), (x) => x.poly !== undefined);
+  const field = inkField(ink, pad(bb, 2 * L), (x) => x.poly !== undefined && !(optimistic && x.kind === 'mark'));
   // an SVG text's line box reaches 0.189 em above a capital's top and 0.212 em below the baseline
   const lineBoxes: Box[] = [...d0.labels.map((l: any) => { const m = measure(l.text), s = l.size / f.size; return [l.x, l.y - m.ascent * s - 0.189 * l.size, l.x + m.width * s, l.y + 0.212 * l.size] as Box; }), ...otherCaps.map((c: any) => c.box)];
   // px (4.03 px = 1 pt), between the number's glyph ink and the rest: own gap at least 6 and about 8; the nearest other
@@ -2500,6 +2504,7 @@ function placeNumbers(mol: any, ctx: Ctx, job: any, curvedPolys: number[][][], d
   // what each number needs: its atom, size, the free sectors around its atom (between its bonds, the rest of its label, its marks)
   const preps: any[] = [];
   for (const rq of reqs) {
+    if (optimistic && !optimistic.has(rq.atom)) continue;
     const i = rq.atom, cap = mol.captions[rq.caption], a = mol.atoms[i];
     if (!cap) continue;
     if (a.label === 'H' && !a.text && pcs[i].length) { problems.push(`number ${cap.text} on an H drawn as a letter: not placed (numbers never go on an H)`); rows.push({caption: rq.caption, atom: i, text: cap.text, refused: 'H'}); continue; }
@@ -2529,12 +2534,15 @@ function placeNumbers(mol: any, ctx: Ctx, job: any, curvedPolys: number[][][], d
       return {cost: 0, deg: pageDeg(px[i], [cx, cy]), r: dist(px[i], [cx, cy]) / L, cx, cy, box, clear: 100, own: 0, nearestOther: 100, nearestLetter: 100, terms: {fixed: true, measured: false}};
     }
     for (let deg = 0; deg < 360; deg += fine ? 2.5 : 5) {
-    const ang = gaps.length ? Math.min(...gaps.map((g: any) => (angDiff(deg, g.mid) / 30) ** 2 + 3 * (1 - g.size / maxGap))) : 0;
+    const ang = !optimistic && gaps.length ? Math.min(...gaps.map((g: any) => (angDiff(deg, g.mid) / 30) ** 2 + 3 * (1 - g.size / maxGap))) : 0;
     for (let r = r0 - (fine ? 0.4 : 0.25); r <= r0 + (fine ? 0.9 : 0.6) + 1e-9; r += fine ? 0.0125 : 0.025) {
       const th = (deg * Math.PI) / 180, cx = px[i][0] + r * L * Math.cos(th), cy = px[i][1] - r * L * Math.sin(th), base = cy + asc / 2;
       const adv: Box = [cx - w / 2, cy - asc / 2, cx + w / 2, base], box: Box = [cx + ink[0], base + ink[1], cx + ink[2], base + ink[3]];
       const rad = ((r - r0) / 0.15) ** 2 * 0.5;
-      if (best && ang + rad > best.cost) continue;
+      const own = si ? boxGap(box, si.symInk) : boxDist(px[i], box);
+      const onSymbol = si && own === 0;
+      const limit = optimistic ? 100 : best?.cost ?? Infinity;
+      if (ang + rad + (onSymbol ? 2e5 : 0) > limit) continue;
       let clear = field.overBox(box);
       pcs.forEach((list) => { for (const p of list) if (!ownSet.has(p.k)) clear = Math.min(clear, boxGap(box, pad(p.box, 0.5))); });
       for (const c of otherCaps) clear = Math.min(clear, boxGap(box, pad(c.box, 0.5)));
@@ -2543,12 +2551,11 @@ function placeNumbers(mol: any, ctx: Ctx, job: any, curvedPolys: number[][][], d
       const clr = (clear >= 12 ? 0 : ((12 - clear) / 4) ** 2) + (clear < 6.5 ? 100 + (6.5 - clear) * 50 : 0);
       const lb: Box = [adv[0], adv[1] - 0.189 * sizePx, adv[2], adv[3] + 0.212 * sizePx];
       const lineHit = lbs.some((o) => lb[0] < o[2] + 0.5 && lb[2] > o[0] - 0.5 && lb[1] < o[3] + 0.5 && lb[3] > o[1] - 0.5) ? 200 : 0;
-      if (best && ang + rad + clr + lineHit > best.cost) continue;
+      if (ang + rad + clr + lineHit + (clear <= 0 ? 1e5 : 0) > limit) continue;
       const gapB = (b: Box) => boxGap(box, b);
       // gaps to letters are taken between glyph inks (the number's and the letter's), as a reader sees them
       const gapTo = (j: number) => (pcs[j].length ? Math.min(...pcs[j].map((p) => gapB(p.ink))) : boxDist(px[j], box));
       // the number must read as its own atom's: the gap to its symbol (or the point of a bare carbon) clearly the smallest
-      const own = si ? gapB(si.symInk) : boxDist(px[i], box);
       let nearestOther = 1e9, nearestLetter = 1e9;
       for (let j = 0; j < px.length; j++) if (j !== i) { nearestOther = Math.min(nearestOther, gapTo(j)); for (const p of pcs[j]) nearestLetter = Math.min(nearestLetter, gapB(p.ink)); }
       for (const b of put) nearestOther = Math.min(nearestOther, gapB(b));
@@ -2566,15 +2573,22 @@ function placeNumbers(mol: any, ctx: Ctx, job: any, curvedPolys: number[][][], d
         || (si.vdir < 0 && iy < si.sym[1] + 1) || (si.vdir > 0 && iy > si.sym[3] - 1)) ? 300 : 0;
       const ownTerm = si ? (own < OWN_MIN ? 100 + (OWN_MIN - own) * 50 : ((own - OWN_WISH) / 4) ** 2 * 0.6) : 0;
       // Infeasible seats never win by buying more whitespace elsewhere.
-      const violations = Number(nearestOther < own) + Number(ownH < job.rules.NUMBER_LETTER_CLEAR_PT * pt)
-        + Number(side > 0) + Number(clear <= 0);
+      // Positions round to device pixels on reload. Prefer a seat with
+      // one pixel of reserve over a tie between two owners.
+      const violations = Number(nearestOther < own + 1) + Number(ownH < job.rules.NUMBER_LETTER_CLEAR_PT * pt)
+        + Number(side > 0) + Number(clear <= 0) + (onSymbol ? 2 : 0);
       const cost = violations * 1e5 + ang + rad + clr + lineHit + assoc + between + side + ownTerm;
       const terms = {angle: r2(ang), radius: r2(rad), clearance: r2(clr), line_box: lineHit, ownership: r2(assoc), between_labels: r2(between), symbol_side: side, own_gap: r2(ownTerm)};
+      if (optimistic && cost < 100) return {cost};
       if (!best || cost < best.cost) best = {cost, deg, r, cx, cy, box, clear, own, nearestOther, nearestLetter, terms};
     }
     }
     return best;
   };
+  if (optimistic) {
+    const stuck = preps.filter((p) => (search(p, [], true)?.cost ?? Infinity) >= 100).map((p) => p.i as number);
+    return {rows, problems, seats: [] as Box[], ms: now() - t0, stuck, costs: [] as number[]};
+  }
   // first in order, each with the numbers placed before it; then again, each with all the others, until nothing moves
   const state: any[] = [];
   preps.forEach((P, k) => { state[k] = search(P, state.slice(0, k).map((s) => s.box)); });

@@ -766,6 +766,86 @@ def _separate_products(fig, result, job):
         yield candidate, options
 
 
+def _coupled_layouts(spec, fig, result):
+    """When charges, labels and numbering all compete, move their neighbourhood together.
+
+    Estimate the local displacement, project it back onto bond-length bounds and
+    lay out titles and panel boundaries again. A full check decides acceptance.
+    """
+    import layout
+    failed = set(result['failed'])
+    if not (failed & {'number_place', 'number_clear'} and 'overlap_charge' in failed
+            and failed & {'overlap_text_text', 'overlap_text_bond'}):
+        return
+    terms = {k: {ref for item in result['checks'][k]['findings'] for ref in item.atoms}
+             for k in failed if k.startswith(('overlap_', 'number_'))}
+    if not any(terms.values()):
+        return
+    lay = layout.Layout(spec)
+    rotatable = {}
+    for panel in fig.resolved['panels']:
+        atoms = {a['ref']: a for a in panel['atoms']}
+        involved = set().union(*terms.values()) & atoms.keys()
+        collision = any(k.startswith('overlap_') and refs & involved for k, refs in terms.items())
+        touched = {atoms[m]['species'] for m in involved}
+        expand = check_rules.RULES['STRETCH_CAP'] if collision else check_rules.STRETCH_MAX
+        if not involved:
+            expand = 1.
+        cx, cy = (sum(a[k] for a in atoms.values()) / len(atoms) for k in ('x', 'y'))
+        for sid in sorted({a['species'] for a in atoms.values()}):
+            sp = lay.sp.get(sid)
+            if not sp or sp['xy'] or sp['rotate'] or sp['flip'] or sp['offset'] or sp['ts'] or sp['geometry']:
+                return  # no change to an explicitly requested pose
+            pos = {m: (a['x'], a['y']) for m, a in atoms.items() if a['species'] == sid}
+            x, y = (sum(q[k] for q in pos.values()) / len(pos) for k in (0, 1))
+            center = cx + expand * (x - cx), cy + expand * (y - cy)
+            edges = [(b['a'], b['b']) for b in panel['bonds'] if b['a'] in pos and b['b'] in pos]
+            scale = expand if sid in touched else 1.
+            local = {m: ((u-x)*scale, (v-y)*scale) for m, (u, v) in pos.items()}
+            if scale > 1:
+                # Include the adjacent labels and the atoms that carry them.
+                region = set(involved)
+                for _ in range(2):
+                    region.update({m for edge in edges if region.intersection(edge) for m in edge})
+                bounds = [(u, v, scale if u in region or v in region else 1.) for u, v in edges]
+                mol = lay.mol[sid]
+                maps = {ref: mol.idx[int(ref.rsplit(':', 1)[1])] for ref in pos}
+                ring = [(u, v, cap) for u, v, cap in bounds if frozenset((maps[u], maps[v])) in mol.ring_bonds]
+                for _ in range(20):
+                    moved = False
+                    for u, v, bound in ring:
+                        length = math.dist(local[u], local[v])
+                        if length <= bound + .0001:
+                            continue
+                        step = [(a - b) * .5 * (1 - bound / length) for a, b in zip(local[u], local[v])]
+                        local[u] = tuple(a - b for a, b in zip(local[u], step))
+                        local[v] = tuple(a + b for a, b in zip(local[v], step))
+                        moved = True
+                    if not moved:
+                        break
+                # A bridge can shorten by moving the whole branch, retaining
+                # the original angle at both ends and every downstream bond.
+                for u, v, cap in bounds:
+                    if (u, v, cap) in ring:
+                        continue
+                    length = math.dist(pos[u], pos[v])
+                    if not length:
+                        continue
+                    ratio = min(scale, cap / length)
+                    delta = [local[u][k] - local[v][k] + ratio * (pos[v][k] - pos[u][k]) for k in (0, 1)]
+                    branch = set(mol.subtree(maps[v], maps[u]))
+                    for ref, i in maps.items():
+                        if i in branch:
+                            local[ref] = tuple(a + b for a, b in zip(local[ref], delta))
+                if collision and not panel['curved']:
+                    rotatable[sid] = (local, center)
+            lay.xy[sid] = {int(m.rsplit(':', 1)[1]): (u+center[0], v+center[1]) for m, (u,v) in local.items()}
+    for angle in ((0, 45, -45, 90, -90, 135, -135, 180) if rotatable else (0,)):
+        for sid, (local, (x, y)) in rotatable.items():
+            lay.xy[sid] = {int(m.rsplit(':', 1)[1]): (u+x, v+y) for m,(u,v) in layout.transform(local, angle).items()}
+        yield specutil._assemble(spec, lay.arrange()), {}
+
+
 def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
     """Choose complete jobs in memory. Only export after all proposal rounds."""
     import layout
@@ -782,6 +862,12 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
         return fig, result, notes
     fig.saved = check_rules.load_state(out)['reload']
     base = check_rules.run_checks(fig, scoring=True)          # judged as the candidates are (no cdxml check)
+    jobs = list(_coupled_layouts(spec, fig, result))
+    if jobs:
+        chosen, checked, job, reasons = search.improve(jobs, fig, base, None, 'joint label, number and charge spacing')
+        if checked['ok'] and job is not None:
+            search.remember(job, checked, reasons)
+            return _export_choice(search, fig, result, draw, notes)
     arrows_in = {p['id']: {c['id'] for c in p['curved']} for p in fig.resolved['panels']}
     panel_of = {a: pid for pid, ids in arrows_in.items() for a in ids}
     kept = {'choice': {}, 'extra': {}}
