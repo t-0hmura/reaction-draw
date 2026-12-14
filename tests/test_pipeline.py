@@ -376,6 +376,28 @@ class Search(unittest.TestCase):
         panels[0]['texts'][0].pop('near')
         self.assertEqual(list(dr._separate_products(fig, checks, None)), [])
 
+    def test_spacing_moves_hydrogen_bond_partners_and_releases_routes(self):
+        a, b, c = 'P.a:1', 'P.b:2', 'P.c:3'
+        atoms = {r: dict(x=float(i), y=0., species=r[:-2], ref=r) for i, r in enumerate((a, b, c))}
+        panel = dict(id='P', atoms=list(atoms.values()), hbonds=[[b, c]], curved=[dict(id='A')])
+        fig = SimpleNamespace(resolved={'panels': [panel]}, atoms=atoms, bond_pt=14.4,
+                              xy=lambda ref: (atoms[ref]['x'], 0.))
+        finding = SimpleNamespace(kind='species gap', atoms=(a, b), value=6.)
+        result = {'checks': {'species_gap': {'findings': [finding]}}}
+        saved = dict(fixedCurved={'A': {}, 'B': {}}, fixedNumbers={a: {}, 'Q.m:1': {}})
+        ink = {r: [(r, SimpleNamespace(bbox=(x, 0., x + 2., 1.)))] for r, x in zip((a, b, c), (0, 8, 15))}
+        with mock.patch.object(dr.check_rules, 'species_ink', return_value=({}, ink)):
+            v, opt = next(dr._separate_products(fig, result, (fig.resolved, saved)))
+            left, middle, right = v['panels'][0]['atoms']
+            self.assertGreater(middle['x'], 1.)
+            self.assertAlmostEqual(right['x'] - middle['x'], 1.)
+            self.assertEqual(left, atoms[a])
+            self.assertEqual(set(opt['fixedCurved']), {'B'})
+            self.assertEqual(set(opt['fixedNumbers']), {'Q.m:1'})
+            self.assertEqual(set(saved['fixedCurved']), {'A', 'B'})
+            panel['hbonds'].append([a, c])
+            self.assertEqual(list(dr._separate_products(fig, result, None)), [])
+
     def test_arrow_search_scoped_to_moved_panels(self):
         panels = [dict(id=p, atoms=[dict(ref=p + '.m:1'), dict(ref=p + '.m:2')],
                        bonds=[dict(a=p + '.m:1', b=p + '.m:2')], curved=[dict(id=p + '1')])

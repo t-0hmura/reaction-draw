@@ -616,13 +616,43 @@ def _pair_panel(pair):
     return next(iter(pair)).split('.', 1)[0]
 
 
+def _gap_shifts(fig, group, panel_id, dx, dy, short, ink):
+    """Prefer a short translation that clears all neighboring molecules."""
+    import layout
+    import layout_repair
+    import numpy as np
+    axis = math.atan2(dy, dx)
+    fixed, moving = [], []
+    for shapes in ink.values():
+        for ref, shape in shapes:
+            if ref.split('.', 1)[0] == panel_id:
+                (moving if fig.atoms[ref]['species'] in group else fixed).append(shape.bbox)
+    radii = [short + margin for margin in (*GAP_MARGINS, .8, 1., 1.6)]
+    angles = [axis + math.radians(a) for a in sorted(range(-175, 181, 5), key=abs)]
+    # Only nearby pairs can obstruct a translation. Test their boxes here,
+    # then measure the exact shapes and new arrow routes on the candidates.
+    a, b = check_rules._boxes(moving), check_rules._boxes(fixed)
+    i, j = np.where(layout_repair._box_gaps(a[:, None], b) < (layout.SPECIES_GAP + radii[-1]) * fig.bond_pt)
+    shifts = []
+    for radius in radii:
+        steps = [(radius * math.cos(t), radius * math.sin(t)) for t in angles]
+        delta = np.array([v + v for v in steps])[:, None] * fig.bond_pt
+        gaps = layout_repair._box_gaps(a[i] + delta, b[j]).min(axis=1, initial=np.inf)
+        target = layout.SPECIES_GAP * fig.bond_pt
+        nearest = np.minimum(gaps, target).argmax()
+        shifts.append((max(0., target - gaps[nearest]), radius, steps[nearest]))
+    # Independent groups may require different distances. Keep a small
+    # displacement for groups already clear while testing longer moves elsewhere.
+    ranked = [step for _, _, step in sorted(shifts)]
+    return ranked[:len(GAP_MARGINS)]
+
+
 def _separate_products(fig, result, job):
-    """After labels and charges have settled, move a whole unconnected molecule by the measured shortfall.
-    Move each atom-anchored caption with its molecule. Keep panels with arrows, hydrogen bonds or
-    unanchored text in the layout search."""
+    """Move whole hydrogen-bonded groups and their captions by the measured shortfall."""
     import layout
     resolved, options = job or (fig.resolved, {})
     moves = {}
+    ink = None
     for finding in result['checks']['species_gap']['findings']:
         if finding.kind != 'species gap':
             continue
@@ -631,25 +661,49 @@ def _separate_products(fig, result, job):
         if sid == fig.atoms[a]['species']:
             continue
         panel = next(p for p in resolved['panels'] if p['id'] == sid.split('.', 1)[0])
-        if any(panel.get(k) for k in ('curved', 'hbonds', 'boxes', 'eta', 'pseudobonds')) \
+        if any(panel.get(k) for k in ('boxes', 'eta', 'pseudobonds')) \
                 or any(not t.get('near') for t in panel.get('texts', ())):
+            continue
+        group = {sid}
+        links = [{r.rsplit(':', 1)[0] for r in pair} for pair in panel.get('hbonds', ())]
+        for _ in links:
+            for pair in links:
+                if group & pair:
+                    group.update(pair)
+        if fig.atoms[a]['species'] in group:
             continue
         dx, dy = (v - u for u, v in zip(fig.xy(a), fig.xy(b)))
         length = math.hypot(dx, dy)
         if length:
-            moves[sid] = (dx / length, dy / length, layout.SPECIES_GAP - finding.value / fig.bond_pt)
+            short = layout.SPECIES_GAP - finding.value / fig.bond_pt
+            if panel.get('curved') or panel.get('hbonds'):
+                if ink is None:
+                    _, ink = check_rules.species_ink(fig)
+                shifts = _gap_shifts(fig, group, panel['id'], dx, dy, short, ink)
+            else:
+                shifts = [(dx / length * (short + margin), dy / length * (short + margin)) for margin in GAP_MARGINS]
+            for member in group:
+                moves[member] = shifts
     if not moves:
         return
-    for margin in GAP_MARGINS:
+    # A translated endpoint invalidates a saved arc and its panel's number seats.
+    touched = {s.split('.', 1)[0] for s in moves}
+    arcs = {c['id'] for p in resolved['panels'] if p['id'] in touched for c in p.get('curved', ())}
+    options = dict(options)
+    if 'fixedCurved' in options:
+        options['fixedCurved'] = {k: v for k, v in options['fixedCurved'].items() if k not in arcs}
+    if 'fixedNumbers' in options:
+        options['fixedNumbers'] = {k: v for k, v in options['fixedNumbers'].items() if k.split('.', 1)[0] not in touched}
+    for index in range(len(GAP_MARGINS)):
         candidate = copy.deepcopy(resolved)
         for panel in candidate['panels']:
             items = [(a, a['species']) for a in panel['atoms']]
             items.extend((t, t['near'].rsplit(':', 1)[0]) for t in panel.get('texts', ()) if t.get('near'))
             for item, sid in items:
                 if sid in moves:
-                    ux, uy, short = moves[sid]
-                    item['x'] += ux * (short + margin)
-                    item['y'] += uy * (short + margin)
+                    ux, uy = moves[sid][index]
+                    item['x'] += ux
+                    item['y'] += uy
         yield candidate, options
 
 
@@ -683,7 +737,11 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
         return {'choice': {**kept['choice'], **(choice or {})}, 'extra': {**kept['extra'], **(extra or {})}}
 
     cur_fig, cur, cur_job, cur_notes = fig, base, None, []
-    if layout_failed or routes:
+    if base['failed'] == ['species_gap']:
+        cur_fig, cur, cur_job, cur_notes = search.improve(
+            _separate_products(fig, base, None), fig, base, None, 'molecular groups moved apart')
+        search.remember(cur_job, cur, cur_notes)
+    if (layout_failed or routes) and not (cur_job and cur['ok']):
         panels = sorted({p for n in result['failed'] for x in result['checks'][n]['findings'] for p in x.panels}
                         | {panel_of[a] for a in routes if a in panel_of})
         options = _repair_options(fig, result)
@@ -758,8 +816,8 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
                     and not _more_signals(base, same[4], near_too=False) and (
                     best is None or check_rules.figure_key(same[4]) <= check_rules.figure_key(best[4])):
                 best = same
-            if best is not None and check_rules.figure_key(best[4]) < check_rules.figure_key(base) \
-                    and not _closer(base, best[4]):
+            if best is not None and check_rules.figure_key(best[4]) < check_rules.figure_key(cur) \
+                    and not _closer(cur, best[4]):
                 kept = best[0]
                 cur_fig, cur, cur_job, cur_notes = best[3], best[4], (best[1], options), [best[2]]
     search.remember(cur_job, cur, cur_notes)
@@ -833,7 +891,7 @@ def first_layout(spec, out, fig, result, draw, draw_args, wrap, stats):
             search.remember(cur_job, cur, cur_notes)
     if cur['failed'] == ['species_gap'] and search.left:
         cur_fig, cur, cur_job, added = search.improve(
-            _separate_products(cur_fig, cur, cur_job), cur_fig, cur, cur_job, 'independent molecules moved apart')
+            _separate_products(cur_fig, cur, cur_job), cur_fig, cur, cur_job, 'molecular groups moved apart')
         cur_notes += added
         search.remember(cur_job, cur, cur_notes)
     return _export_choice(search, fig, result, draw, notes)

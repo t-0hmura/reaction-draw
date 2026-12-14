@@ -3565,9 +3565,8 @@ def det_figure_style(f):
     return out
 
 
-def det_species_gap(f):
-    """Two species of a panel closer than half a bond length of white; the ends of a hydrogen bond are exempt."""
-    limit = RULES['SPECIES_GAP_BONDS'] * f.bond_pt
+def species_ink(f):
+    """Group the visible marks used to measure and plan intermolecular spacing."""
     groups = collections.defaultdict(list)
     group = {ref: _gap_group(a, f.nbrs) for ref, a in f.atoms.items()}
     def add(ref, shape):
@@ -3589,6 +3588,13 @@ def det_species_gap(f):
     for shape in f.scene()['bonds']:
         if shape.owner and shape.owner[0] == 'bond':
             add(shape.owner[1][0], shape)
+    return group, groups
+
+
+def det_species_gap(f):
+    """Two species of a panel closer than half a bond length of white; the ends of a hydrogen bond are exempt."""
+    limit = RULES['SPECIES_GAP_BONDS'] * f.bond_pt
+    group, groups = species_ink(f)
     exempt = {frozenset(h) for h in f.hbonds}
     boxes = {sp: _boxes([shape for _, shape in group]) for sp, group in groups.items()}
     out = []
