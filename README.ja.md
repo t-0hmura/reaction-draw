@@ -55,7 +55,7 @@ AIエージェントに次のように依頼してください。[導入手順](
 
 ## ベンチマークしたモデル
 
-Claude の 2 モデルと GPT の 2 モデル（effort: high）に 反応機構を描く 12 問を出題しました。Sol 6.2 high は全 12 問で合格しました。Sonnet 5.5 high と Haiku 5.5 high はそれぞれ 9 問、Luna 6 high は 7 問で合格しました。1 枚あたりの所要時間の中央値は、Sonnet 5.5 high が約 2.5 分、Haiku 5.5 high が約 5 分、Sol 6.2 high が約 2.5 分、Luna 6 high が約 3.5 分でした。詳細は [docs/benchmark](docs/benchmark/README.ja.md) を参照してください。
+Claude の 2 モデルと GPT の 2 モデル（effort: high）に反応機構を描く 12 問を出題しました。Sol 6.2 high は全 12 問で合格しました。Sonnet 5.5 high は 10 問、Haiku 5.5 high は 7 問、Luna 6 high は 6 問で合格しました。1 枚あたりの所要時間の中央値は、Sonnet 5.5 high が約 2.5 分、Haiku 5.5 high が約 5 分、Sol 6.2 high が約 3 分、Luna 6 high が約 4.5 分でした。詳細は [docs/benchmark](docs/benchmark/README.ja.md) を参照してください。
 ## 限界
 
 複雑な反応機構や論文中で暗黙的に省略されている原子の移動がある場合、出力される図に誤りが含まれる場合があります。説明を詳細にしたり、出力された図を微調整するよう具体的な指示を与えてみてください。
