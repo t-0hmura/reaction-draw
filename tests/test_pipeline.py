@@ -1025,6 +1025,27 @@ class Search(unittest.TestCase):
         panels[0]['texts'][0].pop('near')
         self.assertEqual(list(dr._separate_products(fig, checks, None)), [])
 
+    def test_charge_between_two_hydrogen_bonds(self):
+        a, b, c = 'P.a:1', 'P.b:2', 'P.c:3'
+        xy = {a: (0., 0.), b: (2., 1.), c: (2., -1.)}
+        atoms = {r: dict(x=x, y=y, species=r[:-2], ref=r) for r, (x, y) in xy.items()}
+        panel = dict(id='P', atoms=list(atoms.values()), hbonds=[[a, b], [c, a]])
+        circle = dict(ref=a, kind='circle', center=(.6, 0.), outer_d=.5)
+        fig = SimpleNamespace(resolved={'panels': [panel]}, atoms=atoms, bond_pt=1.,
+                              xy=xy.get, report=dict(charges=[circle]))
+        hits = [dr.check_rules.Finding('near', atoms=[a], hbonds=[pair], value=.4) for pair in panel['hbonds']]
+        result = dict(checks=dict(overlap_charge=dict(findings=hits)))
+        moved, _ = next(dr._separate_products(fig, result, None))
+        anchor, upper, lower = moved['panels'][0]['atoms']
+        self.assertEqual(anchor, atoms[a])
+        self.assertGreater(upper['y'], 1.)
+        self.assertLess(lower['y'], -1.)
+        fixed, _ = next(dr._separate_products(fig, result, None, {'P.b'}))
+        self.assertEqual(fixed['panels'][0]['atoms'][1], atoms[b])
+        self.assertLess(fixed['panels'][0]['atoms'][2]['y'], -1.)
+        panel['hbonds'].append([b, c])
+        self.assertEqual(list(dr._separate_products(fig, result, None)), [])
+
     def test_spacing_moves_hydrogen_bond_partners_and_releases_routes(self):
         a, b, c = 'P.a:1', 'P.b:2', 'P.c:3'
         atoms = {r: dict(x=float(i), y=0., species=r[:-2], ref=r) for i, r in enumerate((a, b, c))}

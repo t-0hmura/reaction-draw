@@ -658,11 +658,11 @@ class _Search:
         if not self.history or self.history[-1][0] is not job:
             self.history.append((job, result, list(notes)))
 
-    def improve(self, jobs, fig, result, job, note):
+    def improve(self, jobs, fig, result, job, note, preference=None):
         """Compare whole-figure alternatives, retaining every protected check."""
         jobs = list(jobs)
         found = self.score(jobs)
-        k = _choose(result, found, jobs)
+        k = _choose(result, found, jobs, preference=preference)
         if k is None:
             return fig, result, job, []
         return found[k][0], found[k][1], jobs[k], [note]
@@ -789,16 +789,29 @@ def _gap_shifts(fig, group, panel_id, dx, dy, short, ink):
     return ranked[:len(GAP_MARGINS)]
 
 
-def _separate_products(fig, result, job):
-    """Move whole hydrogen-bonded groups and their captions by the measured shortfall."""
+def _spacing_pairs(fig, result):
+    """A short gap moves molecules apart. A dotted line near its own charge moves sideways."""
+    checks = result['checks']
+    for hit in checks.get('species_gap', {}).get('findings', ()):
+        if hit.kind == 'species gap':
+            yield hit.atoms[0], hit.atoms[1], hit.value, None
+    for hit in checks.get('overlap_charge', {}).get('findings', ()):
+        if not hit.hbonds or len(hit.atoms) != 1:
+            continue
+        a, = hit.atoms
+        for pair in hit.hbonds:
+            if a in pair:
+                ring = next(c for c in check_rules._circles(fig) if c['ref'] == a)
+                yield a, pair[1] if pair[0] == a else pair[0], hit.value, ring['center']
+
+
+def _separate_products(fig, result, job, fixed=()):
+    """Translate a whole group with its captions, keeping internal hydrogen bonds intact."""
     import layout
     resolved, options = job or (fig.resolved, {})
     moves = {}
     ink = None
-    for finding in result['checks']['species_gap']['findings']:
-        if finding.kind != 'species gap':
-            continue
-        a, b = finding.atoms
+    for a, b, gap, center in _spacing_pairs(fig, result):
         sid = fig.atoms[b]['species']
         if sid == fig.atoms[a]['species']:
             continue
@@ -807,18 +820,24 @@ def _separate_products(fig, result, job):
                 or any(not t.get('near') for t in panel.get('texts', ())):
             continue
         group = {sid}
-        links = [{r.rsplit(':', 1)[0] for r in pair} for pair in panel.get('hbonds', ())]
+        links = [{r.rsplit(':', 1)[0] for r in pair} for pair in panel.get('hbonds', ())
+                 if center is None or set(pair) != {a, b}]
         for _ in links:
             for pair in links:
                 if group & pair:
                     group.update(pair)
-        if fig.atoms[a]['species'] in group:
+        if fig.atoms[a]['species'] in group or not group.isdisjoint(fixed):
             continue
         dx, dy = (v - u for u, v in zip(fig.xy(a), fig.xy(b)))
         length = math.hypot(dx, dy)
         if length:
-            short = layout.SPECIES_GAP - finding.value / fig.bond_pt
-            if panel.get('curved') or panel.get('hbonds'):
+            short = layout.SPECIES_GAP - gap / fig.bond_pt
+            if center is not None:
+                # Slide the far end normal to the dotted line, away from the charge.
+                x, y = fig.xy(a)
+                side = math.copysign(1., dx * (center[1] - y) - dy * (center[0] - x))
+                shifts = [(side * dy / length * m, -side * dx / length * m) for m in GAP_MARGINS]
+            elif panel.get('curved') or panel.get('hbonds'):
                 if ink is None:
                     _, ink = check_rules.species_ink(fig)
                 shifts = _gap_shifts(fig, group, panel['id'], dx, dy, short, ink)
@@ -1110,8 +1129,11 @@ def optimize_layout(spec, search, fig, result, initial_job=None):
             keep(search.improve(jobs, cur_fig, cur, cur_job, reason))
 
     def separate():
-        if cur['failed'] == ['species_gap']:
-            improve(_separate_products(cur_fig, cur, cur_job), 'molecular groups moved apart')
+        if search.left and cur['failed'] and set(cur['failed']) <= {'species_gap', 'overlap_charge'}:
+            fixed = {s['id'] for s in spec.get('species', ()) if s.get('xy') or s.get('offset')}
+            jobs = _separate_products(cur_fig, cur, cur_job, fixed)
+            # The spacing search already ranks shifts by clearance and then distance.
+            keep(search.improve(jobs, cur_fig, cur, cur_job, 'molecular groups moved apart', preference=lambda i: i))
 
     deferred = []
     if layout_failed or routes:
