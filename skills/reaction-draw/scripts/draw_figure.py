@@ -864,8 +864,14 @@ def _separate_products(fig, result, job, fixed=()):
                 or any(not t.get('near') for t in panel.get('texts', ())):
             continue
         group = {sid}
-        links = [{r.rsplit(':', 1)[0] for r in pair} for pair in panel.get('hbonds', ())
-                 if center is None or set(pair) != {a, b}]
+        # A hydrogen bond can span the gap that needs to grow. Keep the
+        # other partners together and check the new dotted span with the figure.
+        across = {fig.atoms[a]['species'], sid}
+        links = []
+        for pair in panel.get('hbonds', ()):
+            link = {r.rsplit(':', 1)[0] for r in pair}
+            if set(pair) != {a, b} and (center is not None or link != across):
+                links.append(link)
         for _ in links:
             for pair in links:
                 if group & pair:

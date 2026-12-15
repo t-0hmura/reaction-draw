@@ -1188,6 +1188,21 @@ class Search(unittest.TestCase):
         fig.atoms[a]['species'] = 'P.c'
         self.assertEqual(list(dr._spacing_pairs(fig, result)), [])
 
+    def test_gap_on_opposite_sides_of_a_hydrogen_bond(self):
+        refs = ('P.a:1', 'P.a:2', 'P.b:3', 'P.b:4')
+        atoms = {r: dict(x=float(i), y=0., species=r[:-2], ref=r) for i, r in enumerate(refs)}
+        panel = dict(id='P', atoms=list(atoms.values()), hbonds=[[refs[1], refs[2]]])
+        fig = SimpleNamespace(resolved={'panels': [panel]}, atoms=atoms, bond_pt=14.4,
+                              xy=lambda ref: (atoms[ref]['x'], 0.))
+        hit = SimpleNamespace(kind='species gap', atoms=(refs[0], refs[3]), value=6.9)
+        result = dict(checks=dict(species_gap=dict(findings=[hit])))
+        with mock.patch.object(dr.check_rules, 'species_ink', return_value=({}, {})), \
+                mock.patch.object(dr, '_gap_shifts', return_value=[(.1, 0.)] * len(dr.GAP_MARGINS)):
+            moved, _ = next(dr._separate_products(fig, result, None))
+        after = moved['panels'][0]
+        self.assertEqual(after['hbonds'], panel['hbonds'])
+        self.assertEqual([a['x'] for a in after['atoms']], [0., 1., 2.1, 3.1])
+
     def test_spacing_moves_hydrogen_bond_partners_and_releases_routes(self):
         a, b, c = 'P.a:1', 'P.b:2', 'P.c:3'
         atoms = {r: dict(x=float(i), y=0., species=r[:-2], ref=r) for i, r in enumerate((a, b, c))}
