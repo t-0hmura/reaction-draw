@@ -1018,7 +1018,7 @@ def load_spec_v2(data, path=None):
             iupac_features.prepare_species(sp, s)
             if 'conformation' in s:
                 import projections
-                projections.prepare(sp, s['conformation'])
+                projections.prepare(sp, s['conformation'], style)
             species.append(sp)
             by_id[sid] = sp
         panels.append({'id': pid, 'index': pi, 'title': title, 'species': keys, 'raw': p})

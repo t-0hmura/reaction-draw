@@ -134,7 +134,7 @@ def _shared_chair(sp, ring):
     return min((candidate(s, l) for s in spans for l in (1., *spans)), key=rank)
 
 
-def prepare(sp, view):
+def prepare(sp, view, style):
     sid = sp['id']
     if not isinstance(view, dict) or set(view) - {'kind', 'atoms', 'up', 'down'}:
         fail('%s.conformation: use kind, atoms and optional up/down substituents' % sid)
@@ -186,6 +186,10 @@ def prepare(sp, view):
                 fail('%s.newman: use explicit H, neutral terminal groups or abbreviations for substituents' % sid)
             if a['symbol'] == 'H' and not a.get('keep_h'):
                 fail('%s.newman: include hydrogen %s in keep_h' % (sid, m))
+    # Leave room for labels before fixing the reference shape. Stretching a
+    # single bond later would change the requested conformation.
+    if sp.get('ts') and kind in RINGS and '1.5' in sp['bond_style'].values():
+        xy = reserve_ink(sp, xy, style, allow_turn=False)
     sp['xy'] = xy
     sp['projection'] = {'kind': kind, 'points': {'%s:%s' % (sid, m): p for m, p in xy.items()}}
 
@@ -210,12 +214,12 @@ def place(sp, pos):
     return {**pos, **target}
 
 
-def reserve_ink(sp, pos, style):
+def reserve_ink(sp, pos, style, *, allow_turn=True):
     """A common scale for a clipped TS view keeps all bond angles and relative depths."""
     from rules import NUMBERED
     atoms = {a['map']: a for a in sp['graph']['atoms']}
     named = {m for m, a in atoms.items() if m in sp['show'] or m in sp['label'] or a['symbol'] != 'C'}
-    marked = [pair for pair, st in sp['bond_style'].items() if st == '1.5']
+    marked = [pair for pair, st in sp['bond_style'].items() if st == '1.5' and pos.keys() >= set(pair)]
     ratio = 1.
     # Reserve space for the two symbol halves, margins, and a 0.4-bond
     # solid stroke. A clipped inner stroke also needs a clear ring corner.
@@ -248,7 +252,7 @@ def reserve_ink(sp, pos, style):
         c, s = math.cos(angle), math.sin(angle)
         return min((math.hypot(x + .5*c - u, y + .5*s - v)
                     for m in labels for x, y in [pos[m]] for j, (u, v) in pos.items() if m != j), default=2.)
-    if labels and room(0) < .65:
+    if allow_turn and labels and room(0) < .65:
         from svg_geometry import transform
         angle = max(range(0, 360, 30), key=lambda d: room(math.radians(d)))
         pos = transform(pos, angle)

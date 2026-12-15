@@ -305,6 +305,28 @@ class Inputs(unittest.TestCase):
             self.assertIn('CDXML', next(projections.check(view, reload)))
         self.assertEqual(len({repr(s) for s in shapes}), 3)
 
+    def test_label_clearance_preserves_ring_proportions(self):
+        import math
+        raw = json.loads((Path(__file__).parent / 'layout' / 'cmts_2.json').read_text(encoding='utf-8'))
+        species = raw['panels'][1]['species'][0]
+
+        def points(show):
+            sp = load([dict(id='T', species=[dict(species, show=show)])])['species'][0]
+            self.assertEqual(list(sp['xy'].values()), list(sp['projection']['points'].values()))
+            return sp['xy']
+
+        def delta(xy, m):
+            return tuple(xy[m][i] - xy[7][i] for i in (0, 1))
+
+        for kind in ('chair', 'boat'):
+            species['conformation']['kind'] = kind
+            original, enlarged = points([]), points([7, 9])
+            ratio = math.dist(enlarged[7], enlarged[9]) / math.dist(original[7], original[9])
+            self.assertGreater(ratio, 1)
+            for m in original:
+                for x, y in zip(delta(original, m), delta(enlarged, m)):
+                    self.assertAlmostEqual(x * ratio, y)
+
     def test_bridged_chair(self):
         import math
         from svg_geometry import crosses
