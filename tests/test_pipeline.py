@@ -837,6 +837,26 @@ class Inputs(unittest.TestCase):
             return [(a['ref'], a['label'], a['number']) for a in r['panels'][0]['atoms']]
         self.assertEqual(labels(result), labels(ref))
 
+    def test_facing_single_point_anchors(self):
+        target = ['r:1', 's:3']
+        arrows = [{'from': src, 'to': target, 'electrons': 1} for src in target]
+        species = [dict(id='r', smiles='[CH2:1][CH3:2]', radicals={'1': 1}, xy={'1': [0, 0]}),
+                   dict(id='s', smiles='[CH2:3][CH3:4]', radicals={'3': 1}, xy={'3': [4, 0]}),
+                   dict(id='t', smiles='[CH3:5][CH3:6]', xy={'5': [2, 2.5]})]
+        lay = layout.Layout(specutil.prepare(load([dict(id='P', species=species, arrows=arrows)])))
+        lay.xy = {'P.r': {1: (0, 0), 2: (1, 0)}, 'P.s': {3: (4, 0), 4: (3, 0)},
+                  'P.t': {5: (2, 2.5), 6: (2, 1.5)}}
+        old = copy.deepcopy(lay.xy)
+        lay.clear_anchored_gaps()
+        self.assertFalse(lay.pair_misread('P.r', lay.xy['P.r']))
+        for sid, xy in lay.xy.items():
+            self.assertEqual(xy[next(iter(xy))], old[sid][next(iter(xy))])
+            self.assertAlmostEqual(layout.dist(*xy.values()), 1)
+        lay.xy = copy.deepcopy(old)
+        lay.sp['P.r']['xy'][2] = (1, 0)
+        lay.clear_anchored_gaps()
+        self.assertEqual(lay.xy['P.r'], old['P.r'])
+
     def test_room_for_two_fishhooks(self):
         radical = dict(id='r', smiles='[CH3:1][C:2]([CH3:3])[C:4]#[N:5]', radicals={'2': 1}, show=[1, 3])
         alkene = dict(id='s', smiles='[CH2:6]=[CH:7][CH3:8]', show=[6])

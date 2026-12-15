@@ -1907,6 +1907,7 @@ class Layout(object):
             self.panel_est = est
         self.snap_substituents()
         self.face_partners()
+        self.clear_anchored_gaps()
         self.project_views()
         # The full-size number following an element (O3) cannot sit between
         # two bonds opening to the right in a cyclic transition state.
@@ -1980,6 +1981,42 @@ class Layout(object):
                 turn = (math.degrees(theta) % 180) - 90
                 local = {k: (x-center[0], y-center[1]) for k, (x, y) in xy.items()}
                 self.xy[sid] = {k: (x+center[0], y+center[1]) for k, (x, y) in transform(local, turn).items()}
+
+    def clear_anchored_gaps(self):
+        """A single specified point fixes position but leaves orientation free."""
+        from settle import _turn
+
+        for panel in self.panels:
+            pid = panel['id']
+            for a, m, b, n in self.open_gaps(pid):
+                if not self.pair_misread(a, self.xy[a]):
+                    continue
+                ends = {a: m, b: n}
+                p, q = self.xy[a][m], self.xy[b][n]
+                mid = ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
+                radius = dist(p, q) / 2
+                for sid, xy in self.xy.items():
+                    sp = self.sp[sid]
+                    if sp['panel'] != pid or len(sp['xy']) != 1 or any(
+                            sp.get(k) for k in ('rotate', 'flip', 'ts', 'projection', 'geometry')):
+                        continue
+                    root = next(iter(sp['xy']))
+                    if sid in ends and root != ends[sid]:
+                        continue
+                    pivot = xy[root]
+                    if sid in ends:
+                        dirs = self.open_dirs(sid, (root, None), xy)
+                        if not dirs:
+                            continue
+                        target = ang(mid[0] - pivot[0], mid[1] - pivot[1])
+                        turn = min(range(0, 360, 30), key=lambda t: min(adiff(d - t, target) for d in dirs))
+                    else:
+                        turn = 180
+                    if turn:
+                        candidate = _turn(xy, pivot, turn)
+                        nearest = min(dist(mid, v) for v in xy.values())
+                        if nearest < radius and min(dist(mid, v) for v in candidate.values()) > nearest:
+                            self.xy[sid] = candidate
 
     def face_partners(self):
         """An explicit H at an end of a curved arrow whose other end is on another molecule (an H a base takes) and
