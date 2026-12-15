@@ -13,10 +13,10 @@ In `skills/reaction-draw/scripts/`:
 | File | Role |
 |---|---|
 | `draw_figure.py` | End-to-end pipeline: input → layout → Octet Draw → save, reload, export → checks → previews, `.state.json` |
-| `specutil.py` | Input parsing, color definitions, and `resolve()` (produces the resolved figure) |
+| `specutil.py`, `spec_data.py` | Input parsing, color definitions and assembly of the resolved figure |
 | `spec_validation.py` | Input validation; compares expected stereochemistry against map-free SMILES labels before layout |
-| `layout.py` | Automatic 2D layout of an input file (uses RDKit for stereochemistry and rings) |
-| `layout_repair.py` | Bounded layout alternatives, attempted only after a failed check |
+| `layout.py`, `molecule_layout.py`, `projections.py` | Molecular coordinates, projections and panel layout |
+| `layout_repair.py` | Placement adjustments during initial layout and after failed checks |
 | `settle.py` | Final molecule placement in each panel (chosen by a single score) and alternative layouts for candidate scoring |
 | `check_rules.py` | Runs applicable checks from 60 declared detectors |
 | `svg_geometry.py` | SVG path parsing, glyph bounding boxes, and distance calculations for `check_rules.py` |
@@ -36,7 +36,7 @@ python draw_figure.py A.json B.json C.json --out DIR --versions   # only on requ
 | Stage | Writes into `DIR` |
 |---|---|
 | resolve | `.state.json` → `resolved`: fully positioned layout ([`resolved/1`](#the-resolved-figure-resolved1)) |
-| draw | `figure.cdxml` (for ChemDraw), `figure.svg`, `figure.png` (600 dpi at true size, on white), `figure_small.png` (150 dpi); `.state.json` → `report` (drawing measurements), `reload` (reloaded Octet and CDXML data) |
+| draw | `figure.cdxml` (for ChemDraw), `figure.svg`, `figure.png` (600 dpi at the SVG print size, on white), `figure_small.png` (150 dpi); `.state.json` → `report` (drawing measurements), `reload` (reloaded Octet and CDXML data) |
 | check | `.state.json` → `checks`, `summary` (a list of lines): check results, the initial verdict (`checks.initial_drawing`), the selected layout’s score (`checks.first_drawing`) and the full export checks (`checks.result`), backend problems, layout notes, stage timings, true dimensions, and whether the figure fits a single (3.25 in) or double (7 in) ACS column |
 
 The command holds the output lock during [layout selection and verification](#layout-selection-and-verification). It stages the four figure files and their state together, removes the previous set and moves the new files into place, state last. An interruption can leave a partial set. The next run finishes the replacement before drawing. If a run stops before it can produce a figure, the command reports the error and leaves any previous drawing in place.
@@ -80,7 +80,7 @@ Exit codes: `0` when rendering succeeds (any layout/drawing failures are printed
 2. In subsequent panels, only reacting atoms and their terminal groups are repositioned; rearranged molecules are laid out anew and aligned over their unchanged atoms. So is a molecule with a hydrogen bond inside it (a residue's backbone N–H to the oxyanion it holds): its H faces the acceptor across the ring they close, a four-bond atom of that ring keeps its two ring bonds side by side (its other two bonds point out of the ring), and the branches between them turn until the dotted line has its span and crosses no bond.
 3. The first species in a panel is the anchor, and any species sharing an `id` with another panel copies its position. A departed leaving group starts at its former atomic coordinates and shifts outward along the broken bond until clear; when the place it reaches is more than one bond length beyond the contact distance from an atom it bonds to in the new panel, by a forming bond whose arrows point at the middle of the gap between the two atoms, it is seated next to that atom instead. A species linked to an already-placed species by a curved arrow, forming bond, or hydrogen bond is oriented to face it; all other species follow `near` or are placed to the right.
 4. Finally, in each panel with two or more molecules, `settle.py` adjusts molecule positions to minimize a single score using translations, seats fitted to hydrogen bonds, and flips of hydrogen-bonded terminal groups around their single bond (or around a double bond to an end whose two other atoms are alike, as in =NH2+, where the flip only swaps them). When the search stops while a dotted line is still predicted to cross or touch, each group holding an end of that line is flipped and the molecules hydrogen-bonded to the group are re-seated one after another (or, when no flip helps, each molecule holding an end of that line is put on each of its seats), and the search runs again from there; this is kept only when the score drops (at most twice per panel). The score accounts for dotted-line crossings, contacts, and spans, clearance between molecules, distance between reacting atoms, and label collisions. Initial positions are only a starting point, and moves are not penalized for distance.
-5. Panels are arranged in rows with reaction arrows between them and titles aligned at a uniform height beneath each row.
+5. [Row layout](../skills/reaction-draw/scripts/README.md#reaction-arrows) determines panel positions, reaction arrows and a common baseline for titles in each row.
 
 ## What happens
 
@@ -93,7 +93,7 @@ Exit codes: `0` when rendering succeeds (any layout/drawing failures are printed
 Before drawing, the program measures glyphs and compares the polygons of bonds, labels and arrows. Layout candidates stay in memory. Only the selected layout is rendered to SVG, CDXML and PNG. The drawing can change position and orientation, but a move must preserve the specified stereochemistry.
 
 1. The search compares alternative panel layouts, adds space between close molecules and checks the combined layout. It ranks candidates by failed checks, findings, route warnings and the number of arrow clearance warnings. The current layout wins a tie.
-2. Further candidates can move branches, molecules, labels, numbers and charges. It rejects moves that introduce stereochemistry findings.
+2. The search can move branches, molecules, labels, numbers and charges. It rejects moves that introduce stereochemistry findings.
 3. A short hook can lengthen its bond to 1.05, 1.10, 1.15 or 1.20 standard lengths. A separate request for room around a crowded bond can reach 1.40. The longest applicable request for each open-chain bond determines its target length.
 4. The search scores up to 30 distinct alternatives and up to 10 more for spacing when all placement checks pass. `checks.layout_plan` records the starting geometry and the number of evaluations, including the starting layout.
 5. The program checks the first export and reads back the CDXML. A failed check can trigger another search. Regression tests require every drawing to pass on its first export (`checks.exports` = 1) without any further search (`checks.retry_counts`).
@@ -150,7 +150,7 @@ node build.mjs --octet Octet-Draw --out dist/octet-adapter.html --record dist/oc
 
 ## Regression test
 
-Run `python tests/run_regression.py --layout --out DIR` to draw the templates, standard inputs and layout cases, as GitHub Actions does on Linux and Windows. With `--baseline PREVIOUS_DIR`, the test also fails on missing cases, newly failed checks at any recorded stage, new final layout warnings for any figure, or a total time above 110% of the baseline. Earlier runs without initial results show those results as unknown. The time comparison uses the same figures in both runs.
+Run `python tests/run_regression.py --layout --out DIR` to draw the templates, standard inputs and layout cases, as GitHub Actions does on Linux and Windows. With `--baseline PREVIOUS_DIR`, the test also fails on missing cases, newly failed checks at any recorded stage, new layout signals in `checks.result.signals` for any figure, or a total time above 110% of the baseline. Earlier runs without initial results show those results as unknown. The time comparison uses the same figures in both runs.
 
 ## Limits
 

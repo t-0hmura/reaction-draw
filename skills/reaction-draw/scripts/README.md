@@ -2,7 +2,7 @@
 
 A single command converts a JSON input file into a validated figure drawn with [Octet Draw](https://github.com/SamChemMan/Octet-Draw)'s rendering code, producing `.cdxml` (for ChemDraw), SVG, PNG, and a check summary. See [`../SKILL.md`](../SKILL.md) for the full workflow.
 
-For installation or missing dependencies, follow [Environment setup](#environment-setup). Use the verified interpreter wherever a command below says `python`.
+For installation or missing dependencies, follow [Environment setup](#environment-setup). Run the commands from the skill folder using the verified Python interpreter.
 
 ## Input format
 
@@ -123,15 +123,15 @@ Omit these species keys so the layout engine places every species automatically.
 
 Order of precedence: coordinates inherited from an earlier panel override `rotate` and `flip`; `offset` shifts the species next; and `xy` sets individual atoms last.
 
-When the user asks to move a hydrogen-bond line that crosses a label or bond, run `python fix_hbonds.py INPUT --out NEW_DIR` once; this saves an adjusted `input.hbonds.json` beside the input file. If the line still overlaps, move the smaller fragment (usually the residue) with `offset` or `rotate`, keeping the substrate in place and the contact short.
+When the user asks to move a hydrogen-bond line that crosses a label or bond, run `python scripts/fix_hbonds.py INPUT --out NEW_DIR` once; this saves an adjusted `input.hbonds.json` beside the input file. If the line still overlaps, move the smaller fragment (usually the residue) with `offset` or `rotate`, keeping the substrate in place and the contact short.
 
 ## draw_figure.py
 
 Run `python scripts/draw_figure.py --check-input input.json` before drawing. It checks the chemistry and display choices without starting the layout engine or browser. Resolve errors and compare each `INPUT WARNING` with the source. Intentional omissions and explicit carbon symbols are allowed. A normal drawing runs the same checks.
 
 ```bash
-python draw_figure.py INPUT.json --out DIR
-python draw_figure.py A.json B.json C.json --out DIR --versions
+python scripts/draw_figure.py INPUT.json --out DIR
+python scripts/draw_figure.py A.json B.json C.json --out DIR --versions
 ```
 
 Use `--versions` only when the user asks to fix the failed checks (SKILL.md step 3) or for several versions. It draws each input file at the same time in `DIR/<file name>` (`DIR/A`, `DIR/B`, `DIR/C`), and its `FIX` lines also carry the layout edits that a single drawing leaves out. The last line, `BEST: …`, names a passing version with the fewest `WARNING` lines, or else the one with the fewest `FIX` lines; the exit status is that version's.
@@ -149,7 +149,7 @@ Use `--versions` only when the user asks to fix the failed checks (SKILL.md step
 
 ## Environment setup
 
-Run these steps from the installed skill folder containing `SKILL.md`. The [installation guide](https://github.com/t-0hmura/reaction-draw/blob/main/docs/install.md#requirements) includes commands for each operating system.
+The [installation guide](https://github.com/t-0hmura/reaction-draw/blob/main/docs/install.md#requirements) includes commands for each operating system.
 
 1. Reuse the dedicated environment in `~/.venvs/reaction-draw`. If absent, create it with `python3.12 -m venv "$HOME/.venvs/reaction-draw"` on macOS or Linux, or `py -3.12 -m venv "$HOME\.venvs\reaction-draw"` in PowerShell. Use Python 3.9 or later.
 2. In every session, use the environment's `bin/python` or `Scripts\python.exe` for each `python` command. Run `python scripts/draw_figure.py --check-env`. Install missing packages with `python -m pip install rdkit playwright`. If neither Chrome nor Chromium is available, run `python -m playwright install chromium`. For font width errors, install Arial or Liberation Sans on the browser host.

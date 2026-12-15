@@ -8,8 +8,8 @@ IUPAC rules ([decided by the agent](../skills/reaction-draw/references/iupac-rul
 - Before writing the input file, list the reaction steps (including catalyst or cofactor regeneration), residues, and curved arrows.
 - Start from a template, keep its atom maps, and record the source figure and page.
 - Use the bundled scripts; do not write your own parser, checker, or renderer.
-- Let the scripts generate the initial layout; fix issues in the input file, never in the rendered drawing.
-- The scripts fix the layout automatically. The agent fixes input errors and chemistry errors. It revises the layout only on request or once for the panel named in a final `NEXT: LAYOUT FIX`. A figure that fails the checks is handed over with its findings, which the user can point out or fix in the CDXML file.
+- Let the scripts handle layout. Correct chemistry errors in the input file. Never edit the rendered drawing directly.
+- The agent changes the layout only on request or once for the panel named in a final `NEXT: LAYOUT FIX`. If any checks still fail, report the findings with the figure.
 
 ## Size and layout
 
@@ -20,8 +20,8 @@ IUPAC rules ([decided by the agent](../skills/reaction-draw/references/iupac-rul
 - Resolve overlaps by moving atoms or labels, never by hiding them or covering them with white boxes.
 - Keep each molecule's position and orientation consistent across panels; place an incoming group on the side it approaches from.
 - Maintain at least half a bond length (7.2 pt) of white space between molecules.
-- Keep at least 5 pt between the letters of two atoms that are not bonded (nor both bonded to the same atom), between an atom's letters and a bond that ends neither at that atom nor at an atom bonded to it, and between a charge circle and another atom's letters or bonds.
-- Arrange the figure from left to right, wrapping into rows; align the panels and make all reaction arrows within a row the same length.
+- At native size, leave at least 5 pt between labels on nonbonded atoms, between labels and bonds, and around charge circles. See the [spacing rules](checks.md#names-and-labels) for exceptions.
+- Arrange panels from left to right in one row when possible. At a line break, put the arrow at the end of the upper row. Align panels and use equal arrow lengths within each row.
 
 ## Symbols, charges, and labels
 

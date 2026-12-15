@@ -13,7 +13,7 @@ The skill is built on the IUPAC rules for drawing reaction mechanisms and on the
 
 ## Examples
 
-It can handle organic reactions, enzyme mechanisms with residue labels, metal complexes, radicals and transition states. It can also handle polymers (by [@dribrahimsalama](https://github.com/dribrahimsalama)). Prompts like these give figures like the ones below.
+The skill supports organic reactions, enzyme mechanisms with residue labels, metal complexes, radicals, transition states and polymers (by [@dribrahimsalama](https://github.com/dribrahimsalama)).
 
 > From the PDF of the paper (doi:10.1002/anie.202111217), draw the methyl-transfer mechanism of BezA: SAM methylates C6 of GPP to give the C7 cation, then Glu170 removes the C6 proton.
 
@@ -41,7 +41,7 @@ Ask the agent, for example:
 
 > Draw the reaction mechanism proposed in this paper as a curved-arrow figure with the reaction-draw skill.
 
-The agent draws the figure with the bundled scripts, then checks it. The output is usually `[figure].cdxml`, `[figure].svg` and `[figure].png`.
+The agent uses the bundled scripts to draw and check the figure, then returns it in CDXML, SVG and PNG formats.
 
 To adjust a figure further, describe what to change in words or on the image, as in the example below, and ask for the fix. The agent edits the input file and redraws the figure.
 
@@ -56,6 +56,7 @@ The agent (Claude Sonnet 5.5) redrew the figure from this image and the prompt a
 ## Benchmarked models
 
 Four models (two Claude and two GPT) were benchmarked on 12 reaction-mechanism problems at high effort. Sol 6.2 high (~3 min/figure) passed all 12 problems. Sonnet 5.5 high (~2.5 min/figure) passed 10 problems, Haiku 5.5 high (~5 min/figure) passed 7, and Luna 6 high (~4.5 min/figure) passed 6. See [docs/benchmark](docs/benchmark/README.md) for details.
+
 ## Limitations
 
 The figure may be wrong for complex mechanisms or when the paper leaves some atom movements implicit. In that case, describe the mechanism in more detail, or give specific instructions to correct the figure.
