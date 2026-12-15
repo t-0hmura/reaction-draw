@@ -1287,6 +1287,36 @@ def _bend_jobs(fig, result, job):
             yield resolved, dict(options, fixedCurved={**fixed, aid: adjusted})
 
 
+def _terminal_layout(spec, search, fig, start):
+    """Release only distorted end groups. Keep the original on any remaining failure."""
+    import layout_repair
+    displaced = list(layout_repair.displaced_terminals(spec, fig))
+    if not displaced:
+        return
+    trial = copy.deepcopy(spec)
+    for sid in displaced:
+        trial['species_by_id'][sid]['xy'] = {}
+    try:
+        job = specutil.resolve(trial), {}
+    except (ValueError, specutil.SpecError):
+        return
+    candidate, checked, error = search.score([job])[0]
+    if error:
+        return
+    reasons = []
+    if not checked['ok']:
+        # Reuse the same search and budget. An incomplete trial must never
+        # replace the original placement or enter the export fallback list.
+        optimize_layout(trial, search, candidate, checked)
+        if not search.history:
+            return
+        job, checked, reasons = search.history[-1]
+        search.history.clear()
+    if checked['ok'] and check_rules.protected_kept(start, checked):
+        search.remember(job, checked, ['automatic layout of distorted terminal groups: ' + ', '.join(displaced)] + reasons)
+        return True
+
+
 def _plan_layout(spec, resolved, out, args, wrap, plan):
     """Solve on type metrics and path coordinates. No output figure exists here."""
     import octet_draw
@@ -1302,7 +1332,9 @@ def _plan_layout(spec, resolved, out, args, wrap, plan):
     timing['checks'] = time.monotonic() - t
     search = _Search(out, fig, args, plan, wrap)
     search.cache[search.key(seed)] = fig, start, None
-    search, notes = optimize_layout(spec, search, fig, start)
+    notes = []
+    if not (start['failed'] and _terminal_layout(spec, search, fig, start)):
+        search, notes = optimize_layout(spec, search, fig, start)
     job, current, reasons = search.history[-1] if search.history else ((resolved, {}), start, [])
     if search.left and current['ok'] and _near_count(current) and not any(
             s[0] == 'route' for s in current.get('signals') or ()):

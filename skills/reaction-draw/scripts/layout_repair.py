@@ -387,6 +387,30 @@ def _hand_shape_kept(lay, sid, xy, original):
         and lay.ez_kept(sid, xy, original[sid])
 
 
+def displaced_terminals(spec, fig):
+    """Partial coordinates whose shape was already lost during initial layout.
+
+    Only consider a single unconfigured end group: one centre, terminal
+    neighbours and a single link to the rest. Exclude rings and projections.
+    """
+    for sp in spec.get('species', ()):
+        hand = sp['xy']
+        if len(hand) < 3 or len(hand) >= len(sp['map_to_index']) or any(
+                sp.get(k) for k in ('geometry', 'ts', 'projection', 'conformation', 'polymer', 'bond_style')):
+            continue
+        indices = {sp['map_to_index'][m] for m in hand}
+        if any(sp['graph']['atoms'][i].get('chiral') for i in indices):
+            continue
+        edges = [{e['a'], e['b']} for e in sp['graph']['bonds'] if e['a'] in indices or e['b'] in indices]
+        if (len(edges) != len(indices) or not (set.intersection(*edges) & indices)
+                or len(set.union(*edges) - indices) != 1):
+            continue
+        placed = {m: fig.xy('%s:%s' % (sp['id'], m)) for m in hand}
+        requested = {m: (x * fig.bond_pt, y * fig.bond_pt) for m, (x, y) in hand.items()}
+        if _fit(requested, placed)[1] > HAND_LIMIT * fig.bond_pt:
+            yield sp['id']
+
+
 def _turn(xy, root, side, deg, mirror=False, axis=0.0):
     p = xy[root]
     out = dict(xy)

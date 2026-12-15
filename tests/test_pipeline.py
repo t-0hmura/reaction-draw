@@ -1023,6 +1023,27 @@ class Search(unittest.TestCase):
                                 and o['stretchAt']['refs'] == refs for v, o in jobs))
             self.assertNotIn('native_align', panels[p]['atoms'][1])
 
+    def test_displaced_terminal_coordinates(self):
+        import layout_repair as repair
+        coords = {'2': [0, 0], '3': [1, 0], '4': [0, 1]}
+        sp = dict(id='m', smiles='[OH:1][P:2](=[O:3])([O-:4])[O-:5]', xy={**coords, '5': [-1, 0]})
+        spec = load([dict(id='P', species=[sp])])
+        placed = {2: (0, 0), 3: (0, 1), 4: (-1, 0), 5: (0, -1)}
+        fig = SimpleNamespace(bond_pt=1., xy=lambda ref: placed[int(ref.split(':')[1])])
+        def candidates():
+            return list(repair.displaced_terminals(spec, fig))
+        self.assertEqual(candidates(), [])  # a rigid turn preserves the shape
+        placed[3] = (1, 0)
+        self.assertEqual(candidates(), ['P.m'])
+        spec['species'][0]['ts'] = True
+        self.assertEqual(candidates(), [])
+        spec['species'][0]['ts'] = False
+        spec['species'][0]['xy'].pop(5)
+        self.assertEqual(candidates(), [])  # two links to the rest
+        spec['species'][0]['xy'][5] = (-1, 0)
+        spec['species'][0]['xy'][1] = (0, -1)
+        self.assertEqual(candidates(), [])  # fully specified
+
     def test_opposing_transfers_use_both_acceptors(self):
         def arc(name, donor, acceptor):
             return {'id': name, 'from': dict(kind='atom', refs=[donor]),
