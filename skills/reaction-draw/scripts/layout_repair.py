@@ -387,6 +387,22 @@ def _hand_shape_kept(lay, sid, xy, original):
         and lay.ez_kept(sid, xy, original[sid])
 
 
+def blocked_contacts(spec, result):
+    """A second hydrogen bond to the same atom crosses the folded molecule."""
+    for hit in result['checks'].get('bond_crossing', {}).get('findings', ()):
+        if hit.kind != 'hbond crosses' or len(hit.hbonds) != 1:
+            continue
+        a, b = hit.hbonds[0]
+        for ref, partner in ((a, b), (b, a)):
+            sid, m = ref.rsplit(':', 1)
+            sp = spec.get('species_by_id', {}).get(sid)
+            if not sp or partner.startswith(sid + ':') or sp['xy'] or sp.get('ts'):
+                continue
+            if all(r.startswith(sid + ':') for r in hit.atoms[2:]) and any(
+                    int(m) in pair for pair in sp.get('intra_hbonds', ())):
+                yield sid
+
+
 def displaced_terminals(spec, fig):
     """Partial coordinates whose shape was already lost during initial layout.
 

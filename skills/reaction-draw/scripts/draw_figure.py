@@ -1296,15 +1296,18 @@ def _bend_jobs(fig, result, job):
             yield resolved, dict(options, fixedCurved={**fixed, aid: adjusted})
 
 
-def _terminal_layout(spec, search, fig, start):
-    """Release only distorted end groups. Keep the original on any remaining failure."""
+def _alternate_shape(spec, search, fig, start):
+    """Try a different initial shape only for a distorted end group or a blocked contact."""
     import layout_repair
     displaced = list(layout_repair.displaced_terminals(spec, fig))
-    if not displaced:
+    blocked = sorted(set(layout_repair.blocked_contacts(spec, start)))
+    if not (displaced or blocked):
         return
     trial = copy.deepcopy(spec)
     for sid in displaced:
         trial['species_by_id'][sid]['xy'] = {}
+    for sid in blocked:
+        trial['species_by_id'][sid]['open_contacts'] = True
     try:
         job = specutil.resolve(trial), {}
     except (ValueError, specutil.SpecError):
@@ -1322,7 +1325,7 @@ def _terminal_layout(spec, search, fig, start):
         job, checked, reasons = search.history[-1]
         search.history.clear()
     if checked['ok'] and check_rules.protected_kept(start, checked):
-        search.remember(job, checked, ['automatic layout of distorted terminal groups: ' + ', '.join(displaced)] + reasons)
+        search.remember(job, checked, ['alternate initial shape: ' + ', '.join(displaced + blocked)] + reasons)
         return True
 
 
@@ -1342,7 +1345,7 @@ def _plan_layout(spec, resolved, out, args, wrap, plan):
     search = _Search(out, fig, args, plan, wrap)
     search.cache[search.key(seed)] = fig, start, None
     notes = []
-    if not (start['failed'] and _terminal_layout(spec, search, fig, start)):
+    if not (start['failed'] and _alternate_shape(spec, search, fig, start)):
         search, notes = optimize_layout(spec, search, fig, start)
     job, current, reasons = search.history[-1] if search.history else ((resolved, {}), start, [])
     if search.left and current['ok'] and _near_count(current) and not any(

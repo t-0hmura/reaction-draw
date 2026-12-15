@@ -710,6 +710,10 @@ def _sign_seats(mol, pos):
 def depict(sp, force_rdkit=False, chain=False):
     """Shape of one species in its own frame: {map: (x, y)} (bond length 1.0, y down) and the main chain (maps).  chain:
     an open chain drawn as a zigzag even with a hydrogen bond inside it (Layout.fit_intra_hbonds)."""
+    if sp.get('open_contacts'):
+        # Omit only the temporary ring closure used to seed coordinates.
+        # Layout.fit_intra_hbonds still fits all requested contacts.
+        sp = dict(sp, intra_hbonds=[])
     mol = Mol(sp)
     if mol.n == 1:
         return {mol.map[0]: (0.0, 0.0)}, [mol.map[0]]

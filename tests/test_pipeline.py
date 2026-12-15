@@ -1071,6 +1071,20 @@ class Search(unittest.TestCase):
                                 and o['stretchAt']['refs'] == refs for v, o in jobs))
             self.assertNotIn('native_align', panels[p]['atoms'][1])
 
+    def test_blocked_shared_hydrogen_bond(self):
+        import layout_repair as repair
+        from rules import Finding
+        pair = ('P.a:1', 'P.b:2')
+        hit = Finding('crossing', kind='hbond crosses', hbonds=(pair,), atoms=(*pair, 'P.b:3', 'P.b:4'))
+        result = dict(checks=dict(bond_crossing=dict(findings=[hit])))
+        sp = dict(xy={}, intra_hbonds=[(5, 2)])
+        spec = dict(species_by_id={'P.b': sp})
+        self.assertEqual(list(repair.blocked_contacts(spec, result)), ['P.b'])
+        sp['xy'] = {2: (0, 0)}
+        self.assertEqual(list(repair.blocked_contacts(spec, result)), [])
+        sp.update(xy={}, intra_hbonds=[(5, 6)])
+        self.assertEqual(list(repair.blocked_contacts(spec, result)), [])
+
     def test_displaced_terminal_coordinates(self):
         import layout_repair as repair
         coords = {'2': [0, 0], '3': [1, 0], '4': [0, 1]}
