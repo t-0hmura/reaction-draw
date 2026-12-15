@@ -1071,6 +1071,14 @@ class Search(unittest.TestCase):
                                 and o['stretchAt']['refs'] == refs for v, o in jobs))
             self.assertNotIn('native_align', panels[p]['atoms'][1])
 
+    def test_imine_geometry_for_blocked_hydrogen_bonds(self):
+        from molecule_layout import Mol
+        for mark in ('', '/', '\\'):
+            smiles = '[CH3:1]' + ('/' if mark else '') + '[CH:2]=[N:3]' + mark + '[H:4]'
+            sp = load([dict(id='R', species=[dict(id='s', smiles=smiles)])])['species'][0]
+            mol = Mol(sp)
+            self.assertEqual(settle._free_imine(mol, mol.idx[3], mol.idx[2]), not mark)
+
     def test_blocked_shared_hydrogen_bond(self):
         import layout_repair as repair
         from rules import Finding

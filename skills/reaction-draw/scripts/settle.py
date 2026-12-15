@@ -826,9 +826,10 @@ def _hb_links(lay, pid, sid):
             for a, b in lay.panels[lay.pidx[pid]]['hbonds'] if sid in (a['sid'], b['sid']) and a['sid'] != b['sid']]
 
 
-def _flip_groups(lay, sid):
+def _flip_groups(lay, sid, *, blocked=False):
     """Terminal groups of molecule sid that hold a hydrogen bond to another molecule and may turn over their single
-    bond (a carboxylate's two O atoms change places), or over a double bond when only two alike atoms swap (_twins):
+    bond (a carboxylate's two O atoms change places), or over a double bond when only two alike atoms swap.
+    A blocked contact can also use either side of an imine with unspecified geometry.
     [(root map, parent map, maps of the group)].  Rings,
     stereocenters, hand coordinates and molecules the input turns or mirrors stay."""
     sp, mol = lay.sp[sid], lay.mol[sid]
@@ -841,7 +842,8 @@ def _flip_groups(lay, sid):
         for x in [i] + list(mol.adj[i]):
             for y in mol.adj[x]:
                 if (x, y) in seen or frozenset((x, y)) in mol.ring_bonds or mol.order.get(frozenset((x, y))) != 1 and not (
-                        mol.order.get(frozenset((x, y))) == 2 and _twins(mol, x, y)):
+                        mol.order.get(frozenset((x, y))) == 2 and
+                        (_twins(mol, x, y) or blocked and _free_imine(mol, x, y))):
                     continue
                 side = set(mol.subtree(x, y))
                 if y in side or i not in side or len([k for k in side if not mol.is_h[k]]) > 6:
@@ -851,6 +853,14 @@ def _flip_groups(lay, sid):
                 seen.add((x, y))
                 out.append((mol.map[x], mol.map[y], [mol.map[k] for k in side]))
     return out
+
+
+def _free_imine(mol, x, y):
+    """An explicit terminal =N-H whose double bond has no assigned E/Z."""
+    rest = [k for k in mol.adj[x] if k != y]
+    return (mol.atoms[x]['symbol'] == 'N' and mol.atoms[y]['symbol'] == 'C'
+            and len(rest) == 1 and mol.is_h[rest[0]]
+            and not any({a, b} == {x, y} for a, _, b, _, _ in layout.ez_specified(mol)))
 
 
 def _twins(mol, x, y):
@@ -1142,7 +1152,7 @@ def _kick(lay, pid, sids, panel, seats_now, score):
     for sid in sids:
         if lay.sp[sid]['xy'] and sid != sids[0]:
             continue
-        for group in _flip_groups(lay, sid):
+        for group in _flip_groups(lay, sid, blocked=True):
             if not any((sid, m) in ends for m in group[2]):
                 continue
             place = _group_turned(here[sid], group)
