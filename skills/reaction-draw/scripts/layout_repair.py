@@ -1868,11 +1868,12 @@ def untangle_letters(lay):
                 if after < before - 1e-9 and _species_part(lay, sid)[0] <= geometry + 1e-9 \
                         and _name_runs(lay, sid) <= runs + 1e-9 \
                         and (not spans or set(hbond_trouble(lay, pid)) <= trouble):
-                    # of moves that leave the same shortfall, the one keeping the way round the molecule stands in the
-                    # nearest earlier panel
+                    # With equal letter spacing prefer a readable forming bond, then the previous orientation.
+                    blocked = lay.pair_misread(sid, candidate, internal=True)
                     turn = _turned_from_earlier(lay, sid, candidate)
-                    if best is None or after < best[0] - 1e-9 or after <= best[0] + 1e-9 and turn < best[3] - 1e-9:
-                        best = (after, candidate, reason, turn)
+                    if best is None or after < best[0] - 1e-9 or (
+                            after <= best[0] + 1e-9 and (blocked, turn + 1e-9) < best[3]):
+                        best = (after, candidate, reason, (blocked, turn))
             lay.xy[sid] = xy
             if best is None:
                 break

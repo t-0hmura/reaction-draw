@@ -387,6 +387,33 @@ class Inputs(unittest.TestCase):
         r['smiles'] += '[CH3:4]'
         self.assertIn('P.r', load([p])['species_by_id'])
 
+    def test_forming_bond_gap_when_separating_labels(self):
+        import layout_repair as repair
+        raw = json.loads((Path(__file__).parent / 'layout' / 'cm_2.json').read_text(encoding='utf-8'))
+        for ends in (['sub:9', 'sub:3'], ['sub:3', 'sub:9']):
+            raw['panels'][0]['arrows'][1]['to'] = ends
+            lay = layout.Layout(specutil.prepare(load(raw['panels'], numbers=raw['numbers'])))
+            sid = 'R.sub'
+            self.assertEqual(lay.open_gaps('R'), [])
+            self.assertEqual(lay.open_gaps('R', internal=True), [(sid, 3, sid, 9)])
+            lay.place(sid, lay.anchor_frame(sid))
+            before = lay.xy[sid]
+            self.assertTrue(lay.pair_misread(sid, before, internal=True))
+            repair.untangle_letters(lay)
+            self.assertFalse(lay.pair_misread(sid, lay.xy[sid], internal=True))
+            self.assertTrue(lay.pair_misread(sid, before, internal=True))
+
+    def test_gap_before_placing_the_second_species(self):
+        lay = layout.Layout(specutil.prepare(Path(__file__).parent / 'layout' / 'cm_2.json'))
+        lay.xy = {'R.sub': {3: (2., 0.)}}
+        lay.sp['R.other'] = {'panel': 'R'}
+        end = lay.panels[0]['arrows'][1]['to']
+        end['members'][1]['sid'] = 'R.other'
+        self.assertFalse(lay.pair_misread('R.other', {9: (0., 0.)}))
+        self.assertTrue(lay.pair_misread('R.other', {9: (0., 0.), 4: (1., 0.)}))
+        end['receiver'] = True
+        self.assertFalse(lay.pair_misread('R.other', {9: (0., 0.), 4: (1., 0.)}))
+
     def test_contacts_on_a_folded_chain(self):
         import layout_repair as repair
         m = dict(id='m', smiles='[*:1][N:2]([H:3])[CH2:4][C:5](=[O:6])[N:7]([H:8])[CH2:9][CH2:11][CH2:12][CH2:13][CH2:14][O-:10]', cut=[1])
