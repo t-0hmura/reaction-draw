@@ -1139,6 +1139,13 @@ function placeLonePairs(mol: any, ctx: Ctx, job: any) {
         pcs.forEach((list, j) => { if (j !== i) for (const p of list) for (const dot of dots) clear = Math.min(clear, boxDist(dot, p.box) - dotRadius); });
         // A seat past the H of the atom's own label (left of H2N) reads as the H's pair: blocked.
         const symbol = ownSymbol(mol, pcs, px, i);
+        // A candidate on the far side of H cannot represent the heavy atom's
+        // pair, even if all directions toward the target are crowded.
+        const element = pcs[i].find(p => p.box === symbol);
+        if (element && element.text !== 'H') {
+          const gap = Math.min(...dots.map(dot => boxDist(dot, element.ink)));
+          if (pcs[i].some(p => p.text === 'H' && dots.some(dot => boxDist(dot, p.ink) <= gap))) continue;
+        }
         if (symbol && Math.min(...dots.map((dot) => boxDist(dot, symbol))) > .5 * z) clear = Math.min(clear, 0);
         // A pair reads as the pair of the nearest letter (the radical rule, and Octet's CDXML reader gives a free pair to
         // the nearest atom): its dots must stand nearer their own symbol (the point of a bare vertex) than any other

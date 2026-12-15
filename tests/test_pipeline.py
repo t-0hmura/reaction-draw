@@ -382,6 +382,21 @@ class Inputs(unittest.TestCase):
         labels[1] = (n, 'label', 'N', (8, 0, 14, 7))
         self.assertFalse(cr.det_overlap_text_text(f))
 
+    def test_pair_belongs_to_oxygen_in_ho_and_oh(self):
+        import check_rules as cr
+        ref = 'P.a:1'
+        oxygen = (-3., -3., 3., 3.)
+        f = SimpleNamespace(size=10., texts=lambda: [], scene=lambda: dict(bonds=[], marks=[]),
+                            atoms={ref: dict(el='O')}, xy=lambda _: (0, 0), lone_pairs=[ref], curved=[],
+                            symbol_box=lambda _: oxygen)
+        for side in (-1, 1):
+            pieces = [dict(text='O', box=oxygen), dict(text='H', box=(side * 7 - 3, -3., side * 7 + 3, 3.))]
+            for x in (12 * side, -5 * side):
+                pair = dict(ref=ref, center=(x, 0.), radius=.9, dots=[(x, 1.9), (x, -1.9)])
+                f.report = dict(lone_pairs=[pair], pieces={ref: pieces}, curved=[])
+                hits = [v for v in cr.det_lone_pair_geometry(f) if getattr(v, 'kind', '') == 'lone pair ownership']
+                self.assertEqual(bool(hits), x * side > 0)
+
     def test_pair_dot_to_bond_clearance(self):
         import check_rules as cr
         bond = cr.box_shape((0, 0, .6, 14.4))

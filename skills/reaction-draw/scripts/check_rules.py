@@ -2828,6 +2828,13 @@ def det_lone_pair_geometry(f):
                                kind='lone pair axis', warning=True, atoms=[ref]))
         if len(pair['dots']) != 2:
             out.append('%s: lone pair does not have two visible dots' % ref)
+        else:
+            hydrogens = [p['box'] for p in f.report.get('pieces', {}).get(ref, ()) if p['text'] == 'H']
+            if hydrogens and f.atoms[ref]['el'] != 'H' and (symbol := f.symbol_box(ref)):
+                gap = min(pt_box_gap(dot, symbol) for dot in pair['dots'])
+                if any(pt_box_gap(dot, h) <= gap for h in hydrogens for dot in pair['dots']):
+                    out.append(Finding('%s: lone pair is as close or closer to H than to %s' % (ref, f.atoms[ref]['el']),
+                                       kind='lone pair ownership', atoms=[ref]))
         for dot in pair['dots']:
             shape = disk_shape(dot, radius)
             # a clearance under 0 needs overlapping bboxes

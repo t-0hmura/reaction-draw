@@ -1200,9 +1200,9 @@ def optimize_layout(spec, search, fig, result, initial_job=None):
 
 
 def _bend_jobs(fig, result, job):
-    """Adjust automatic arcs before export, keeping their ends and the direction of curvature."""
+    """Clear an automatic arc by adjusting its bend or freeing its donor's lone-pair side."""
     resolved, options = job
-    automatic = {c['id'] for c in fig.curved if c.get('electrons', 2) == 2 and c.get('bend') is None}
+    automatic = {c['id']: c for c in fig.curved if c.get('electrons', 2) == 2 and c.get('bend') is None}
     pairs = {c['id']: frozenset(c['to']['refs']) for c in fig.curved
              if c.get('electrons') == 1 and c.get('to', {}).get('kind') == 'gap' and c.get('bend') is None}
     fixed = _fixed_curved(fig.saved, lambda i: True)
@@ -1223,6 +1223,20 @@ def _bend_jobs(fig, result, job):
         if w.kind != 'bond' or w.arrows[0] not in automatic:
             continue
         aid = w.arrows[0]
+        donor = automatic[aid].get('from', {})
+        if donor.get('kind') == 'atom':
+            ref, = donor['refs']
+            # A horizontal H can block the side facing the target and force
+            # a long arc around the molecule. Test the opposite label order.
+            for atom in fig.saved['atoms']:
+                if atom['ref'] != ref or not atom.get('h') or atom.get('align') not in ('left', 'right'):
+                    continue
+                trial = copy.deepcopy(resolved)
+                source = next(a for p in trial['panels'] for a in p['atoms'] if a['ref'] == ref)
+                if 'native_align' not in source:
+                    source['native_align'] = 'left' if atom['align'] == 'right' else 'right'
+                    yield trial, options
+                break
         arc = fixed.get(aid)
         if not arc or not arc['bend']:
             continue

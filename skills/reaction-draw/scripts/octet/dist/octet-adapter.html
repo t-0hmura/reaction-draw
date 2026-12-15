@@ -10007,6 +10007,11 @@ function placeLonePairs(mol, ctx, job) {
             if (j !== i) for (const p of list) for (const dot2 of dots) clear = Math.min(clear, boxDist(dot2, p.box) - dotRadius);
           });
           const symbol2 = ownSymbol(mol, pcs, px, i);
+          const element = pcs[i].find((p) => p.box === symbol2);
+          if (element && element.text !== "H") {
+            const gap = Math.min(...dots.map((dot2) => boxDist(dot2, element.ink)));
+            if (pcs[i].some((p) => p.text === "H" && dots.some((dot2) => boxDist(dot2, p.ink) <= gap))) continue;
+          }
           if (symbol2 && Math.min(...dots.map((dot2) => boxDist(dot2, symbol2))) > 0.5 * z) clear = Math.min(clear, 0);
           const ownGap = Math.min(...dots.map((dot2) => symbol2 ? boxDist(dot2, symbol2) : dist(dot2, px[i])));
           let otherGap = Infinity;
