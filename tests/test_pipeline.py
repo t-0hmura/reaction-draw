@@ -575,7 +575,7 @@ class Inputs(unittest.TestCase):
             ids = list('ABCDEFG'[:len(widths)])
             boxes = {p: (0., 0., w, 1.) for p, w in zip(ids, widths)}
             lay = SimpleNamespace(spec={'reaction_arrows': []}, style=specutil.ACS_STYLE)
-            return layout.Layout.wrap_rows(lay, ids, boxes, {}, lambda a, b: 0., lambda pid: None)
+            return layout.Layout.wrap_rows(lay, ids, boxes, {}, lambda a, b: 0., lambda pid: None)[0]
         self.assertEqual(rows(8, 8, 8), [['A', 'B', 'C']])
         self.assertEqual(rows(15, 15, 15), [['A', 'B'], ['C']])
         self.assertEqual(rows(29, 24, 22), [['A'], ['B'], ['C']])
@@ -616,15 +616,17 @@ class Inputs(unittest.TestCase):
             self.assertLess(arrow['y1'], arrow['y2'])
 
     def test_wrapping_includes_the_outer_title_edges(self):
-        def titles(last):
+        def titles(last, length=36):
             panels = [dict(id=p, title=t, species=[dict(id='m', smiles='[CH3:1][OH:2]')])
                       for p, t in [('A', 'A'), ('B', last)]]
-            spec = load(panels, reaction_arrows=[{'from': 'A', 'to': 'B', 'length': 36}])
+            spec = load(panels, reaction_arrows=[{'from': 'A', 'to': 'B', 'length': length}])
             return [p['title'] for p in specutil.resolve(spec)['panels']]
         a, b = titles('B')
         self.assertEqual(a['y'], b['y'])
         a, b = titles('A much longer title')
         self.assertLess(a['y'], b['y'])
+        self.assertEqual(a['x'], b['x'])
+        a, b = titles('A much longer title', 39)
         self.assertAlmostEqual(b['x'], layout.text_width(b['text'], 10, 14.4) / 2, places=4)
 
     def test_readable_print_width(self):

@@ -2717,7 +2717,7 @@ class Layout(object):
         limit = (row_limit_pt(self.style) - 2 * (6 + 14 * bpt / 58)) / bpt
         n = len(order)
 
-        def width(row, before, after):
+        def bounds(row, before, after):
             """before, after: the last panel of the row above and the first of the row below (None at the ends)."""
             inside = set(row)
             wrap_in = lambda r: r['from'] == before and r['to'] == row[0]
@@ -2736,9 +2736,10 @@ class Layout(object):
             last = title_span(row[-1])
             right = last[1] - pboxes[row[-1]][2] if last else 0.
             tail = ARROW_GAP + L if after is not None and any(wrap_out(r) for r in arrows) else 0.
-            return x + max(right, tail) - left
-        if n < 2 or width(order, None, None) <= limit:
-            return [list(order)]
+            return left, x + max(right, tail)
+        left, right = bounds(order, None, None)
+        if n < 2 or right - left <= limit:
+            return [list(order)], {}
         # Even a single-panel row needs room for its outgoing arrow. A panel
         # that cannot fit by itself is indivisible, so keep it at readable size.
         best = [(0, 0, 0., (), [])]
@@ -2747,15 +2748,20 @@ class Layout(object):
             for start in range(stop):
                 row = list(order[start:stop])
                 single = len(row) == 1
-                w = width(row, order[start - 1] if start else None,
-                          order[stop] if stop < n else None)
+                left, right = bounds(row, order[start - 1] if start else None, order[stop] if stop < n else None)
+                w = right - left
                 if not single and w > limit:
                     continue
                 count, singles, peak, lengths, rows = best[start]
                 choices.append((count + 1, singles + single, max(peak, round(w, 6)),
-                                lengths + (-len(row),), rows + [row]))
+                                lengths + (-len(row),), rows + [(row, left, right)]))
             best.append(min(choices))
-        return best[-1][-1]
+        # A title protruding left on one row and an arrow at the right of
+        # another can jointly exceed the budget. Leave fitting rows in place.
+        chosen = best[-1][-1]
+        spare = max(0., limit - max(right for _, _, right in chosen))
+        shifts = {row[0]: -left for row, left, _ in chosen if left < -spare}
+        return [row for row, _, _ in chosen], shifts
 
     def polymer_frame(self, b):
         """The SRU brackets of the polymer frame b, (x1, y1, x2, y2) in the panel frame: the bars clear the repeat
@@ -3086,7 +3092,9 @@ class Layout(object):
             a, b = title_span(prev), title_span(pid)
             return 0.0 if a is None or b is None else TITLE_SEP + (a[1] - pboxes[prev][2]) + (pboxes[pid][0] - b[0])
         explicit = (spec.get('raw') or {}).get('rows')
-        rows = spec['rows'] if explicit else self.wrap_rows(spec['rows'][0], pboxes, need, title_gap, title_span)
+        rows, shifts = spec['rows'], {}
+        if not explicit:
+            rows, shifts = self.wrap_rows(rows[0], pboxes, need, title_gap, title_span)
         row_of = {pid: ri for ri, row in enumerate(rows) for pid in row}
         col_of = {pid: ci for row in rows for ci, pid in enumerate(row)}
         # drawing.last_panel_below: a last row of one panel stands under the last panel of the row above it, and the
@@ -3167,11 +3175,7 @@ class Layout(object):
                     x_cursor = offsets[prev][0] + pboxes[prev][2] + gap
                 elif left_arrow is not None:
                     x_cursor = 2 * ARROW_GAP + row_len.get(ri, ARROW_MIN)
-                if ci == 0 and not explicit and len(rows) > 1 and not below:
-                    # Align the entire row, including an overhanging first title.
-                    span = title_span(pid)
-                    if span:
-                        x_cursor = max(x_cursor, box[0] - span[0])
+                x_cursor += shifts.get(pid, 0.)
                 offsets[pid] = (x_cursor - box[0], dy + drop[pid])
                 if below and pid == below[0]:          # centered under the panel it comes from
                     lq = below[1]
