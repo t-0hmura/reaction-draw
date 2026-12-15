@@ -499,6 +499,20 @@ class Inputs(unittest.TestCase):
         r['smiles'] += '[CH3:4]'
         self.assertIn('P.r', load([p])['species_by_id'])
 
+    def test_label_spacing_cannot_merge_unlabelled_carbons(self):
+        import layout_repair as repair
+        mol = dict(id='m', smiles='[CH3:1][CH2:2][CH2:3][CH2:4][CH2:5][CH2:6][CH3:7]')
+        lay = layout.Layout(specutil.prepare(load([dict(id='A', species=[mol])])))
+        sid = 'A.m'
+        xy = {1: (0., 0.), 2: (1., 0.), 3: (1.5, .866), 4: (1., 1.732),
+              5: (0., 1.732), 6: (-.5, .866), 7: (-1.5, .866)}
+        lay.xy = {sid: xy}
+        folded = {**xy, 7: xy[1]}
+        with mock.patch.object(repair, '_alternatives', return_value=[(folded, 'turn')]), \
+                mock.patch.object(repair, '_letter_shortfall', side_effect=lambda *_: float(lay.xy[sid] == xy)):
+            repair.untangle_letters(lay)
+        self.assertEqual(lay.xy[sid], xy)
+
     def test_forming_bond_gap_when_separating_labels(self):
         import layout_repair as repair
         raw = json.loads((Path(__file__).parent / 'layout' / 'cm_2.json').read_text(encoding='utf-8'))

@@ -1889,6 +1889,7 @@ def untangle_letters(lay):
             roots = _crowded_roots(lay, sid, gap)
             xy, best = lay.xy[sid], None
             runs = _name_runs(lay, sid)
+            close = set(_close_atoms(lay, sid))
             pairs = layout.wedge_pairs(mol, xy)
             for candidate, reason in _alternatives(lay, sid, roots):
                 if reason.endswith('standard bond slots') and reason.split(':')[-1].split()[0] in centers:
@@ -1906,6 +1907,7 @@ def untangle_letters(lay):
                 lay.xy[sid] = candidate
                 after = _letter_shortfall(lay, sid, gap)
                 if after < before - 1e-9 and _species_part(lay, sid)[0] <= geometry + 1e-9 \
+                        and set(_close_atoms(lay, sid)) <= close \
                         and _name_runs(lay, sid) <= runs + 1e-9 \
                         and (not spans or set(hbond_trouble(lay, pid)) <= trouble):
                     # With equal letter spacing prefer a readable forming bond, then the previous orientation.
