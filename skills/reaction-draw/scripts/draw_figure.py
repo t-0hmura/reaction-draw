@@ -1296,12 +1296,9 @@ def _bend_jobs(fig, result, job):
             yield resolved, dict(options, fixedCurved={**fixed, aid: adjusted})
 
 
-def _alternate_shape(spec, search, fig, start):
+def _alternate_shape(spec, search, start, *, displaced=(), blocked=()):
     """Try a different initial shape only for a distorted end group or a blocked contact."""
-    import layout_repair
-    displaced = list(layout_repair.displaced_terminals(spec, fig))
-    blocked = sorted(set(layout_repair.blocked_contacts(spec, start)))
-    if not (displaced or blocked):
+    if not search.left or not (displaced or blocked):
         return
     trial = copy.deepcopy(spec)
     for sid in displaced:
@@ -1319,18 +1316,20 @@ def _alternate_shape(spec, search, fig, start):
     if not checked['ok']:
         # Reuse the same search and budget. An incomplete trial must never
         # replace the original placement or enter the export fallback list.
+        previous = len(search.history)
         optimize_layout(trial, search, candidate, checked)
-        if not search.history:
+        if len(search.history) == previous:
             return
         job, checked, reasons = search.history[-1]
-        search.history.clear()
+        del search.history[previous:]
     if checked['ok'] and check_rules.protected_kept(start, checked):
-        search.remember(job, checked, ['alternate initial shape: ' + ', '.join(displaced + blocked)] + reasons)
+        search.remember(job, checked, ['alternate initial shape: ' + ', '.join(displaced or blocked)] + reasons)
         return True
 
 
 def _plan_layout(spec, resolved, out, args, wrap, plan):
     """Solve on type metrics and path coordinates. No output figure exists here."""
+    import layout_repair
     import octet_draw
     timing = plan.setdefault('timings_s', {})
     seed = resolved, wrap({})
@@ -1345,8 +1344,15 @@ def _plan_layout(spec, resolved, out, args, wrap, plan):
     search = _Search(out, fig, args, plan, wrap)
     search.cache[search.key(seed)] = fig, start, None
     notes = []
-    if not (start['failed'] and _alternate_shape(spec, search, fig, start)):
+    displaced = list(layout_repair.displaced_terminals(spec, fig)) if start['failed'] else []
+    if not _alternate_shape(spec, search, start, displaced=displaced):
         search, notes = optimize_layout(spec, search, fig, start)
+        # Keep a successful placement. Only reopen the temporary ring if the
+        # external hydrogen bond still crosses the folded molecule.
+        best = search.history[-1][1] if search.history else start
+        if 'bond_crossing' in best['failed']:
+            blocked = sorted(set(layout_repair.blocked_contacts(spec, best)))
+            _alternate_shape(spec, search, start, blocked=blocked)
     job, current, reasons = search.history[-1] if search.history else ((resolved, {}), start, [])
     if search.left and current['ok'] and _near_count(current) and not any(
             s[0] == 'route' for s in current.get('signals') or ()):
