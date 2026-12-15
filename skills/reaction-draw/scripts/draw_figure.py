@@ -446,7 +446,35 @@ PAIR_TARGETS = ('arrows_ends', 'arrows_shape', 'overlap_arrow_bond', 'overlap_ar
                 'overlap_text_text', 'overlap_text_bond')
 
 
-def _pair_moves(fig, result):
+def _pair_pivots(fig, result):
+    """Turn each partner about its acceptor when two opposing transfers collide."""
+    contacts = result['checks'].get('overlap_arrow_arrow', {}).get('findings', ())
+    if not contacts:
+        return
+    for p in fig.resolved['panels']:
+        if any(p.get(k) for k in ('boxes', 'eta', 'pseudobonds', 'projections', 'texts', 'hbonds')):
+            continue
+        transfers = {}
+        for arc in p['curved']:
+            if arc['electrons'] != 2 or arc['from']['kind'] != 'atom':
+                continue
+            source = fig.atoms[arc['from']['refs'][0]]['species']
+            targets = [r for r in arc['to']['refs'] if fig.atoms[r]['species'] != source]
+            if len(targets) == 1:
+                transfers[arc['id']] = source, targets[0]
+        for hit in contacts:
+            if len(hit.arrows) != 2 or not all(a in transfers for a in hit.arrows):
+                continue
+            a, b = hit.arrows
+            sa, ta = transfers[a]
+            sb, tb = transfers[b]
+            if fig.atoms[ta]['species'] != sb or fig.atoms[tb]['species'] != sa:
+                continue
+            yield tb, a
+            yield ta, b
+
+
+def _pair_moves(fig, result, pinned=()):
     """A molecule moved rigidly for a clear arrow: the molecule of the start of a two-electron arrow from an atom that a
     finding of PAIR_TARGETS names, and a molecule such an arrow touches without being one of its ends (a water beside
     the route), turned a quarter, shifted a little, or both, then tilted by 5 or 10 degrees (off the 30-degree grid:
@@ -470,7 +498,10 @@ def _pair_moves(fig, result):
     every_arrows, every_atoms = {a for x in every for a in x.arrows}, {r for x in every for r in x.atoms}
     saved = fig.saved
     spacing = bool({'overlap_text_text', 'overlap_text_bond'} & set(result['failed']))
-    for ref, aid in dict.fromkeys(sources):
+    pivots = dict.fromkeys(_pair_pivots(fig, result))
+    for ref, aid in dict.fromkeys([*pivots, *sources]):
+        if fig.atoms[ref]['species'] in pinned:
+            continue
         # the routes of the other panels stay as drawn while this panel is adjusted
         panel_id = next(p['id'] for p in fig.resolved['panels'] if any(c['id'] == aid for c in p['curved']))
         untouched = {c['id'] for p in fig.resolved['panels'] if p['id'] != panel_id for c in p['curved']
@@ -486,6 +517,9 @@ def _pair_moves(fig, result):
         motions += [(d, sx, sy) for d in (-90, 90) for sx, sy in
                     ((0, .7), (.7, 0), (0, -.7), (-.7, 0), (1, 0), (-1, 0), (0, 1), (0, -1))]
         motions += [(d, 0, 0) for d in (-5, 5, -10, 10)]
+        pivot = (ref, aid) in pivots
+        if pivot:
+            motions = [(90, 0, 0), (-90, 0, 0)]
         for degree, sx, sy, repair in ((d, sx, sy, repair) for d, sx, sy in motions
                                        for repair in ((False, True) if abs(d) in (5, 10) else (True,))):
             resolved = copy.deepcopy(fig.resolved)
@@ -504,6 +538,8 @@ def _pair_moves(fig, result):
             options = {'repairArrows': True, 'repairCharges': repair, 'repairNumbers': repair, 'ownMarginPx': 8.5,
                        'ownHMinPx': 16, 'reverseCurved': 'overlap_arrow_arrow' in result['failed'], 'fixedCurved': fixed,
                        'fixedNumbers': fixed_numbers}
+            if pivot:
+                options = dict(_repair_options(fig, result), fixedCurved=fixed, fixedNumbers=fixed_numbers)
             yield resolved, options, 'axial lone pair for %s: rigid move of %s (%+g deg, offset %.3f/%.3f bonds)' % (
                 aid, sid, degree, sx, sy), int(abs(degree) in (5, 10))
 
@@ -1128,12 +1164,13 @@ def optimize_layout(spec, search, fig, result, initial_job=None):
         if search.left:
             keep(search.improve(jobs, cur_fig, cur, cur_job, reason))
 
+    pinned = {s['id'] for s in spec.get('species', ()) if s.get('xy') or s.get('offset')}
+
     def separate():
         # The same contact can also fail a label or bond check. Evaluate
         # spacing whenever it is implicated, then check the whole candidate.
         if search.left and set(cur['failed']) & {'species_gap', 'overlap_charge'}:
-            fixed = {s['id'] for s in spec.get('species', ()) if s.get('xy') or s.get('offset')}
-            jobs = _separate_products(cur_fig, cur, cur_job, fixed)
+            jobs = _separate_products(cur_fig, cur, cur_job, pinned)
             # The spacing search already ranks shifts by clearance and then distance.
             keep(search.improve(jobs, cur_fig, cur, cur_job, 'molecular groups moved apart', preference=lambda i: i))
 
@@ -1168,7 +1205,7 @@ def optimize_layout(spec, search, fig, result, initial_job=None):
         if not (_retryable(cur) and set(cur['failed']) & (set(SETTLE_CHECKS) | layout_repair.KINDS)) \
                 or search.left <= 0:
             break
-        jobs = _in_turn([_layout_moves(prepared, cur_fig, cur), _pair_moves(cur_fig, cur)],
+        jobs = _in_turn([_layout_moves(prepared, cur_fig, cur), _pair_moves(cur_fig, cur, pinned)],
                         SECOND_SIZE, notes)
         if not jobs:
             break

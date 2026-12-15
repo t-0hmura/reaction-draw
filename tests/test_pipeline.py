@@ -1023,6 +1023,24 @@ class Search(unittest.TestCase):
                                 and o['stretchAt']['refs'] == refs for v, o in jobs))
             self.assertNotIn('native_align', panels[p]['atoms'][1])
 
+    def test_opposing_transfers_use_both_acceptors(self):
+        def arc(name, donor, acceptor):
+            return {'id': name, 'from': dict(kind='atom', refs=[donor]),
+                    'to': dict(kind='gap', refs=[donor, acceptor]), 'electrons': 2}
+        a, b, c, d = 'P.x:1', 'P.x:2', 'P.y:3', 'P.y:4'
+        arcs = [arc('A', a, d), arc('B', c, b)]
+        panel = dict(curved=arcs)
+        fig = SimpleNamespace(resolved=dict(panels=[panel]),
+                              atoms={r: dict(species=r.split(':')[0]) for r in (a, b, c, d)})
+        hit = dr.check_rules.Finding('contact', arrows=['A', 'B'])
+        result = dict(checks=dict(overlap_arrow_arrow=dict(findings=[hit])))
+        self.assertEqual(list(dr._pair_pivots(fig, result)), [(b, 'A'), (d, 'B')])
+        panel['hbonds'] = [[a, c]]
+        self.assertFalse(list(dr._pair_pivots(fig, result)))
+        panel['hbonds'] = []
+        arcs[1] = arc('B', b, c)
+        self.assertFalse(list(dr._pair_pivots(fig, result)))
+
     def test_species_gap_also_reported_as_a_label_collision(self):
         a, b = 'A.zn:1', 'A.water:2'
         atoms = {a: dict(x=0., y=0., species='A.zn'), b: dict(x=1., y=0., species='A.water')}
