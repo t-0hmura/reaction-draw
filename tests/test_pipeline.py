@@ -1057,7 +1057,8 @@ class Search(unittest.TestCase):
                   dict(id='B', electrons=1, to=dict(kind='gap', refs=['c', 'br']))]
         saved = [dict(id=k, bend=b, **{'from': [x, 2.], 'to': [t, 3.]})
                  for k, b, x, t in [('A', -.6, 1., 3.), ('B', .38, 5., 3.1)]]
-        fig = SimpleNamespace(curved=arrows, saved=dict(curved=saved))
+        unrelated = dict(saved[0], id='C')
+        fig = SimpleNamespace(curved=arrows, saved=dict(curved=saved + [unrelated]))
         warnings = [SimpleNamespace(kind='arrow', arrows=ids) for ids in [('A', 'B'), ('B', 'A')]]
         result = dict(checks=dict(arrows_clear=dict(warnings=warnings)))
         def proposals():
@@ -1066,6 +1067,7 @@ class Search(unittest.TestCase):
         self.assertEqual([(p['A']['bend'], p['B']['bend']) for p in choices],
                          [(-.18, .38), (-.3, .38), (-.6, .18), (-.6, .3)])
         for choice in choices:
+            self.assertEqual(set(choice), {'A', 'B'})
             for old in saved:
                 for key in ['from', 'to']:
                     x, y = old[key]
