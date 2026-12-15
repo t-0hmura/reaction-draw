@@ -1176,6 +1176,26 @@ def optimize_layout(spec, search, fig, result, initial_job=None):
     return search, notes
 
 
+def _bend_jobs(fig, result, job):
+    """Move the middle of an automatic arc by half the clearance in either direction, keeping its ends."""
+    resolved, options = job
+    automatic = {c['id'] for c in fig.curved if c.get('electrons', 2) == 2 and c.get('bend') is None}
+    fixed = _fixed_curved(fig.saved, lambda i: True)
+    for w in result['checks'].get('arrows_clear', {}).get('warnings', ()):
+        if w.kind != 'bond' or w.arrows[0] not in automatic:
+            continue
+        aid = w.arrows[0]
+        arc = fixed.get(aid)
+        if not arc or not arc['bend']:
+            continue
+        chord = math.dist(arc['from'], arc['to']) * fig.bond_pt
+        if not chord or abs(arc['bend']) * chord <= w.threshold / 2:
+            continue
+        for shift in (-w.threshold / 2, w.threshold / 2):
+            adjusted = dict(arc, bend=arc['bend'] + shift / chord)
+            yield resolved, dict(options, fixedCurved={**fixed, aid: adjusted})
+
+
 def _plan_layout(spec, resolved, out, args, wrap, plan):
     """Solve on type metrics and path coordinates. No output figure exists here."""
     import octet_draw
@@ -1192,6 +1212,14 @@ def _plan_layout(spec, resolved, out, args, wrap, plan):
     search = _Search(out, fig, args, plan, wrap)
     search.cache[search.key(seed)] = fig, start, None
     search, notes = optimize_layout(spec, search, fig, start)
+    job, current, reasons = search.history[-1] if search.history else ((resolved, {}), start, [])
+    if search.left and current['ok'] and _near_count(current) and not any(
+            s[0] == 'route' for s in current.get('signals') or ()):
+        placed = search.cache[search.key((job[0], wrap(job[1])))][0]
+        bends = _bend_jobs(placed, current, job)
+        _, checked, candidate, why = search.improve(bends, placed, current, job, 'arrow clear of bond')
+        if why and _near_count(checked) < _near_count(current) and not _added_warnings(current, checked):
+            search.remember(candidate, checked, reasons + why)
     plan['seed'] = _verdict(start)
     plan['evaluations'] = 1 + plan.pop('draws')
     plan['spacing_evaluations'] = plan.pop('room_draws')

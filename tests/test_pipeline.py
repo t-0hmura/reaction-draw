@@ -973,6 +973,22 @@ class Search(unittest.TestCase):
             dr._spacing_options(None, dict(failed=[]), pairs, set())
             options.assert_called_once_with(None, pairs, set())
 
+    def test_clearance_bends_keep_the_endpoints(self):
+        arc = dict(id='A', bend=-.45, **{'from': [1., 2.], 'to': [4., 6.]})
+        fig = SimpleNamespace(bond_pt=14.4, curved=[dict(id='A', electrons=2)], saved=dict(curved=[arc]))
+        warning = SimpleNamespace(kind='bond', arrows=['A'], threshold=.504)
+        result = dict(checks=dict(arrows_clear=dict(warnings=[warning])))
+        def candidates():
+            return [opt['fixedCurved']['A'] for _, opt in dr._bend_jobs(fig, result, ({}, {}))]
+        left, right = candidates()
+        for changed, sign in [(left, -1), (right, 1)]:
+            self.assertEqual(changed['from'], [1., -2.])
+            self.assertEqual(changed['to'], [4., -6.])
+            self.assertAlmostEqual((changed['bend'] - arc['bend']) * 5 * fig.bond_pt, sign * warning.threshold / 2)
+        for overrides in [dict(bend=.45), dict(electrons=1)]:
+            fig.curved = [dict(id='A', **overrides)]
+            self.assertEqual(candidates(), [])
+
     def test_warnings_from_optional_spacing(self):
         before = {'checks': {'chain_angle': {'warnings': ['angle']}}}
         after = {'checks': {'label_bonds': {'warnings': ['overlong']}}}
