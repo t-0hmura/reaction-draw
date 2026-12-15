@@ -1104,20 +1104,32 @@ function placeLonePairs(mol: any, ctx: Ctx, job: any) {
       // for that seat (_pairs_short), and check_rules.py lone_pair_geometry reads no count.  Within 45 degrees the seat
       // stays, and with it the arrow's route.
       const reacting = pairIndex === 0 && target;
+      // Test both dot disks against actual bond outlines. A sub-pixel
+      // clearance can look clear in the sampled field but fail in the SVG.
+      const z = f.size * ctx.ratio(mol.atoms[i]), dotRadius = .09 * z;
+      const need = dotRadius + R.CHARGE_CLEAR_PT * ctx.pt;
+      let bondGap: ReturnType<typeof partnerGap> | undefined;
       let angle = 90, digit = false, firstClear = -Infinity;
       for (const countBlocks of [true, false]) {
       let best = Infinity, bestClear = -Infinity, axialClear = false, pick = 90, pickOpen = false;
-      for (const deg of [90, 270, 0, 180, 45, 135, 225, 315].filter((a) => !used.includes(a))) {
-        if (deg % 90 && axialClear) continue;
+      let cramped = false;
+      // Keep the original quadrant of the arrow tail if it has room nearby.
+      for (const deg of pairDirections()) {
+        const fine = deg % 45 !== 0;
+        if (used.includes(deg) || (!fine && deg % 90 && axialClear)) continue;
         mol.atoms[i].angles = {...saved, ...Object.fromEntries(used.map((a, k) => [`pair${k}`, a])), [key]: deg};
         const d = render(mol, f, measure, L), pair = d.electrons.find((e: any) => e.atom === i && e.key === key);
         if (!pair) continue;
-        const z = f.size * ctx.ratio(mol.atoms[i]), dotRadius = .09 * z;
         const dots = pairDots(px[i], pair.at, z);
         if (!pairInRange(px[i], dots)) continue;
         const own = (poly: number[][]) => dots.some((dot) => poly.every(([x, y]) => dist([x, y], dot) <= dotRadius + .1));
         const movableCharges = d.electrons.filter((e: any) => e.key === 'charge' && mol.atoms[e.atom].circled && !(job.fixedChargeAngles ?? []).includes(e.atom));
-        fixedInk ??= inkOf(mol, ctx, job, d).filter((x) => ['caption', 'arrow', 'shape'].includes(x.kind));
+        if (!bondGap) {
+          const shapes = inkOf(mol, ctx, job, d, {fixed: fixedInk ?? undefined});
+          fixedInk ??= shapes.filter((x) => ['caption', 'arrow', 'shape'].includes(x.kind));
+          bondGap = partnerGap(shapes.filter(x => x.kind === 'bond' || x.kind === 'hbond').map(x => x.poly as Pt[]), need);
+        }
+        const short = need - bondGap(dots.map(dot => [dot]));
         const ink = [...d.polygons.filter((poly: number[][]) => !own(poly) && !movableCharges.some((e: any) =>
           poly.every(([x, y]) => dist([x, y], e.at) <= .34 * f.size * ctx.ratio(mol.atoms[e.atom]) + f.line / 2 + .6))), ...fixedInk.filter((x) => x.poly).map((x) => x.poly!)];
         const field = new Field(pad(union(dots.map((p) => [p[0], p[1], p[0], p[1]] as Box))!, 12), {polys: ink, boxes: fixedInk.filter((x) => x.box).map((x) => x.box!)});
@@ -1161,7 +1173,19 @@ function placeLonePairs(mol: any, ctx: Ctx, job: any) {
         const hooked = pairIndex === 0 && target && hookDirs(mol, job, i, px).some((h: number) => angDiff(deg, h) < 70) ? 100 : 0;
         const score = Math.max(0, 1 - clear) * 1000 + Math.max(0, 35 - sep) * 30 + (deg % 90 ? 180 : 0) + (away ? 1000 : 0) + hooked
           + (pairIndex === 0 && target ? angDiff(deg, want) + narrow(deg) : -sep * 0.2);
-        if (score < best) { best = score; pick = deg; bestClear = clear; pickOpen = !(deg % 90) && clear >= 1 && sep >= 35 && !away && !hooked; }
+        if (fine && (short > 0 || clear <= 0 || away)) continue;
+        if ((fine && cramped) || score < best) {
+          best = score; pick = deg; bestClear = clear; cramped = short > 0;
+          pickOpen = !cramped && !(deg % 90) && clear >= 1 && sep >= 35 && !away && !hooked;
+        }
+      }
+      function* pairDirections() {
+        yield* [90, 270, 0, 180, 45, 135, 225, 315];
+        const start = pick;
+        for (let delta = 5; cramped && delta < 45; delta += 5) {
+          yield (start + delta) % 360;
+          yield (start - delta + 360) % 360;
+        }
       }
       if (countBlocks) { angle = pick; firstClear = bestClear; }
       else if (firstClear < 1 || (pickOpen && angDiff(angle, want) > 45 && angDiff(pick, want) < angDiff(angle, want))) angle = pick;

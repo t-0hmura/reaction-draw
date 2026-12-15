@@ -4,7 +4,7 @@ Keys for metals, radicals, transition states, free arrow endpoints, and colors. 
 
 ## Projections
 
-Use a species-level `conformation` to request a perspective view. Supply atom maps in order around the ring. The first and fourth positions are the tips of the chair or boat. For a Haworth view the fifth and sixth maps are the near edge. List directly attached substituent maps in `up` or `down` to place them above or below the ring. Keep the stereochemistry in the SMILES. Omit `xy`, `rotate`, `flip` and `geometry` for that species.
+Use a species-level `conformation` to request a perspective view. Supply atom maps in order around the ring. The first and fourth positions normally mark the tips of a chair or boat. In a chair transition state that shares two bonds with another six-membered ring, the script can choose the tips in cyclic order to fit both rings together. Explicit `up` or `down` directions keep the supplied tips. For a Haworth view the fifth and sixth maps are the near edge. List directly attached substituent maps in `up` or `down` to place them above or below the ring. Keep the stereochemistry in the SMILES. Omit `xy`, `rotate`, `flip` and `geometry` for that species.
 
 ```json
 {"conformation": {"kind": "chair", "atoms": [3, 2, 10, 13, 7, 9]}}

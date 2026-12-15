@@ -263,6 +263,76 @@ class Inputs(unittest.TestCase):
             self.assertIn('CDXML', next(projections.check(view, reload)))
         self.assertEqual(len({repr(s) for s in shapes}), 3)
 
+    def test_bridged_chair(self):
+        import math
+        from svg_geometry import crosses
+        import check_rules as cr
+        raw = json.loads((Path(__file__).parent / 'layout' / 'cmts_2.json').read_text(encoding='utf-8'))
+        view = raw['panels'][1]['species'][0]['conformation']
+        original = view['atoms'][:]
+        for i in range(len(original)):
+            view['atoms'] = original[i:] + original[:i]
+            q = specutil.resolve(load(raw['panels'], numbers=raw['numbers']))
+            p = q['panels'][1]
+            self.assertFalse(cr.det_bond_crossing(cr.Figure(q, {}, None, None)))
+            if i == 0:
+                fixed = p['projections'][0]['points']
+            self.assertEqual(p['projections'][0]['points'], fixed)
+        self.assertEqual(p['projections'][0]['kind'], 'chair')
+        pts = {int(a['ref'].split(':')[-1]): (a['x'], a['y']) for a in p['atoms']}
+        self.assertFalse(crosses(*(pts[i] for i in (3, 6, 4, 5))))
+        for a, b in [(3, 5), (5, 4), (4, 1), (1, 10)]:
+            self.assertAlmostEqual(math.dist(pts[a], pts[b]), 1, delta=.2)
+        self.assertLess(pts[4][1], pts[3][1])
+        self.assertLess(pts[3][1], pts[9][1])
+        self.assertLess(pts[6][0], pts[3][0])
+
+    def test_perspective_crossings(self):
+        from projections import conflicts
+        xy = {1: (0, 0), 2: (2, 0), 3: (1, -1), 4: (1, 1), 5: (2, .2)}
+        def overlap(first, second):
+            return bool(list(conflicts([first, second], xy)))
+        plain, dashed = (1, 2, 1, 'plain'), (1, 2, 1, 'partial')
+        self.assertTrue(overlap(plain, (3, 4, 2, 'plain')))
+        self.assertTrue(overlap(plain, (1, 5, 1, 'plain')))
+        self.assertFalse(overlap(dashed, (3, 4, 1, 'plain')))
+        self.assertFalse(overlap(dashed, (2, 4, 1, 'partial')))
+        self.assertFalse(overlap(plain, (3, 4, 1, 'plain')))
+
+    def test_local_layout_instructions(self):
+        import check_rules as cr
+        for name, kind in [('bond_crossing', 'perspective overlap'), ('lone_pair_geometry', 'lone pair clearance')]:
+            error = cr.Finding('example', kind=kind, atoms=['TS.sub:2'])
+            result = dict(failed=[name], checks={name: dict(findings=[error])})
+            self.assertIn('LAYOUT FIX: panel TS', dr.layout_next(result))
+            other = cr.Finding('nearby label', atoms=['TS.sub:4'])
+            result['checks']['overlap_text_text'] = dict(findings=[other])
+            result['failed'].append('overlap_text_text')
+            self.assertIn('LAYOUT FIX: panel TS', dr.layout_next(result))
+            result['checks']['overlap_text_text']['findings'] = [cr.Finding('elsewhere', atoms=['P.sub:4'])]
+            self.assertNotIn('LAYOUT FIX', dr.layout_next(result))
+            result['failed'] = [name]
+            result['failed'].append('stereochemistry')
+            self.assertNotIn('LAYOUT FIX', dr.layout_next(result))
+            result['failed'] = []
+            self.assertNotIn('LAYOUT FIX', dr.layout_next(result))
+            result['failed'] = [name]
+            result['checks'][name]['findings'] = [cr.Finding('unrelated')]
+            self.assertNotIn('LAYOUT FIX', dr.layout_next(result))
+
+    def test_pair_dot_to_bond_clearance(self):
+        import check_rules as cr
+        bond = cr.box_shape((0, 0, .6, 14.4))
+        bond.owner = ('bond', ('p.s:1', 'p.s:2'))
+        f = SimpleNamespace(size=10., texts=lambda: [], scene=lambda: dict(bonds=[bond], marks=[]),
+                            atoms={'p.s:1': {}}, xy=lambda _: (0, 0), lone_pairs=['p.s:1'], curved=[])
+        for gap in (.21, cr.CHARGE_CLEAR_PT - .01, cr.CHARGE_CLEAR_PT + .01):
+            dot = (.6 + gap + .9, 4.)
+            pair = dict(ref='p.s:1', center=(4., 4.), radius=.9, dots=[dot, (6., 4.)])
+            f.report = dict(lone_pairs=[pair], curved=[])
+            failures = [x for x in cr.det_lone_pair_geometry(f) if not getattr(x, 'warning', False)]
+            self.assertEqual(bool(failures), gap < cr.CHARGE_CLEAR_PT)
+
     def test_product_skips_transition_state_coordinates(self):
         mol = dict(id='s', smiles='[CH2:1]1[CH2:2][CH2:3][CH2:4][CH2:5][CH2:6]1')
         xy = {'1': [0, 0], '2': [1, 0], '3': [2, 0]}

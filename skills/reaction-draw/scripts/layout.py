@@ -908,6 +908,10 @@ class Layout(object):
             return
         panel = self.panels[self.pidx[pid]]
         sids = ['%s.%s' % (pid, k) for k in panel['species']]
+        # A perspective template has its own frame. Turning it to match a
+        # planar neighbour invalidates the points checked on reload.
+        if any(self.sp[sid].get('projection') for sid in sids):
+            return
         placed = [sid for sid in sids if sid in self.xy]
         if not placed:
             return

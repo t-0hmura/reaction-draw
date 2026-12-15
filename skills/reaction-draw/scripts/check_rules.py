@@ -2809,9 +2809,16 @@ def det_lone_pair_geometry(f):
             for text, label in (labels[i] for i in _near(label_boxes, shape.bbox, 0.0)):
                 if shape_clear(shape, label, overlap_only=True) < 0:
                     out.append('%s: lone pair touches label %r' % (ref, text))
-            for s in (bonds[i] for i in _near(bond_boxes, shape.bbox, 0.0)):
-                if s.owner and s.owner[0] in ('bond', 'hbond') and shape_clear(shape, s, overlap_only=True) < 0:
-                    out.append('%s: lone pair touches bond ink' % ref)
+            for i in _near(bond_boxes, shape.bbox, CHARGE_CLEAR_PT):
+                s = bonds[i]
+                if not s.owner or s.owner[0] not in ('bond', 'hbond'):
+                    continue
+                gap = shape_clear(shape, s)
+                if gap < CHARGE_CLEAR_PT:
+                    a, b = s.owner[1]
+                    out.append(Finding('%s: lone pair %.2f pt from bond %s-%s (needs %.2f pt)' %
+                                       (ref, gap, a, b, CHARGE_CLEAR_PT), kind='lone pair clearance',
+                                       atoms=[ref, a, b], value=gap, threshold=CHARGE_CLEAR_PT))
     for ref in set(f.lone_pairs):
         if sum(p['ref'] == ref for p in f.report['lone_pairs']) != f.lone_pairs.count(ref):
             out.append('%s: measured lone-pair count differs from requested count' % ref)
@@ -3824,7 +3831,7 @@ def det_plus_place(f):
 
 def det_bond_crossing(f):
     """Two bonds of a panel that cross, a hydrogen bond that crosses a bond or another hydrogen bond, or two unbonded
-    atoms closer than 0.4 bond length. Transition states (drawn in perspective) and eta centers are exempt."""
+    atoms closer than 0.4 bond length. Perspective strokes have separate readability rules."""
     def free(ref):
         a = f.atoms[ref]
         return not a.get('ts') and not a.get('hidden_h') and a.get('kind') != 'center'
@@ -3836,6 +3843,17 @@ def det_bond_crossing(f):
     line_boxes = _boxes([_seg_box(f.xy(h[0]), f.xy(h[1])) for h in lines])
     # two segments are no closer than their boxes: only the pairs whose boxes are under 0.5 pt apart are measured
     out = []
+    from projections import conflicts
+    groups = collections.defaultdict(list)
+    for b in f.bonds:
+        a, c = b['a'], b['b']
+        if f.atoms.get(a, {}).get('ts') and f.atoms.get(c, {}).get('ts') and not b.get('hidden_h'):
+            groups[a.rsplit(':', 1)[0]].append((a, c, b['order'], b.get('style')))
+    for edges in groups.values():
+        xy = {m: f.xy(m) for e in edges for m in e[:2]}
+        for refs, reason in conflicts(edges, xy):
+            out.append(Finding('bonds %s-%s and %s-%s %s' % (*refs, reason),
+                               kind='perspective overlap', atoms=refs))
     for i, (b, cands) in enumerate(zip(bonds, _near_pairs(bond_boxes, bond_boxes, 0.5))):
         for c in (bonds[k] for k in cands if k > i):
             if panel(b['a']) == panel(c['a']) and not {b['a'], b['b']} & {c['a'], c['b']} and \

@@ -1,0 +1,53 @@
+{
+  "format": 2,
+  "name": "chorismate_mutase",
+  "numbers": {"3": "3", "9": "9"},
+  "expected_stereo": {"R.substrate:1": "R", "R.substrate:10": "R", "TS.substrate:1": "R", "P.substrate:1": "s", "P.substrate:3": "s"},
+  "panels": [
+    {
+      "id": "R",
+      "title": "Diaxial chorismate",
+      "species": [
+        {
+          "id": "substrate",
+          "smiles": "[OH:16][C@@H:1]1[CH:4]=[CH:5][C:3](=[CH:2][C@H:10]1[O:13][C:7](=[CH2:9])[C:8]([O-:14])=[O:15])[C:6]([O-:11])=[O:12]",
+          "label": {"13": "O3"}
+        }
+      ],
+      "arrows": [
+        {"id": "A1", "from": "substrate:7=9", "to": ["substrate:9", "substrate:3"]},
+        {"id": "A2", "from": "substrate:3=2", "to": "substrate:2-10"},
+        {"id": "A3", "from": "substrate:10-13", "to": "substrate:13-7"}
+      ]
+    },
+    {
+      "id": "TS",
+      "title": "Chair-like transition state",
+      "species": [
+        {
+          "id": "substrate",
+          "smiles": "[OH:16][C@@H:1]1[CH:4]=[CH:5][C:3]2([CH:2][CH:10]1[O:13][C:7]([CH2:9]2)[C:8]([O-:14])=[O:15])[C:6]([O-:11])=[O:12]",
+          "label": {"13": "O3"},
+          "conformation": {"kind": "chair", "atoms": [7, 9, 3, 2, 10, 13]},
+          "ts": true,
+          "bond_style": {"3-9": "partial", "10-13": "partial", "3-2": "1.5", "2-10": "1.5", "13-7": "1.5", "7-9": "1.5"}
+        }
+      ]
+    },
+    {
+      "id": "P",
+      "title": "Prephenate",
+      "species": [
+        {
+          "id": "substrate",
+          "smiles": "[OH:16][C@H:1]1[CH:4]=[CH:5][C@:3]([CH2:9][C:7](=[O:13])[C:8]([O-:14])=[O:15])([CH:2]=[CH:10]1)[C:6]([O-:11])=[O:12]",
+          "label": {"13": "O3"}
+        }
+      ]
+    }
+  ],
+  "reaction_arrows": [
+    {"from": "R", "to": "TS", "above": "Chorismate mutase"},
+    {"from": "TS", "to": "P"}
+  ]
+}

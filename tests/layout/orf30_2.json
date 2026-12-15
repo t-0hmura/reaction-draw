@@ -1,0 +1,112 @@
+{
+  "format": 2,
+  "name": "orf30_2_methyl_acc_mechanism",
+  "rows": [["E", "Q", "C"], ["P"]],
+  "drawing": {"last_panel_below": true},
+  "numbers": {"plp:114": "1", "plp:211": "2''", "plp:212": "3''", "plp:213": "4''"},
+  "expected_stereo": {},
+  "panels": [
+    {
+      "id": "E",
+      "title": "PLP–(R)-3 external aldimine",
+      "species": [
+        {
+          "id": "plp",
+          "smiles": "[C:101]1([CH3:107])=[N:102][CH:103]=[C:104]([CH2:108][O:109][P:110](=[O:111])([O-:112])[O-:113])[C:105]([CH:114]=[NH+:205][C:211]([C:214](=[O:215])[O-:216])([H:217])[CH2:212][C@@H:213]([CH3:220])[S+:221]([CH3:222])[*:223])=[C:106]1[OH:115]",
+          "abbrev": {"223": "Ado"},
+          "show": [107, 220, 222],
+          "label": {"102": "N", "205": "N"},
+          "expected_stereo": {"211": "unspecified", "213": "R", "221": "unspecified"}
+        },
+        {
+          "id": "lys",
+          "smiles": "[*:201][CH2:202][CH2:203][CH2:204][CH2:206][NH2:207]",
+          "residue": {"201": "Lys238"}
+        }
+      ],
+      "arrows": [
+        {"id": "a1", "from": "lys:207", "to": "plp:217"},
+        {"id": "a2", "from": "plp:211-217", "to": "plp:211"}
+      ]
+    },
+    {
+      "id": "Q",
+      "title": "PLP-bound quinonoid",
+      "species": [
+        {
+          "id": "plp",
+          "smiles": "[C:101]1([CH3:107])=[N:102][CH:103]=[C:104]([CH2:108][O:109][P:110](=[O:111])([O-:112])[O-:113])[C:105]([CH:114]=[NH+:205][C-:211]([C:214](=[O:215])[O-:216])[CH2:212][C@@H:213]([CH3:220])[S+:221]([CH3:222])[*:223])=[C:106]1[OH:115]",
+          "abbrev": {"223": "Ado"},
+          "show": [107, 220, 222],
+          "label": {"102": "N", "205": "N"},
+          "expected_stereo": {"213": "R", "221": "unspecified"}
+        },
+        {
+          "id": "lys",
+          "smiles": "[*:201][CH2:202][CH2:203][CH2:204][CH2:206][NH3+:207]",
+          "residue": {"201": "Lys238"}
+        }
+      ],
+      "arrows": [
+        {"id": "a5", "from": "plp:211", "to": ["plp:211", "plp:213"]},
+        {"id": "a6", "from": "plp:213-221", "to": "plp:221"}
+      ]
+    },
+    {
+      "id": "C",
+      "title": "Cyclized PLP-bound product",
+      "species": [
+        {
+          "id": "plp",
+          "smiles": "[C:101]1([CH3:107])=[N:102][CH:103]=[C:104]([CH2:108][O:109][P:110](=[O:111])([O-:112])[O-:113])[C:105]([CH:114]=[NH+:205][C@@:211]2([C:214](=[O:215])[O-:216])[CH2:212][C@@H:213]2[CH3:220])=[C:106]1[OH:115]",
+          "show": [107, 220],
+          "label": {"102": "N", "205": "N"},
+          "expected_stereo": {"211": "S", "213": "S"}
+        },
+        {
+          "id": "mta",
+          "smiles": "[*:223][S:221][CH3:222]",
+          "abbrev": {"223": "Ado"},
+          "show": [222]
+        },
+        {
+          "id": "lys",
+          "smiles": "[*:201][CH2:202][CH2:203][CH2:204][CH2:206][NH2:207]",
+          "residue": {"201": "Lys238"}
+        }
+      ],
+      "arrows": [
+        {"id": "a7", "from": "lys:207", "to": ["lys:207", "plp:114"]},
+        {"id": "a8", "from": "plp:114-205", "to": "plp:205"}
+      ]
+    },
+    {
+      "id": "P",
+      "title": "Products and regenerated internal aldimine",
+      "species": [
+        {
+          "id": "plp",
+          "smiles": "[C:101]1([CH3:107])=[N:102][CH:103]=[C:104]([CH2:108][O:109][P:110](=[O:111])([O-:112])[O-:113])[C:105]([CH:114]=[NH+:207][CH2:206][CH2:204][CH2:203][CH2:202][*:201])=[C:106]1[OH:115]",
+          "residue": {"201": "Lys238"}
+        },
+        {
+          "id": "prod",
+          "smiles": "[NH3+:300][C@@:301]1([C:302](=[O:304])[O-:305])[CH2:303][C@@H:306]1[CH3:307]",
+          "show": [307],
+          "expected_stereo": {"301": "S", "306": "S"}
+        },
+        {
+          "id": "mta",
+          "smiles": "[*:223][S:221][CH3:222]",
+          "abbrev": {"223": "Ado"},
+          "show": [222]
+        }
+      ]
+    }
+  ],
+  "reaction_arrows": [
+    {"from": "E", "to": "Q", "kind": "single"},
+    {"from": "Q", "to": "C", "kind": "single"},
+    {"from": "C", "to": "P", "kind": "single", "above": "product release / PLP regeneration", "summary": true}
+  ]
+}

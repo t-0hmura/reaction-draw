@@ -9974,20 +9974,29 @@ function placeLonePairs(mol, ctx, job) {
       const key = `pair${pairIndex}`;
       mol.atoms[i].pairs = pairIndex + 1;
       const reacting = pairIndex === 0 && target;
+      const z = f.size * ctx.ratio(mol.atoms[i]), dotRadius = 0.09 * z;
+      const need = dotRadius + R.CHARGE_CLEAR_PT * ctx.pt;
+      let bondGap;
       let angle2 = 90, digit = false, firstClear = -Infinity;
       for (const countBlocks of [true, false]) {
         let best = Infinity, bestClear = -Infinity, axialClear = false, pick2 = 90, pickOpen = false;
-        for (const deg2 of [90, 270, 0, 180, 45, 135, 225, 315].filter((a) => !used.includes(a))) {
-          if (deg2 % 90 && axialClear) continue;
+        let cramped = false;
+        for (const deg2 of pairDirections()) {
+          const fine = deg2 % 45 !== 0;
+          if (used.includes(deg2) || !fine && deg2 % 90 && axialClear) continue;
           mol.atoms[i].angles = { ...saved, ...Object.fromEntries(used.map((a, k) => [`pair${k}`, a])), [key]: deg2 };
           const d = render2(mol, f, measure, L), pair2 = d.electrons.find((e) => e.atom === i && e.key === key);
           if (!pair2) continue;
-          const z = f.size * ctx.ratio(mol.atoms[i]), dotRadius = 0.09 * z;
           const dots = pairDots(px[i], pair2.at, z);
           if (!pairInRange(px[i], dots)) continue;
           const own = (poly) => dots.some((dot2) => poly.every(([x, y]) => dist([x, y], dot2) <= dotRadius + 0.1));
           const movableCharges = d.electrons.filter((e) => e.key === "charge" && mol.atoms[e.atom].circled && !(job.fixedChargeAngles ?? []).includes(e.atom));
-          fixedInk ??= inkOf2(mol, ctx, job, d).filter((x) => ["caption", "arrow", "shape"].includes(x.kind));
+          if (!bondGap) {
+            const shapes = inkOf2(mol, ctx, job, d, { fixed: fixedInk ?? void 0 });
+            fixedInk ??= shapes.filter((x) => ["caption", "arrow", "shape"].includes(x.kind));
+            bondGap = partnerGap(shapes.filter((x) => x.kind === "bond" || x.kind === "hbond").map((x) => x.poly), need);
+          }
+          const short2 = need - bondGap(dots.map((dot2) => [dot2]));
           const ink = [...d.polygons.filter((poly) => !own(poly) && !movableCharges.some((e) => poly.every(([x, y]) => dist([x, y], e.at) <= 0.34 * f.size * ctx.ratio(mol.atoms[e.atom]) + f.line / 2 + 0.6))), ...fixedInk.filter((x) => x.poly).map((x) => x.poly)];
           const field = new Field(pad(union3(dots.map((p) => [p[0], p[1], p[0], p[1]])), 12), { polys: ink, boxes: fixedInk.filter((x) => x.box).map((x) => x.box) });
           let clear = Math.min(...dots.map((dot2) => field.at(dot2) - dotRadius));
@@ -10019,11 +10028,21 @@ function placeLonePairs(mol, ctx, job) {
           if (!(deg2 % 90) && clear >= 1 && sep >= 35 && !away) axialClear = true;
           const hooked = pairIndex === 0 && target && hookDirs(mol, job, i, px).some((h) => angDiff(deg2, h) < 70) ? 100 : 0;
           const score = Math.max(0, 1 - clear) * 1e3 + Math.max(0, 35 - sep) * 30 + (deg2 % 90 ? 180 : 0) + (away ? 1e3 : 0) + hooked + (pairIndex === 0 && target ? angDiff(deg2, want) + narrow(deg2) : -sep * 0.2);
-          if (score < best) {
+          if (fine && (short2 > 0 || clear <= 0 || away)) continue;
+          if (fine && cramped || score < best) {
             best = score;
             pick2 = deg2;
             bestClear = clear;
-            pickOpen = !(deg2 % 90) && clear >= 1 && sep >= 35 && !away && !hooked;
+            cramped = short2 > 0;
+            pickOpen = !cramped && !(deg2 % 90) && clear >= 1 && sep >= 35 && !away && !hooked;
+          }
+        }
+        function* pairDirections() {
+          yield* [90, 270, 0, 180, 45, 135, 225, 315];
+          const start = pick2;
+          for (let delta = 5; cramped && delta < 45; delta += 5) {
+            yield (start + delta) % 360;
+            yield (start - delta + 360) % 360;
           }
         }
         if (countBlocks) {

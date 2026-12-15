@@ -114,7 +114,7 @@ For bold or uneven arrows (`weight`, `ratio`) and custom endpoints (`from_pt`, `
 
 ### Hand placement
 
-Omit these species keys so the layout engine places every species automatically. Use them only when the user asks for a layout change (SKILL.md step 3).
+Omit these species keys so the layout engine places every species automatically. Use them only for a requested layout change or a final `NEXT: LAYOUT FIX` (SKILL.md step 3). Edit only the named panel. Keep atom maps, stereochemistry, bonds and arrow endpoints unchanged.
 
 | Key | Meaning |
 |---|---|

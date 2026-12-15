@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Explicit perspective views. Atom order comes from the author, never from the layout."""
+"""Perspective views retain the supplied cyclic order and substituent directions."""
+from itertools import combinations, product
 import math
 from iupac_features import fail
+from rules import RULES
+from svg_geometry import crosses, dist_pt_seg
 
 
 # Coordinates in bond lengths, y down. The first and fourth atoms are the
@@ -11,6 +14,124 @@ RINGS = {
     'boat': [(-1.35, -.53), (-.5, 0), (.5, 0), (1.35, -.53), (.5, .57), (-.5, .57)],
     'haworth': [(-1.25, 0), (-.5, -.66), (.5, -.66), (1.25, 0), (.5, .66), (-.5, .66)],
 }
+
+
+def conflicts(edges, xy):
+    """Unsafe pairs of perspective strokes. A dashed contact may cross a
+    single bond. Keep double lines readable and separate nearly coincident rays."""
+    def direction(a, b):
+        x, y = xy[a]
+        u, v = xy[b]
+        return math.degrees(math.atan2(v - y, u - x))
+
+    for (a, b, order, style), (c, d, other, kind) in combinations(edges, 2):
+        if {a, b} == {c, d}:
+            continue
+        if {a, b} & {c, d}:
+            root = a if a in (c, d) else b
+            left, right = (b if a == root else a), (d if c == root else c)
+            diff = abs(math.remainder(direction(root, left) - direction(root, right), 360))
+            if diff < RULES['ALONG_DEG'] and 'partial' not in (style, kind):
+                yield (a, b, c, d), 'leave the same atom at %.1f degrees' % diff
+        elif crosses(xy[a], xy[b], xy[c], xy[d]):
+            # A perspective crossing between single strokes can be intentional.
+            angle = abs(math.remainder(direction(a, b) - direction(c, d), 180))
+            if max(order, other) >= 2 or ('partial' not in (style, kind) and angle < RULES['CROSS_DEG']):
+                yield (a, b, c, d), 'cross at %.1f degrees' % angle
+
+
+def _shared_chair(sp, ring):
+    """A second six-membered ring shares two bonds with the chair.
+    Fit the return path to BOTH anchors before placing the substituents.
+    A branch translated from its first anchor alone can tear the other end."""
+    atoms = sp['graph']['atoms']
+    edges, adj = [], {a['map']: [] for a in atoms}
+    for b in sp['graph']['bonds']:
+        u, v = (atoms[b[k]]['map'] for k in ('a', 'b'))
+        adj[u].append(v)
+        adj[v].append(u)
+        style = sp['bond_style'].get((u, v), sp['bond_style'].get((v, u)))
+        edges.append((u, v, b['order'], style))
+    partial = {frozenset((u, v)) for u, v, _, st in edges if st == 'partial'}
+    if len(partial) != 2:
+        return None
+    # The two changing edges bound the shared arc. Preserve the order around
+    # the chair, including the face of every stereocenter.
+    bridges = []
+    for i in range(6):
+        ids = ring[i:] + ring[:i]
+        if not all(frozenset((ids[k], ids[k + 1])) in partial for k in (-1, 2)):
+            continue
+        for a, c in product(adj[ids[0]], adj[ids[2]]):
+            if a in ring or c in ring or a == c:
+                continue
+            for b in adj[a]:
+                if b not in ring and b in adj[c]:
+                    bridges.append((ids, (a, b, c)))
+    if len(bridges) != 1:
+        return None
+    ids, bridge = bridges[0]
+    core = set(ids + list(bridge))
+    # Only decorate unbranched attachments or a terminal fan. More complex
+    # systems keep the author's projection and follow the regular checks.
+    branches = []
+    for root in (*ids, *bridge):
+        outside = [m for m in adj[root] if m not in core]
+        if not outside:
+            continue
+        m = outside[0]
+        leaves = [j for j in adj[m] if j != root]
+        if len(outside) != 1 or len(leaves) > 2 or any(len(adj[j]) != 1 for j in leaves):
+            return None
+        branches.append((root, m, leaves))
+    if len(core) + sum(1 + len(leaves) for _, _, leaves in branches) != len(atoms):
+        return None
+
+    def step(origin, angle, length=1.):
+        return (origin[0] + length * math.cos(angle), origin[1] + length * math.sin(angle))
+
+    def direction(a, b):
+        return math.atan2(b[1] - a[1], b[0] - a[0])
+
+    def candidate(span, extension):
+        pos = dict(zip(ids, RINGS['chair']))
+        # Translate the opposite half along the forming and breaking bonds.
+        for m in ids[3:]:
+            pos[m] = tuple(a + (span - 1) * b for a, b in zip(pos[m], RINGS['chair'][-1]))
+        start, end = pos[ids[0]], pos[ids[2]]
+        # Rotate the four sides of a regular half-hexagon onto the chord.
+        theta = direction(start, end)
+        scale = math.dist(start, end) / math.sqrt(3)
+        for m, turn in zip(bridge, (-3, -1, 1)):
+            start = pos[m] = step(start, theta + turn * math.pi / 6, scale)
+        for root, m, leaves in branches:
+            p = pos[root]
+            angles = [direction(p, pos[j]) for j in adj[root] if j in core]
+            # The bisector outside the ring, including at a concave corner.
+            center = ids if root in ids else [*ids[:3], *bridge]
+            mid = tuple(sum(pos[j][k] for j in center) / 6 for k in (0, 1))
+            if len(angles) == 2:
+                a = sum(angles) / 2
+                if math.cos(a - direction(mid, p)) < 0:
+                    a += math.pi
+            else:
+                a = max((k * math.pi / 6 for k in range(12)),
+                        key=lambda v: min(abs(math.remainder(v - t, 2 * math.pi)) for t in angles))
+            pos[m] = step(p, a, extension if leaves else 1.)
+            for j, shift in zip(leaves, (-1, 1)):
+                pos[j] = step(pos[m], a + shift * math.pi / 3)
+        return pos
+
+    labels = {a['map'] for a in atoms if a['symbol'] != 'C'} | set(sp['label']) | set(sp['show'])
+
+    def rank(pos):
+        # Reserve a label width and clearance from non-adjacent strokes.
+        crowd = sum(max(0., 1. - math.dist(pos[a], pos[b])) for a, b in combinations(labels, 2))
+        crowd += sum(max(0., .5 - dist_pt_seg(*pos[a], *pos[b], *pos[c]))
+                     for a in labels for b, c, _, _ in edges if a not in (b, c))
+        return sum(1 for _ in conflicts(edges, pos)), round(crowd, 4)
+    spans = (RULES['STRETCH_MAX'], RULES['STRETCH_CAP'])
+    return min((candidate(s, l) for s in spans for l in (1., *spans)), key=rank)
 
 
 def prepare(sp, view):
@@ -42,6 +163,8 @@ def prepare(sp, view):
     if not all(frozenset(pair) in edges for pair in required):
         fail('%s.conformation: atoms must follow the bonds of the requested projection' % sid)
     xy = dict(zip(ids, points))
+    if kind == 'chair' and sp.get('ts') and not (view.get('up') or view.get('down')):
+        xy = _shared_chair(sp, ids) or xy
     for name, sign in [('up', -1), ('down', 1)]:
         substituents = view.get(name, [])
         if not valid(substituents):
@@ -89,7 +212,7 @@ def place(sp, pos):
 
 def reserve_ink(sp, pos, style):
     """A common scale for a clipped TS view keeps all bond angles and relative depths."""
-    from rules import NUMBERED, RULES
+    from rules import NUMBERED
     atoms = {a['map']: a for a in sp['graph']['atoms']}
     named = {m for m, a in atoms.items() if m in sp['show'] or m in sp['label'] or a['symbol'] != 'C'}
     marked = [pair for pair, st in sp['bond_style'].items() if st == '1.5']

@@ -63,6 +63,36 @@ LAYOUT_NEXT = ('NEXT: the script has already fixed what it can of the layout; do
                'otherwise hand over the figure and report its FIX lines in plain words.')
 VERSIONS_NEXT = 'NEXT: hand over the BEST figure and report its FIX lines in plain words.'
 VERSION_ENV = 'REACTION_DRAW_VERSION'               # set for each drawing of a --versions run (one NEXT line for them all)
+
+
+def layout_next(result):
+    """Offer a single, local edit only for explicitly diagnosed residual geometry failures."""
+    actions = {
+        'perspective overlap': ('separate the named bonds. For a ring projection, remove any unrequested up/down '
+                                'overrides first, or place an outside substituent with conformation.up or down. '
+                                'Keep the ring order. Use xy only without a projection'),
+        'lone pair clearance': ('open the angle beside the marked atom by moving the neighboring branch with xy. '
+                                'Keep the lone pair and the arrow endpoints')
+    }
+    if not result.get('failed') or not set(result['failed']) <= check_rules.LAYOUT_ACTIONS:
+        return LAYOUT_NEXT
+    edits, affected = {}, set()
+    for check in result['failed']:
+        for finding in result['checks'][check]['findings']:
+            action = actions.get(getattr(finding, 'kind', None))
+            panels = getattr(finding, 'panels', ()) or {a.split('.', 1)[0] for a in getattr(finding, 'atoms', ())}
+            if len(panels) != 1:
+                return LAYOUT_NEXT
+            panel, = panels
+            affected.add(panel)
+            if action:
+                edits[panel, action] = 'panel %s: %s' % (panel, action)
+    if not edits or affected != {p for p, action in edits}:
+        return LAYOUT_NEXT
+    return ('NEXT: LAYOUT FIX: ' + '. '.join(edits.values()) + '. Edit only the indicated layout in the input. '
+            'Keep connectivity, stereochemistry and conformation. Check the input and redraw once within the two-drawing limit.')
+
+
 # The state is published last. Input errors cannot replace a previous complete drawing.
 OUTPUTS = ('figure.cdxml', 'figure.svg', 'figure.png', 'figure_small.png', '.state.json')
 
@@ -2205,7 +2235,7 @@ def _run(spec_path, out_dir, png_width=None, octet_dir=None, node_modules=None, 
     lines.append('files: ' + ', '.join(files))
     lines.append('RESULT: %s' % ('all checks pass' if ok else 'CHECKS FAILED'))
     if not ok and not os.environ.get(VERSION_ENV):
-        lines.append(LAYOUT_NEXT)
+        lines.append(layout_next(result))
     audit = check_rules.audit_lines(fig.features)
     _write_state(out, state=fig.state, checks={'result': result, 'times_s': times,
                              'backend_times_s': backend_times, 'files': files, 'retry_counts': retry_counts,

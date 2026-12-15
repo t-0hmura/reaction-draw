@@ -50,7 +50,7 @@ SUITES = {
         polymer_sru_9 radical_1 radical_2 radical_plus_1 radical_plus_2 set79_1 set79_2 set79_3
     '''.split(),
     'layout': '''
-        aldol_1 beza_1 chymo_1 chymo_2 chymo_3 chymo_4 cm_1 cmts_1 metal_1 metal_2 orf30_1 radical_1
+        aldol_1 beza_1 chymo_1 chymo_2 chymo_3 chymo_4 cm_1 cmts_1 cmts_2 metal_1 metal_2 orf30_1 orf30_2 radical_1
         styrene_1 styrene_2 styrene_3 styrene_4
     '''.split(),
     'examples': '''
