@@ -653,6 +653,20 @@ TEXT_APART_BONDS = 0.6      # least white space between two names (texts, residu
                             # keeps 0.8 (layout.TEXT_APART)
 
 
+def _same_line(a, b):
+    return min(a[3], b[3]) - max(a[1], b[1]) >= 0.6 * min(a[3] - a[1], b[3] - b[1])
+
+
+def folded_h_boxes(fig):
+    return {(ref, tuple(box)) for ref, kind, text, box in fig.texts()
+            if kind == 'label' and text == 'H' and ref and fig.atoms[ref]['el'] != 'H'}
+
+
+def separate_labels(shared, a, b, folded):
+    # A shared neighbour fixes the angle, but O beside HN on one line can read as OH.
+    return not shared or (folded and _same_line(a, b))
+
+
 def det_overlap_text_text(f):
     items = f.texts()
     out = []
@@ -693,11 +707,13 @@ def det_overlap_text_text(f):
         nbr[b['a']].add(b['b'])
         nbr[b['b']].add(b['a'])
     labels = [(o, t, b) for o, k, t, b in items if k == 'label' and o]
+    hydrogens = folded_h_boxes(f)
     near = {}
     for i, (oa, ta, ba) in enumerate(labels):
         for ob, tb, bb in labels[i + 1:]:
-            if oa == ob or frozenset((oa, ob)) in bonded or oa.split('.', 1)[0] != ob.split('.', 1)[0] \
-                    or nbr[oa] & nbr[ob]:
+            if oa == ob or frozenset((oa, ob)) in bonded or oa.split('.', 1)[0] != ob.split('.', 1)[0]:
+                continue
+            if not separate_labels(nbr[oa] & nbr[ob], ba, bb, (oa, ba) in hydrogens or (ob, bb) in hydrogens):
                 continue
             g = box_gap(ba, bb)
             if 0 <= g < LETTER_CLEAR_PT:
@@ -3798,7 +3814,7 @@ def det_species_gap(f):
             sb = group[ref]
             if sb == sa or sb.split('.', 1)[0] != sa.split('.', 1)[0] or frozenset((owner, ref)) in exempt:
                 continue
-            if min(box[3], other[3]) - max(box[1], other[1]) < 0.6 * min(box[3] - box[1], other[3] - other[1]):
+            if not _same_line(box, other):
                 continue                                 # not on the same line (a letter raised or dropped half a line)
             gap = max(other[0] - box[2], box[0] - other[2])
             if gap < limit and gap < near.get(sb, (limit,))[0]:

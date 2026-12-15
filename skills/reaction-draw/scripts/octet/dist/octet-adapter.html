@@ -9474,7 +9474,9 @@ function bondVisible(mol, d, ctx, cls, bi) {
 function piecesOf2(mol, d, ctx) {
   const { f, measure } = ctx, px = atomPxOf(mol), key = (p) => `${Math.round(p[0] * 2)} ${Math.round(p[1] * 2)}`;
   const at = /* @__PURE__ */ new Map();
-  px.forEach((p, i) => at.set(key(p), i));
+  px.forEach((p, i) => {
+    if (!mol.atoms[i].hidden) at.set(key(p), i);
+  });
   const out = mol.atoms.map(() => []);
   d.labels.forEach((l, k) => {
     const a = d.labelAt[k] ? at.get(key(d.labelAt[k])) : void 0;

@@ -362,6 +362,26 @@ class Inputs(unittest.TestCase):
             result['checks'][name]['findings'] = [cr.Finding('unrelated')]
             self.assertNotIn('LAYOUT FIX', dr.layout_next(result))
 
+    def test_folded_h_between_two_labels_on_the_same_carbon(self):
+        import check_rules as cr
+        o, n, c = 'p.m:1', 'p.m:2', 'p.m:3'
+        labels = [(o, 'label', 'O', (0, 0, 7, 7)), (n, 'label', 'N', (15, 0, 21, 7))]
+        f = SimpleNamespace(report={'texts': []}, texts=lambda: labels, residue_atoms=lambda: {},
+                            atoms={o: {'el': 'O'}, n: {'el': 'N'}},
+                            bonds=[dict(a=c, b=o), dict(a=c, b=n)])
+        labels.append((n, 'label', 'H', (8, 0, 14, 7)))
+        self.assertEqual([m.kind for m in cr.det_overlap_text_text(f)], ['letters near'])
+        items = [(r, kind, box) for r, kind, _, box in labels]
+        failing = {}
+        dr._room_gaps(f, items, [], failing=failing)
+        self.assertIn((o, n), failing)
+        self.assertFalse(dr._room_gaps(f, items, [], {n: (4, 0)}))
+        labels[-1] = (n, 'label', 'H', (15, 8, 21, 15))
+        self.assertFalse(cr.det_overlap_text_text(f))
+        # The shared centre still permits two element symbols close together.
+        labels[1] = (n, 'label', 'N', (8, 0, 14, 7))
+        self.assertFalse(cr.det_overlap_text_text(f))
+
     def test_pair_dot_to_bond_clearance(self):
         import check_rules as cr
         bond = cr.box_shape((0, 0, .6, 14.4))

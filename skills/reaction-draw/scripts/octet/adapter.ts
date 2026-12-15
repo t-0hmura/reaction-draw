@@ -579,7 +579,8 @@ function bondVisible(mol: any, d: any, ctx: Ctx, cls: string[], bi: number): {le
 function piecesOf(mol: any, d: any, ctx: Ctx) {
   const {f, measure} = ctx, px = atomPxOf(mol), key = (p: Pt) => `${Math.round(p[0] * 2)} ${Math.round(p[1] * 2)}`;
   const at = new Map<string, number>();
-  px.forEach((p, i) => at.set(key(p), i));
+  // A folded H has coordinates but no label of its own. It can coincide with a visible atom.
+  px.forEach((p, i) => { if (!mol.atoms[i].hidden) at.set(key(p), i); });
   // box: the advance from the cap ascent to the lowest ink; ink: the glyphs' own ink (what a reader sees and what
   // check_rules.py measures numbers against)
   const out: {text: string; box: Box; ink: Box; sign: boolean; k: number}[][] = mol.atoms.map(() => []);

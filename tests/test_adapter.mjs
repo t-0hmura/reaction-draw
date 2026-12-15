@@ -7,7 +7,7 @@ const scripts = new URL('../skills/reaction-draw/scripts/', import.meta.url);
 const html = fs.readFileSync(new URL('octet/dist/octet-adapter.html', scripts), 'utf8');
 const source = html.match(/<script type="module">([\s\S]+)<\/script>/)[1];
 const exportsForTest = `
-export {L, Field, inkRows, nearerBox, beyond, arrowClearance, betterRoute, routeLimit, routeChecks, restorePlacement, terminalLigands, pairDots, pairInRange, frameBottom, gapFraction, unpairedTarget, frameInk, partnerGap, polysMeet, drawnShapes, stretchArrowBonds, arrowShapes, arrowPath, frameStyle, DEFAULT_STYLE};
+export {L, Field, inkRows, piecesOf2 as piecesOf, nearerBox, beyond, arrowClearance, betterRoute, routeLimit, routeChecks, restorePlacement, terminalLigands, pairDots, pairInRange, frameBottom, gapFraction, unpairedTarget, frameInk, partnerGap, polysMeet, drawnShapes, stretchArrowBonds, arrowShapes, arrowPath, frameStyle, DEFAULT_STYLE};
 export const setRules = (r) => { R = r; };
 `;
 globalThis.window = globalThis;
@@ -31,6 +31,18 @@ if (process.argv[2] === '--route-cases') {
 const cases = [];
 const test = (name, fn) => cases.push([name, fn]);
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != ${b}`);
+
+test('a hidden hydrogen cannot own the visible label at the same position', () => {
+  const oxygen = {location: [0, 0], label: 'O'};
+  const hydrogen = {location: [0, 0], label: 'H', hidden: true};
+  const d = {labelAt: [[0, 0]], labels: [{text: 'O', x: 0, y: 7, size: 10}]};
+  const ctx = {f: {size: 10}, measure: () => ({outline: [], width: 7, ascent: 7})};
+  for (const atoms of [[oxygen, hydrogen], [hydrogen, oxygen]]) {
+    const pieces = A.piecesOf({atoms}, d, ctx);
+    assert.equal(pieces[atoms.indexOf(oxygen)][0].text, 'O');
+    assert.equal(pieces[atoms.indexOf(hydrogen)].length, 0);
+  }
+});
 
 test('pixel distances: arbitrary row order against every ink pixel', () => {
   const w = 17, h = 13;

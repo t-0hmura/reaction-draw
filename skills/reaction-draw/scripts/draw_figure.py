@@ -1377,14 +1377,18 @@ def _room_gaps(fig, items, segs, shift=None, failing=None):
     bonded = {frozenset((b['a'], b['b'])) for b in fig.bonds}
     letters = {o for o, k, t, _ in fig.texts() if k == 'label' and o and any(ch.isalpha() for ch in t)
                and not fig.atoms.get(o, {}).get('ts')}
-    nbr = collections.defaultdict(set)              # two atoms bonded to one atom: their letters need ROOM_MARK_PT only
+    nbr = collections.defaultdict(set)
     for b in fig.bonds:
         nbr[b['a']].add(b['b'])
         nbr[b['b']].add(b['a'])
-    boxes = []
+    boxes, shifted_h = [], set()
+    hydrogens = check_rules.folded_h_boxes(fig)
     for ref, kind, box in items:
         dx, dy = shift.get(ref, zero)
-        boxes.append((ref, kind, (box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy)))
+        moved = (box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy)
+        if (ref, box) in hydrogens:
+            shifted_h.add((ref, moved))
+        boxes.append((ref, kind, moved))
     out = {}
     def note(ra, rb, g, need=ROOM_MARK_PT):
         # stored as the gap that falls as far short of ROOM_PT as g falls short of need (ROOM_CHECKED times for a pair
@@ -1403,7 +1407,8 @@ def _room_gaps(fig, items, segs, shift=None, failing=None):
             if {ka, kb} == {'label_number', 'number'}:
                 continue                              # the free number is seated separately around the fixed caption
             if ka == kb == 'label':                   # as check_rules.det_overlap_text_text measures it
-                note(ra, rb, check_rules.box_gap(a, b), ROOM_MARK_PT if nbr[ra] & nbr[rb] else ROOM_PT)
+                full = check_rules.separate_labels(nbr[ra] & nbr[rb], a, b, (ra, a) in shifted_h or (rb, b) in shifted_h)
+                note(ra, rb, check_rules.box_gap(a, b), ROOM_PT if full else ROOM_MARK_PT)
             elif {ka, kb} == {'circle', 'label'}:     # as check_rules.det_overlap_charge measures it
                 c, r = disk(a if ka == 'circle' else b)
                 note(ra, rb, check_rules.pt_box_gap(c, b if ka == 'circle' else a) - r, ROOM_PT)
