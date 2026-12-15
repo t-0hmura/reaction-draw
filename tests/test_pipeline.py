@@ -327,6 +327,19 @@ class Inputs(unittest.TestCase):
                 for x, y in zip(delta(original, m), delta(enlarged, m)):
                     self.assertAlmostEqual(x * ratio, y)
 
+    def test_chair_with_five_membered_return_path(self):
+        import math
+        ring = [1, 2, 3, 4, 5, 6]
+        sp = dict(id='s', smiles='[CH:1]12[CH2:2][CH:3]([CH2:7][CH2:8]2)[CH2:4][CH2:5][CH2:6]1',
+                  ts=True, bond_style={'3-4': 'partial', '6-1': 'partial'},
+                  conformation=dict(kind='chair', atoms=ring))
+        xy = load([dict(id='T', species=[sp])])['species'][0]['xy']
+        self.assertEqual(set(xy), set(range(1, 9)))
+        for a, b in [(8, 7), (7, 3)]:
+            self.assertAlmostEqual(math.dist(xy[a], xy[b]), math.dist(xy[1], xy[8]))
+        sp['conformation']['atoms'] = ring[2:] + ring[:2]
+        self.assertEqual(load([dict(id='T', species=[sp])])['species'][0]['xy'], xy)
+
     def test_bridged_chair(self):
         import math
         from svg_geometry import crosses
@@ -1151,6 +1164,15 @@ class Search(unittest.TestCase):
         self.assertLess(fixed['panels'][0]['atoms'][2]['y'], -1.)
         panel['hbonds'].append([b, c])
         self.assertEqual(list(dr._separate_products(fig, result, None)), [])
+
+    def test_label_touching_an_unrelated_hydrogen_bond(self):
+        a, b, c = 'P.a:1', 'P.b:2', 'P.c:3'
+        fig = SimpleNamespace(atoms={r: dict(species=r[:-2]) for r in (a, b, c)})
+        finding = SimpleNamespace(atoms=(a, b, c), hbonds=[(b, c)], value=-.7)
+        result = dict(checks=dict(overlap_text_bond=dict(findings=[finding])))
+        self.assertEqual(list(dr._spacing_pairs(fig, result)), [(b, a, -.7, None)])
+        fig.atoms[a]['species'] = 'P.c'
+        self.assertEqual(list(dr._spacing_pairs(fig, result)), [])
 
     def test_spacing_moves_hydrogen_bond_partners_and_releases_routes(self):
         a, b, c = 'P.a:1', 'P.b:2', 'P.c:3'

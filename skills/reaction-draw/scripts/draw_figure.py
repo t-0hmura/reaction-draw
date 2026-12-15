@@ -826,11 +826,19 @@ def _gap_shifts(fig, group, panel_id, dx, dy, short, ink):
 
 
 def _spacing_pairs(fig, result):
-    """A short gap moves molecules apart. A dotted line near its own charge moves sideways."""
+    """Separate molecules or move a dotted line away from a label or charge."""
     checks = result['checks']
     for hit in checks.get('species_gap', {}).get('findings', ()):
         if hit.kind == 'species gap':
             yield hit.atoms[0], hit.atoms[1], hit.value, None
+    for hit in checks.get('overlap_text_bond', {}).get('findings', ()):
+        if hit.hbonds and len(hit.atoms) == 3:
+            # The label belongs to a third molecule. Move it with its partners,
+            # preserving the full hydrogen bond that touched the label.
+            label, a, b = hit.atoms
+            sid = fig.atoms[label]['species']
+            if all(fig.atoms[r]['species'] != sid for r in (a, b)):
+                yield a, label, hit.value, None
     for hit in checks.get('overlap_charge', {}).get('findings', ()):
         if not hit.hbonds or len(hit.atoms) != 1:
             continue
@@ -875,7 +883,8 @@ def _separate_products(fig, result, job, fixed=()):
                 shifts = [(side * dy / length * m, -side * dx / length * m) for m in GAP_MARGINS]
             elif panel.get('curved') or panel.get('hbonds'):
                 if ink is None:
-                    _, ink = check_rules.species_ink(fig)
+                    hits = result['checks'].get('overlap_text_bond', {}).get('findings', ())
+                    _, ink = check_rules.species_ink(fig, contacts=any(h.hbonds for h in hits))
                 shifts = _gap_shifts(fig, group, panel['id'], dx, dy, short, ink)
             else:
                 shifts = [(dx / length * (short + margin), dy / length * (short + margin)) for margin in GAP_MARGINS]
@@ -1169,7 +1178,7 @@ def optimize_layout(spec, search, fig, result, initial_job=None):
     def separate():
         # The same contact can also fail a label or bond check. Evaluate
         # spacing whenever it is implicated, then check the whole candidate.
-        if search.left and set(cur['failed']) & {'species_gap', 'overlap_charge'}:
+        if search.left and set(cur['failed']) & {'species_gap', 'overlap_charge', 'overlap_text_bond'}:
             jobs = _separate_products(cur_fig, cur, cur_job, pinned)
             # The spacing search already ranks shifts by clearance and then distance.
             keep(search.improve(jobs, cur_fig, cur, cur_job, 'molecular groups moved apart', preference=lambda i: i))

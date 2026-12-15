@@ -3757,8 +3757,8 @@ def det_figure_style(f):
     return out
 
 
-def species_ink(f):
-    """Group the visible marks used to measure and plan intermolecular spacing."""
+def species_ink(f, *, contacts=False):
+    """Include dotted lines and anchored text when planning clearance around a contact."""
     groups = collections.defaultdict(list)
     group = {ref: _gap_group(a, f.nbrs) for ref, a in f.atoms.items()}
     # The metal and its haptic ligand are one connected complex. The centroid
@@ -3783,8 +3783,13 @@ def species_ink(f):
     for pair in f.report['lone_pairs']:
         for dot in pair['dots']:
             add(pair['ref'], disk_shape(dot, pair['radius']))
+    if contacts:
+        for ref, kind, _, box in f.texts():
+            if kind == 'text':
+                add(ref, box_shape(box))
+    kinds = ('bond', 'hbond') if contacts else ('bond',)
     for shape in f.scene()['bonds']:
-        if shape.owner and shape.owner[0] == 'bond':
+        if shape.owner and shape.owner[0] in kinds:
             add(shape.owner[1][0], shape)
     return group, groups
 

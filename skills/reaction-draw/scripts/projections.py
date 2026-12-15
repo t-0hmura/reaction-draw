@@ -41,7 +41,7 @@ def conflicts(edges, xy):
 
 
 def _shared_chair(sp, ring):
-    """A second six-membered ring shares two bonds with the chair.
+    """A five- or six-membered ring shares two bonds with the chair.
     Fit the return path to BOTH anchors before placing the substituents.
     A branch translated from its first anchor alone can tear the other end."""
     atoms = sp['graph']['atoms']
@@ -65,6 +65,8 @@ def _shared_chair(sp, ring):
         for a, c in product(adj[ids[0]], adj[ids[2]]):
             if a in ring or c in ring or a == c:
                 continue
+            if c in adj[a]:
+                bridges.append((ids, (a, c)))
             for b in adj[a]:
                 if b not in ring and b in adj[c]:
                     bridges.append((ids, (a, b, c)))
@@ -99,17 +101,18 @@ def _shared_chair(sp, ring):
         for m in ids[3:]:
             pos[m] = tuple(a + (span - 1) * b for a, b in zip(pos[m], RINGS['chair'][-1]))
         start, end = pos[ids[0]], pos[ids[2]]
-        # Rotate the four sides of a regular half-hexagon onto the chord.
+        # Fit the return path of a regular polygon to the shared chord.
         theta = direction(start, end)
-        scale = math.dist(start, end) / math.sqrt(3)
-        for m, turn in zip(bridge, (-3, -1, 1)):
-            start = pos[m] = step(start, theta + turn * math.pi / 6, scale)
+        half_turn = math.pi / (len(bridge) + 3)
+        scale = math.dist(start, end) / (2 * math.cos(half_turn))
+        for i, m in enumerate(bridge):
+            start = pos[m] = step(start, theta + (2*i - len(bridge)) * half_turn, scale)
         for root, m, leaves in branches:
             p = pos[root]
             angles = [direction(p, pos[j]) for j in adj[root] if j in core]
             # The bisector outside the ring, including at a concave corner.
             center = ids if root in ids else [*ids[:3], *bridge]
-            mid = tuple(sum(pos[j][k] for j in center) / 6 for k in (0, 1))
+            mid = tuple(sum(pos[j][k] for j in center) / len(center) for k in (0, 1))
             if len(angles) == 2:
                 a = sum(angles) / 2
                 if math.cos(a - direction(mid, p)) < 0:
