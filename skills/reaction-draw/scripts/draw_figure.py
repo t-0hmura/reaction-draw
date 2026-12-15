@@ -1177,11 +1177,24 @@ def optimize_layout(spec, search, fig, result, initial_job=None):
 
 
 def _bend_jobs(fig, result, job):
-    """Move the middle of an automatic arc by half the clearance in either direction, keeping its ends."""
+    """Adjust automatic arcs before export, keeping their ends and the direction of curvature."""
     resolved, options = job
     automatic = {c['id'] for c in fig.curved if c.get('electrons', 2) == 2 and c.get('bend') is None}
+    pairs = {c['id']: frozenset(c['to']['refs']) for c in fig.curved
+             if c.get('electrons') == 1 and c.get('to', {}).get('kind') == 'gap' and c.get('bend') is None}
     fixed = _fixed_curved(fig.saved, lambda i: True)
     for w in result['checks'].get('arrows_clear', {}).get('warnings', ()):
+        if w.kind == 'arrow' and len(w.arrows) == 2:
+            a, b = w.arrows
+            if a in pairs and pairs[a] == pairs.get(b):
+                # Try each of the two shallowest standard bends on one fishhook at a time.
+                # The tips must still point at the same place on the forming bond.
+                arc = fixed.get(a)
+                for bend in (0.18, 0.3):
+                    if arc and abs(arc['bend']) > bend:
+                        adjusted = dict(arc, bend=math.copysign(bend, arc['bend']))
+                        yield resolved, dict(options, fixedCurved={**fixed, a: adjusted})
+            continue
         if w.kind != 'bond' or w.arrows[0] not in automatic:
             continue
         aid = w.arrows[0]
@@ -1217,7 +1230,7 @@ def _plan_layout(spec, resolved, out, args, wrap, plan):
             s[0] == 'route' for s in current.get('signals') or ()):
         placed = search.cache[search.key((job[0], wrap(job[1])))][0]
         bends = _bend_jobs(placed, current, job)
-        _, checked, candidate, why = search.improve(bends, placed, current, job, 'arrow clear of bond')
+        _, checked, candidate, why = search.improve(bends, placed, current, job, 'arrow clearance')
         if why and _near_count(checked) < _near_count(current) and not _added_warnings(current, checked):
             search.remember(candidate, checked, reasons + why)
     plan['seed'] = _verdict(start)

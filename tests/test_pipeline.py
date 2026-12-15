@@ -1051,6 +1051,32 @@ class Search(unittest.TestCase):
             fig.curved = [dict(id='A', **overrides)]
             self.assertEqual(candidates(), [])
 
+    def test_close_fishhooks_keep_both_tips_and_their_sources(self):
+        target = dict(kind='gap', refs=['br', 'c'])
+        arrows = [dict(id='A', electrons=1, to=target),
+                  dict(id='B', electrons=1, to=dict(kind='gap', refs=['c', 'br']))]
+        saved = [dict(id=k, bend=b, **{'from': [x, 2.], 'to': [t, 3.]})
+                 for k, b, x, t in [('A', -.6, 1., 3.), ('B', .38, 5., 3.1)]]
+        fig = SimpleNamespace(curved=arrows, saved=dict(curved=saved))
+        warnings = [SimpleNamespace(kind='arrow', arrows=ids) for ids in [('A', 'B'), ('B', 'A')]]
+        result = dict(checks=dict(arrows_clear=dict(warnings=warnings)))
+        def proposals():
+            return [opt['fixedCurved'] for _, opt in dr._bend_jobs(fig, result, ({}, {}))]
+        choices = proposals()
+        self.assertEqual([(p['A']['bend'], p['B']['bend']) for p in choices],
+                         [(-.18, .38), (-.3, .38), (-.6, .18), (-.6, .3)])
+        for choice in choices:
+            for old in saved:
+                for key in ['from', 'to']:
+                    x, y = old[key]
+                    self.assertEqual(choice[old['id']][key], [x, -y])
+        for override in [dict(bend=-.6), dict(electrons=2), dict(to=dict(kind='gap', refs=['br', 'x']))]:
+            fig.curved = [dict(arrows[0], **override), arrows[1]]
+            self.assertEqual(proposals(), [])
+        fig.curved = arrows
+        warnings.clear()
+        self.assertEqual(proposals(), [])
+
     def test_warnings_from_optional_spacing(self):
         before = {'checks': {'chain_angle': {'warnings': ['angle']}}}
         after = {'checks': {'label_bonds': {'warnings': ['overlong']}}}
