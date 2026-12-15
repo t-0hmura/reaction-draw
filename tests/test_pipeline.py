@@ -574,13 +574,73 @@ class Inputs(unittest.TestCase):
         def rows(*widths):
             ids = list('ABCDEFG'[:len(widths)])
             boxes = {p: (0., 0., w, 1.) for p, w in zip(ids, widths)}
-            lay = SimpleNamespace(spec={'reaction_arrows': []}, style={'bond_length_pt': 14.4})
-            return layout.Layout.wrap_rows(lay, ids, boxes, {}, lambda a, b: 0.)
+            lay = SimpleNamespace(spec={'reaction_arrows': []}, style=specutil.ACS_STYLE)
+            return layout.Layout.wrap_rows(lay, ids, boxes, {}, lambda a, b: 0., lambda pid: None)
         self.assertEqual(rows(8, 8, 8), [['A', 'B', 'C']])
         self.assertEqual(rows(15, 15, 15), [['A', 'B'], ['C']])
         self.assertEqual(rows(29, 24, 22), [['A'], ['B'], ['C']])
         self.assertEqual(rows(10, 10, 10, 10), [['A', 'B'], ['C', 'D']])
         self.assertEqual(rows(40, 10, 10), [['A'], ['B', 'C']])
+
+    def test_readme_examples_fit_one_automatic_row(self):
+        directory = Path(__file__).resolve().parents[1] / 'skills' / 'reaction-draw' / 'templates'
+        for name, count in [('beza', 2), ('acyl_substitution', 3)]:
+            with self.subTest(name=name):
+                spec = specutil.load_spec(directory / (name + '.json'))
+                r = specutil.resolve(spec)
+                self.assertTrue(r['auto_rows'])
+                arrows = r['reaction_arrows']
+                self.assertEqual(len(arrows), count)
+                self.assertEqual(len({a[k] for a in arrows for k in ('y1', 'y2')}), 1)
+                for arrow, panel in zip(arrows, r['panels'][1:]):
+                    self.assertLess(arrow['x1'], arrow['x2'])
+                    self.assertLess(arrow['x2'], min(atom['x'] for atom in panel['atoms']))
+
+    def test_single_panel_wrap_and_explicit_column(self):
+        panels = [dict(id=p, species=[dict(id='m', smiles='[CH3:1][OH:2]')]) for p in 'AB']
+        def resolve(**options):
+            spec = load(panels, reaction_arrows=[{'from': 'A', 'to': 'B', 'length': 40}], **options)
+            return specutil.resolve(spec)
+        r = resolve()
+        arrow, = r['reaction_arrows']
+        a, b = [p['atoms'][0] for p in r['panels']]
+        self.assertLess(a['y'], b['y'])
+        self.assertEqual(arrow['y1'], arrow['y2'])
+        self.assertLess(a['x'], arrow['x1'])
+        self.assertLess(arrow['x1'], arrow['x2'])
+        self.assertLess(arrow['y1'], b['y'])
+        for col in (resolve(rows=[['A'], ['B']]), resolve(drawing={'last_panel_below': True})):
+            arrow, = col['reaction_arrows']
+            self.assertEqual(arrow['column_panels'], ['A', 'B'])
+            self.assertEqual(arrow['x1'], arrow['x2'])
+            self.assertLess(arrow['y1'], arrow['y2'])
+
+    def test_wrapping_includes_the_outer_title_edges(self):
+        def titles(last):
+            panels = [dict(id=p, title=t, species=[dict(id='m', smiles='[CH3:1][OH:2]')])
+                      for p, t in [('A', 'A'), ('B', last)]]
+            spec = load(panels, reaction_arrows=[{'from': 'A', 'to': 'B', 'length': 36}])
+            return [p['title'] for p in specutil.resolve(spec)['panels']]
+        a, b = titles('B')
+        self.assertEqual(a['y'], b['y'])
+        a, b = titles('A much longer title')
+        self.assertLess(a['y'], b['y'])
+        self.assertAlmostEqual(b['x'], layout.text_width(b['text'], 10, 14.4) / 2, places=4)
+
+    def test_readable_print_width(self):
+        import octet_run
+        import rules
+        import xml.etree.ElementTree as ET
+        column = (rules.ROW_WIDTH_PT, rules.row_limit_pt(specutil.ACS_STYLE))
+        self.assertEqual(column, (504., 630.))
+        for w, expected in [(480, 480), (504, 504), (600, 504), (630, 504), (700, 560)]:
+            svg = f'<svg width="{w}pt" height="100pt" viewBox="0 0 {w} 100"></svg>'
+            self.assertEqual(octet_run.fit_svg(svg, None), svg)
+            root = ET.fromstring(octet_run.fit_svg(svg, column))
+            self.assertEqual(root.get('viewBox'), f'0 0 {w} 100')
+            self.assertEqual(float(root.get('width')[:-2]), expected)
+            self.assertAlmostEqual(float(root.get('height')[:-2]), 100 * expected / w, places=5)
+            self.assertGreaterEqual(10 * expected / w, 8.)
 
     def test_rank_range_and_panel_reuse(self):
         mol = dict(id='m', smiles='[CH2:1]1[CH2:2][CH2:3]1', show=[1])

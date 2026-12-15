@@ -32,7 +32,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE.parent) not in sys.path:
     sys.path.insert(1, str(HERE.parent))
 from svg_geometry import text_width
-from rules import NUMBERED, RULES  # noqa: E402  (handed to the page as job.rules)
+from rules import NUMBERED, ROW_WIDTH_PT, RULES, row_limit_pt  # noqa: E402
 RUNNER = HERE / 'octet_run.py'
 PINNED = '934719abf213e0a8c9725256338bcbc0f305cab6'
 DIST_PAGE = HERE / 'dist' / 'octet-adapter.html'      # the prebuilt adapter page (build.mjs --record writes the .json)
@@ -1241,6 +1241,8 @@ def _draw(resolved, out_dir, png_width=None, octet_dir=None, node_modules=None, 
     dpi = dpi or resolved.get('drawing', {}).get('dpi', 600)
     job = {'html': str(html), 'out_dir': str(out), 'dpi': dpi, 'png_width': png_width, 'small_dpi': small_dpi or 0, 'browser': browser,
            'page': page}
+    if resolved.get('auto_rows'):
+        job['column'] = (ROW_WIDTH_PT, row_limit_pt(resolved['style']))
     fd, job_path = tempfile.mkstemp(prefix='.octet-job-', suffix='.json', dir=str(out))
     with os.fdopen(fd, 'w', encoding='utf-8') as fh:
         json.dump(job, fh, ensure_ascii=False)

@@ -13,13 +13,14 @@ import math
 import re
 
 import numpy as np
+from rules import row_limit_pt
 from molecule_layout import (
     ARROW_GAP, ARROW_MIN, CAP, CONTACT_BASE, CUT_WAVE, DESCENT, EZ_LINE, FISHHOOK_ROOM, FORM_FOLD, FORM_NEAR,
     HAND_COLLAPSE_DEG, HAND_LENGTH_FAR, HAND_REPAIR_ELEMENTS, HAND_SAME_POINT, HAND_STEP, HBOND_WEIGHT,
     HEAD_LANE, HEAD_ROOM, LABEL_CUT, LABEL_GAP, LINE_CLEAR, LINE_DOT, LINE_SHOW, LayoutError, METAL_LINE, Mol,
     NEAR_DIST, ORIENT_DEG, ORIENT_GAIN, ORIENT_SLACK, ORIENT_TRIES, ORIENT_TURN, ORIENT_WHOLE_GAIN, PAIR_PAD,
     PANEL_GAP, POLY_FOLD_CLEAR, POLY_LABEL_CLEAR, POLY_SPREAD, REGULAR_SPARE, RESETTLE_MOVE, ROW_GAP,
-    ROW_WIDTH_PT, RULES, SHAPE_CHAIN_DEG, SHAPE_OVERLAP_DEG, SHAPE_RING_DEG, SHAPE_STRAIGHT_DEG, SIGN_ROOM,
+    RULES, SHAPE_CHAIN_DEG, SHAPE_OVERLAP_DEG, SHAPE_RING_DEG, SHAPE_STRAIGHT_DEG, SIGN_ROOM,
     SNAP_CLEAR, SPECIES_GAP, SUBSCRIPT_DROP, TEXT_APART, TEXT_FOLD, TEXT_FOLD_SLACK, TEXT_LINE, TEXT_MISREAD,
     TEXT_NEAR_CLOSE, TEXT_NEAR_GAP, TITLE_GAP, TITLE_SEP, _box_gap, _grow, _label_metrics,
     _octet, _rd_mol, _rdkit, _seg_dist, _stereo_drawn, _stereo_wanted, _text_sign, add, adiff, ang,
@@ -2705,13 +2706,16 @@ class Layout(object):
             dy = (bh[1] + bh[3] - bl[1] - bl[3]) / 2.0
             self.xy[low] = {m: (x, y + dy) for m, (x, y) in self.xy[low].items()}
 
-    def wrap_rows(self, order, pboxes, need, title_gap):
-        """Keep reading order and avoid single-panel rows when the width allows.
-        Among feasible splits, prefer fewer rows, then the narrowest widest row and longer rows first. Widths follow
+    def wrap_rows(self, order, pboxes, need, title_gap, title_span):
+        """Keep the sequence on one readable line when possible.
+        Prefer fewer rows, then fewer singletons and a balanced width. Widths follow
         arrange(): panel boxes, reaction arrows as long as the longest one of the row, the arrow from a row's last panel
         to the next row's first at the row's right end, any other arrow coming into a row from outside it at its left."""
         arrows = self.spec['reaction_arrows']
-        n, limit = len(order), ROW_WIDTH_PT / self.style['bond_length_pt']
+        bpt = self.style['bond_length_pt']
+        # The SVG has 6 pt of margin plus 14 adapter pixels on each side.
+        limit = (row_limit_pt(self.style) - 2 * (6 + 14 * bpt / 58)) / bpt
+        n = len(order)
 
         def width(row, before, after):
             """before, after: the last panel of the row above and the first of the row below (None at the ends)."""
@@ -2723,17 +2727,20 @@ class Layout(object):
                       for r in arrows if (r['to'] in inside and not wrap_in(r)) or wrap_out(r)] or [ARROW_MIN])
             x = 2 * ARROW_GAP + L if before is not None and any(r['to'] == row[0] and r['from'] not in inside
                                                                  and not wrap_in(r) for r in arrows) else 0.0
+            first = title_span(row[0])
+            left = min(0., x + first[0] - pboxes[row[0]][0]) if first else 0.
             for prev, pid in zip(row, row[1:]):
                 joined = any({r['from'], r['to']} == {prev, pid} for r in arrows)
                 x += (pboxes[prev][2] - pboxes[prev][0]) + ((2 * ARROW_GAP + L) if joined else max(PANEL_GAP, title_gap(prev, pid)))
             x += pboxes[row[-1]][2] - pboxes[row[-1]][0]
-            return x + (ARROW_GAP + L if after is not None and any(wrap_out(r) for r in arrows) else 0.0)
+            last = title_span(row[-1])
+            right = last[1] - pboxes[row[-1]][2] if last else 0.
+            tail = ARROW_GAP + L if after is not None and any(wrap_out(r) for r in arrows) else 0.
+            return x + max(right, tail) - left
         if n < 2 or width(order, None, None) <= limit:
             return [list(order)]
-        # A panel wider than the column cannot be split. Only the panel
-        # itself may exceed the limit, never a row of several panels.
-        # A single panel followed by another row uses a vertical arrow
-        # (column_arrows in arrange), so there is no outgoing horizontal gap.
+        # Even a single-panel row needs room for its outgoing arrow. A panel
+        # that cannot fit by itself is indivisible, so keep it at readable size.
         best = [(0, 0, 0., (), [])]
         for stop in range(1, n + 1):
             choices = []
@@ -2741,11 +2748,11 @@ class Layout(object):
                 row = list(order[start:stop])
                 single = len(row) == 1
                 w = width(row, order[start - 1] if start else None,
-                          order[stop] if stop < n and not single else None)
+                          order[stop] if stop < n else None)
                 if not single and w > limit:
                     continue
-                singles, count, peak, lengths, rows = best[start]
-                choices.append((singles + single, count + 1, max(peak, round(w, 6)),
+                count, singles, peak, lengths, rows = best[start]
+                choices.append((count + 1, singles + single, max(peak, round(w, 6)),
                                 lengths + (-len(row),), rows + [row]))
             best.append(min(choices))
         return best[-1][-1]
@@ -3078,7 +3085,8 @@ class Layout(object):
         def title_gap(prev, pid):
             a, b = title_span(prev), title_span(pid)
             return 0.0 if a is None or b is None else TITLE_SEP + (a[1] - pboxes[prev][2]) + (pboxes[pid][0] - b[0])
-        rows = spec['rows'] if (spec.get('raw') or {}).get('rows') else self.wrap_rows(spec['rows'][0], pboxes, need, title_gap)
+        explicit = (spec.get('raw') or {}).get('rows')
+        rows = spec['rows'] if explicit else self.wrap_rows(spec['rows'][0], pboxes, need, title_gap, title_span)
         row_of = {pid: ri for ri, row in enumerate(rows) for pid in row}
         col_of = {pid: ci for row in rows for ci, pid in enumerate(row)}
         # drawing.last_panel_below: a last row of one panel stands under the last panel of the row above it, and the
@@ -3088,15 +3096,17 @@ class Layout(object):
             lp, lq = rows[-1][0], rows[-2][-1]
             if any(r['from'] == lq and r['to'] == lp and 'from_pt' not in r for r in arrows):
                 col_of[lp], below = col_of[lq], (lp, lq)
-        column_arrows = {(r['from'], r['to']) for r in arrows
-                         if abs(row_of[r['from']] - row_of[r['to']]) == 1
-                         and col_of[r['from']] == col_of[r['to']]}
         # the arrow from a row's last panel to the next row's first stands at the right end of its row, level with the
         # row's other arrows and as long; the next row starts without one, flush with the rows above
         wrap_arrows = {(r['from'], r['to']) for r in arrows
                        if 'from_pt' not in r and row_of[r['to']] == row_of[r['from']] + 1 and col_of[r['to']] == 0
                        and col_of[r['from']] == len(rows[row_of[r['from']]]) - 1
-                       and (r['from'], r['to']) not in column_arrows}
+                       and (not explicit or len(rows[row_of[r['from']]]) > 1)
+                       and below != (r['to'], r['from'])}
+        column_arrows = {(r['from'], r['to']) for r in arrows
+                         if abs(row_of[r['from']] - row_of[r['to']]) == 1
+                         and col_of[r['from']] == col_of[r['to']]
+                         and (r['from'], r['to']) not in wrap_arrows}
         for r in arrows:                               # a vertical arrow's labels stand beside it: their height, not
             if (r['from'], r['to']) in column_arrows and r.get('length') is None:   # their width, sets its length
                 lines = max([len(str(t).split('\n')) for t in (r.get('above'), r.get('below')) if t] or [0])
@@ -3157,6 +3167,11 @@ class Layout(object):
                     x_cursor = offsets[prev][0] + pboxes[prev][2] + gap
                 elif left_arrow is not None:
                     x_cursor = 2 * ARROW_GAP + row_len.get(ri, ARROW_MIN)
+                if ci == 0 and not explicit and len(rows) > 1 and not below:
+                    # Align the entire row, including an overhanging first title.
+                    span = title_span(pid)
+                    if span:
+                        x_cursor = max(x_cursor, box[0] - span[0])
                 offsets[pid] = (x_cursor - box[0], dy + drop[pid])
                 if below and pid == below[0]:          # centered under the panel it comes from
                     lq = below[1]
@@ -3283,6 +3298,7 @@ class Layout(object):
                                'bbox': (pboxes[pid][0] + ox, pboxes[pid][1] + oy, pboxes[pid][2] + ox, pboxes[pid][3] + oy),
                                'offset': offsets[pid]}
         return {'xy': xy_out, 'panels': out_panels, 'reaction_arrows': rarrows, 'notes': self.notes,
+                'auto_rows': not explicit and len(self.panels) > 1,
                 'bond_style': self.bond_styles(xy_out), 'move': self.move_hints(xy_out)}
 
     # ---- bond styles (wedges from the SMILES chirality, or given) and which end moves when a bond is lengthened

@@ -6,6 +6,15 @@ degrees."""
 
 import re
 
+ROW_WIDTH_PT = 504.0       # two-column width (7 in)
+MIN_ATOM_PT = 8.0          # floor for automatic reduction of atom labels
+
+
+def row_limit_pt(style):
+    """Widest unscaled row that still reads at column width. Never enlarge small labels."""
+    return ROW_WIDTH_PT * max(1., style['font_size_pt'] / MIN_ATOM_PT)
+
+
 NUMBERED = re.compile(r'''^([A-Z][a-z]?)(\d+)(['"\u2032\u2033]*)$''')    # an atom's own element and its number (O3, N1')
 
 RULES = {

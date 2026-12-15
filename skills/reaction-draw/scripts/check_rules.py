@@ -620,7 +620,8 @@ def read_svg_ink(svg_text):
     except ET.ParseError as e:
         raise InputError('cannot parse the SVG: %s' % e)
     vb = co.nums(root.get('viewBox'))
-    w_pt = co.length_pt(root.get('width'))
+    # The report measures the editable drawing, before the SVG viewport is fitted for print.
+    w_pt = co.length_pt(root.get('data-native-width', root.get('width')))
     k = (w_pt / vb[2]) if (len(vb) == 4 and vb[2] and w_pt) else 0.75
     out = {'bonds': [], 'marks': []}
     arrows = {}

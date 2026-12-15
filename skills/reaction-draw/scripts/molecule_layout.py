@@ -20,8 +20,6 @@ PANEL_GAP = 2.0             # space between two panels that no arrow joins
 ROW_GAP = 1.2               # space between rows
 TITLE_GAP = 0.8             # from the lowest drawing of a row to the middle of its titles (about 7.5 pt of white above them)
 TITLE_SEP = 0.7             # least space between the titles of two neighboring panels of a row (about 10 pt)
-ROW_WIDTH_PT = 504.0        # the ACS double column (7 in, draw_figure.ACS_COLUMNS_PT): without "rows" in the input,
-                            # panels wrap to fit, preferring two or more panels per row
 SPECIES_GAP = RULES['SPECIES_GAP_BONDS']           # white space kept between two species of a panel (bond lengths; check_rules.det_species_gap)
 PAIR_PAD = 0.27             # how far the dots of a reacting pair reach outside the label box (bond lengths; 3 pt and a margin for the label estimate)
 CUT_WAVE = 0.3              # the wavy mark at a cut atom reaches this far each side of it, across its bond (bond lengths;

@@ -1479,6 +1479,7 @@ def _assemble(spec, lay):
             'angle_exceptions': dict(panel['angle_exceptions'])})
     return {'format': RESOLVED_FORMAT, 'name': spec['name'], 'source': spec.get('source'), 'spec_format': 2,
             'stereo_sources': stereo_sources(spec),
+            **({'auto_rows': True} if lay.get('auto_rows') else {}),
             'drawing': spec.get('drawing', drawing_options()), 'style': dict(style), 'panels': out_panels,
             'reaction_arrows': [{k: (round(v, 4) if isinstance(v, float) else v) for k, v in r.items()} for r in lay['reaction_arrows']],
             'colors': spec.get('colors_raw'), 'notes': list(lay.get('notes', [])) + list((spec['colors'] or {}).get('notes', [])) + auto_pair_notes(spec)}

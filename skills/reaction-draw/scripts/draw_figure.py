@@ -35,6 +35,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / 'octet'))
 import specutil  # noqa: E402
 import check_rules  # noqa: E402
+from rules import ROW_WIDTH_PT
 import numpy as np  # noqa: E402
 import stereochemistry as stereo  # noqa: E402
 
@@ -51,7 +52,7 @@ else:
 SMALL_DPI = 150
 MAX_RETRY_DRAWS = 30       # candidates the automatic fixes draw per run; then only the chosen one is drawn again
 PAIR_WORKERS = min(4, int(os.environ.get('REACTION_DRAW_WORKERS') or os.cpu_count() or 1))   # candidates drawn side by side
-ACS_COLUMNS_PT = ((234, 'single column (3.25 in)'), (504, 'double column (7 in)'))
+ACS_COLUMNS_PT = ((234, 'single column (3.25 in)'), (ROW_WIDTH_PT, 'double column (7 in)'))
 START = time.time()
 LAST_PROGRESS = None
 SPEC_NEXT = ('NEXT: nothing was drawn, so this run does not count as a drawing; fix each input error in the input file and '

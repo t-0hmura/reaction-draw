@@ -57,11 +57,27 @@ def launch(pw, browser='auto', timeout=30000):
 MAX_PX = 12000
 
 
+def fit_svg(svg, column):
+    """Reduce the print viewport only. The viewBox, CDXML and check geometry stay at drawing scale."""
+    if not column:
+        return svg
+    target, limit = column
+    size = re.search(r'width="([\d.]+)pt" height="([\d.]+)pt"', svg)
+    w, h = map(float, size.groups())
+    if w <= target or limit <= target:
+        return svg
+    # A single indivisible panel can exceed the limit. Keep its labels readable.
+    width = max(target, math.ceil(100 * w * target / limit) / 100)
+    attrs = f'width="{width:.2f}pt" height="{h * width / w:.6f}pt" data-native-width="{size[1]}pt"'
+    return svg[:size.start()] + attrs + svg[size.end():]
+
+
 def png(browser, svg, dpi, width=None):
     """The SVG on an opaque white page at `dpi` of its size in pt (or `width` px wide); long side at most MAX_PX."""
     m = re.search(r'viewBox="\s*([-\d.eE]+)[ ,]+([-\d.eE]+)[ ,]+([\d.eE]+)[ ,]+([\d.eE]+)\s*"', svg)
     vw, vh = float(m.group(3)), float(m.group(4))
-    w = min(float(width) if width else vw * dpi / 72.0, MAX_PX, MAX_PX * vw / vh)
+    print_width = float(re.search(r'<svg[^>]*?\bwidth="([\d.]+)pt"', svg)[1])
+    w = min(float(width) if width else print_width * dpi / 72.0, MAX_PX, MAX_PX * vw / vh)
     h = vh * w / vw
     page = browser.new_page(viewport={'width': int(math.ceil(w)) + 2, 'height': int(math.ceil(h)) + 2}, device_scale_factor=1)
     try:
@@ -175,6 +191,7 @@ def _draw_in(browser, job, T):
     finally:
         page.close()
     shown, compat_error = _chemdraw(res, job['page'])
+    res['svg'] = fit_svg(res['svg'], job.get('column'))
     (out / 'figure.cdxml').write_text(shown, encoding='utf-8')
     (out / 'figure.svg').write_text(res['svg'], encoding='utf-8')
     # the .cdxml file, read in a fresh page with Octet's CDXML reader alone, is what reload.json gives as "cdxml_only"
