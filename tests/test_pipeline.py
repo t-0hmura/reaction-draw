@@ -550,6 +550,19 @@ class Inputs(unittest.TestCase):
             self.assertFalse(panel.extras)
             self.assertTrue(all(a['ion_text'] and not a['circled'] for a in specutil.resolve(spec)['panels'][0]['atoms']))
 
+    def test_chain_angles_only_between_visible_bonds(self):
+        import check_rules as cr
+        xy = {'N': (0, 0), 'C': (1, 0), 'H': (0, 1), 'O': (0, -1)}
+        f = SimpleNamespace(resolved={}, bonds=[], nbrs={'N': ['C', 'H']}, xy=xy.get,
+                            atoms={r: dict(el=r) for r in xy}, exceptions={})
+        self.assertTrue(cr.det_chain_angles(f))
+        f.atoms['H']['hidden_h'] = True
+        self.assertEqual(cr.det_chain_angles(f, True), ([], []))
+        f.nbrs['N'].append('O')
+        warnings, rows = cr.det_chain_angles(f, True)
+        self.assertTrue(warnings)
+        self.assertEqual(rows, [('N', [90.0], 30.0)])
+
     def test_element_label_keeps_hydrogens(self):
         species = dict(id='m', smiles='[CH3:1][NH2+:2][CH2:3][OH:4]')
         def atoms(**options):

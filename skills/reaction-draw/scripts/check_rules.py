@@ -1744,6 +1744,11 @@ def det_chain_angles(f, report_all=False):
     for ref, nb in f.nbrs.items():
         if f.atoms[ref]['el'] in METALS or f.atoms[ref].get('kind') == 'center':
             continue
+        if len(nb) not in (2, 3):  # four-bond centres have their own geometry
+            continue
+        nb = [n for n in nb if not f.atoms[n].get('hidden_h')]
+        if len(nb) < 2:
+            continue
         # a linear atom of a repeat unit (a nitrile, an alkyne on the backbone) keeps its 180 degrees
         if ref.rsplit(':', 1)[0] in poly_species and ref not in ring and len(nb) == 2 and _linear(f, ref) \
                 and f.atoms[ref].get('kind') != 'residue':
@@ -1755,7 +1760,7 @@ def det_chain_angles(f, report_all=False):
                 out.append(Finding('%s: linear center angle %.0f deviates %.1f degrees from 180' % (ref, a, dev),
                                    kind='linear angle', value=dev, threshold=ANGLE_TOL, unit='deg', atoms=[ref]))
             continue
-        if ref in ring or len(nb) not in (2, 3) or _linear(f, ref) or f.atoms[ref].get('kind') == 'residue':
+        if ref in ring or _linear(f, ref) or f.atoms[ref].get('kind') == 'residue':
             continue
         p = f.xy(ref)
         horiz_poly = [n for n in nb if n in poly_ends and abs(f.xy(n)[1] - p[1]) < 0.05 * f.bond_pt]
