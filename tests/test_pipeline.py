@@ -28,6 +28,28 @@ def load(data, **options):
 
 
 class ArrowChecks(unittest.TestCase):
+    def test_crossing_requires_visible_strokes(self):
+        import check_rules as cr
+        from svg_geometry import Shape
+
+        xy = {'a': (0, 0), 'b': (20, 0)}
+        def crosses(stops, hydrogen=False):
+            ink = []
+            for y, stop in enumerate(stops):
+                line = Shape('bond', 'line', [(0, y), (stop, y)], False, False, .3, '')
+                line.owner = ('hbond' if hydrogen else 'bond', ('a', 'b'))
+                ink.append(line)
+            f = SimpleNamespace(report={'curved': []}, atoms=xy, xy=xy.get, texts=lambda: [],
+                                bonds=[] if hydrogen else [dict(a='a', b='b')],
+                                hbonds=[('a', 'b')] if hydrogen else [], scene=lambda: {'bonds': ink})
+            arc = [cr.disk_shape((10, y), .3) for y in (-5, 5)]
+            return bool(cr._arrow_crossings(f, 'A', arc))
+
+        self.assertTrue(crosses([15, 16]))
+        self.assertFalse(crosses([15, 9.9]))
+        self.assertFalse(crosses([10]))
+        self.assertTrue(crosses([9], hydrogen=True))
+
     def test_route_and_export_boundaries(self):
         import check_rules as cr
         from rules import RULES
@@ -239,6 +261,26 @@ class Inputs(unittest.TestCase):
                 code, _ = dr.run(p, Path(tmp) / 'check', log=lines.append)
             self.assertEqual(code, 1)
             self.assertTrue(any('FIX arrows_steps' in line for line in lines))
+
+    def test_notes_before_vertical_arrow(self):
+        mol = dict(id='s', smiles='[CH3:1][CH3:2]')
+        notes = [dict(text='Pocket', xy=[0, 30]), dict(text='Adjacent residue', xy=[0, 31])]
+        panels = [dict(id='R', title='Reactant', species=[mol], texts=notes),
+                  dict(id='P', title='Product', species=[mol])]
+        f = specutil.resolve(load(panels, rows=[['R'], ['P']], reaction_arrows=[{'from': 'R', 'to': 'P'}]))
+        p, arrow = f['panels'][0], f['reaction_arrows'][0]
+        top, bottom = p['texts']
+        self.assertLess(p['title']['y'], top['y'])
+        self.assertLess(top['y'], bottom['y'])
+        self.assertLess(bottom['y'], arrow['y1'])
+        self.assertLess(arrow['y1'], arrow['y2'])
+
+    def test_concave_ring_faces_the_interior(self):
+        # One adjacent atom lies across the bond from the rest of the ring.
+        styles = {frozenset((0, 1)): '1.5', frozenset((4, 5)): 'partial'}
+        cross = [0, 1, -1, -1, -2, 0].__getitem__
+        self.assertLess(octet_draw.ring_side(list(range(6)), styles, cross), 0)
+        self.assertLess(octet_draw.ring_side(list(reversed(range(6))), styles, cross), 0)
 
     def test_projection_order_and_reload(self):
         import projections

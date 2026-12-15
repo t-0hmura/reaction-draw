@@ -933,8 +933,16 @@ def _arrow_crossings(f, aid, shapes):
         if len(hits) != 1:
             continue
         t, ang, x = hits[0]
-        if CROSS_END <= t <= 1 - CROSS_END and ang >= CROSS_DEG and all(pt_box_gap(x, b) >= CROSS_TEXT_PT for b in texts):
-            out[(kind, frozenset(key))] = (x, ang)
+        if not (CROSS_END <= t <= 1 - CROSS_END and ang >= CROSS_DEG and all(pt_box_gap(x, b) >= CROSS_TEXT_PT for b in texts)):
+            continue
+        # Labels trim the strokes before the atom centre. A crossing of the atom axis
+        # can just graze a stroke tip, especially on one side of a double bond.
+        if kind == 'bond':
+            axes = (s.ends()[1] for s in f.scene()['bonds'] if s.owner == (kind, key))
+            if any(sum(_seg_cross(u, v, a, b) is not None for u, v in zip(mids, mids[1:])) != 1
+                   for a, b in axes if a != b):
+                continue
+        out[(kind, frozenset(key))] = (x, ang)
     cache[aid] = out
     return out
 

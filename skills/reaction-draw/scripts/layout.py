@@ -3113,7 +3113,7 @@ class Layout(object):
                 row_len[ri] = max(row_len.get(ri, 0.0), L)
         offsets = {}
         y_cursor = 0.0
-        row_boxes = []
+        titles, last_line = {}, {}
         for ri, row in enumerate(rows):
             x_cursor = 0.0
             # Panels of a row share the middle height of their structures (the tallest panel's), so the row's
@@ -3162,25 +3162,25 @@ class Layout(object):
                     lq = below[1]
                     cx = offsets[lq][0] + (pboxes[lq][0] + pboxes[lq][2]) / 2.0
                     offsets[pid] = (cx - (box[0] + box[2]) / 2.0, dy + drop[pid])
-            row_boxes.append((top + dy, bottom + dy))
-            # A vertical arrow needs its full length below the title and above the next panel.
-            column_lengths = [need[(a, b)] for a, b in column_arrows if min(row_of[a], row_of[b]) == ri]
-            row_gap = max([ROW_GAP] + [L + 0.6 for L in column_lengths])
-            notes = [TEXT_LINE * t['size'] / bpt for q in row for t in ptexts[q] if t.get('under_title')]
-            y_cursor = bottom + dy + TITLE_GAP + 0.5 + row_gap + max(notes or [0.0])
-        # titles: one height per row, centered under each panel's structures
-        titles = {}
-        for ri, row in enumerate(rows):
-            ty = row_boxes[ri][1] + TITLE_GAP
+            # Titles share a baseline. Stack their notes in input order and reserve
+            # the same space when placing the next row and its vertical arrow.
+            ty = bottom + dy + TITLE_GAP
             for pid in row:
-                titles[pid] = (title_cx(pid) + offsets[pid][0], ty)
-                for t in ptexts[pid]:             # a note to the title: the line under it, centered with it
+                cx = title_cx(pid)
+                titles[pid] = (cx + offsets[pid][0], ty)
+                last_line[pid], prev_size = ty, title_pt
+                for t in ptexts[pid]:
                     if t.get('under_title'):
                         w = t['box'][2] - t['box'][0]
                         h = t['box'][3] - t['box'][1]
-                        cx = title_cx(pid)
-                        cy = ty - offsets[pid][1] + TEXT_LINE * max(title_pt, t['size']) / bpt
+                        first = last_line[pid] + TEXT_LINE * max(prev_size, t['size']) / bpt
+                        prev_size = t['size']
+                        last_line[pid] = first + TEXT_LINE * prev_size * t['text'].count('\n') / bpt
+                        cy = (first + last_line[pid]) / 2 - offsets[pid][1]
                         t.update(x=cx, y=cy, align='center', box=(cx - w / 2.0, cy - h / 2.0, cx + w / 2.0, cy + h / 2.0))
+            column_lengths = [need[(a, b)] for a, b in column_arrows if min(row_of[a], row_of[b]) == ri]
+            row_gap = max([ROW_GAP] + [L + 0.6 for L in column_lengths])
+            y_cursor = max(last_line[q] for q in row) + 0.5 + row_gap
         # move everything into the figure frame
         xy_out = {}
         for sid, xy in self.xy.items():
@@ -3227,7 +3227,7 @@ class Layout(object):
                         sides = sorted([c for c in (lo_t, hi_t) if lo_c <= c <= hi_c], key=lambda c: abs(c - x))
                         if sides:
                             x = sides[0]
-                y1, y2 = titles[upper][1] + 0.6, lower_box[1] - 0.5
+                y1, y2 = last_line[upper] + 0.6, lower_box[1] - 0.5
                 if row_of[a] > row_of[b]:
                     y1, y2 = y2, y1
                 rarrows.append({'kind': r['kind'], 'x1': x, 'y1': y1, 'x2': x, 'y2': y2,

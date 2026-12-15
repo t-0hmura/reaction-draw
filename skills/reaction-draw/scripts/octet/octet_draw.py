@@ -1050,8 +1050,8 @@ NARROW_PARTIAL = 35.0    # degrees: a partial bond this close to a 1.5 bond at a
 
 def ring_side(ring, styles, cross, angle=None):
     """Which side of bond ring[0]-ring[-1] its ring lies on, as a signed value of cross (the caller's cross product of
-    the bond with an atom). The two ring neighbors decide; when a twisted (perspective) ring puts them on opposite
-    sides, the neighbor joined by a 1.5 bond decides, else the whole ring.  angle(end, r): the angle in degrees at end
+    the bond with an atom). When the two neighbors disagree at a concave corner, face the ring as a whole.
+    angle(end, r): the angle in degrees at end
     between the bond and the bond end-r; a partial bond leaving an end within NARROW_PARTIAL lies along the ring side,
     so the other side is returned (a dashed line there would run over the partial bond's marks)."""
     a, z = ring[0], ring[-1]
@@ -1062,9 +1062,6 @@ def ring_side(ring, styles, cross, angle=None):
     sa, sz = cross(ring[1]), cross(ring[-2])
     if sa * sz > 0:
         return sa
-    la, lz = (styles.get(frozenset(e)) == '1.5' for e in ((a, ring[1]), (z, ring[-2])))
-    if la != lz:
-        return sa if la else sz
     return sum(cross(r) for r in ring)
 
 
