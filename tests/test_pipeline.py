@@ -1023,6 +1023,23 @@ class Search(unittest.TestCase):
                                 and o['stretchAt']['refs'] == refs for v, o in jobs))
             self.assertNotIn('native_align', panels[p]['atoms'][1])
 
+    def test_species_gap_also_reported_as_a_label_collision(self):
+        a, b = 'A.zn:1', 'A.water:2'
+        atoms = {a: dict(x=0., y=0., species='A.zn'), b: dict(x=1., y=0., species='A.water')}
+        panel = dict(id='A', atoms=list(atoms.values()), curved=[])
+        fig = SimpleNamespace(svg_text=None, resolved=dict(panels=[panel]), atoms=atoms, bond_pt=14.4,
+                              xy=lambda ref: (atoms[ref]['x'], 0.))
+        hit = dr.check_rules.Finding('gap', atoms=(a, b), kind='species gap', value=4.76)
+        failed = dict(ok=False, failed=['overlap_text_text', 'species_gap'],
+                      checks=dict(species_gap=dict(findings=[hit])))
+        search = mock.Mock(left=4)
+        search.improve.return_value = (fig, dict(ok=True, failed=[], checks={}), None, [])
+        with mock.patch.object(dr, '_panel_proposals', return_value=None), \
+                mock.patch.object(dr, '_room_round', side_effect=lambda _, f, c, j: (f, c, j, [])):
+            dr.optimize_layout(dict(number_of={}), search, fig, failed)
+        jobs = search.improve.call_args.args[0]
+        self.assertGreater(next(jobs)[0]['panels'][0]['atoms'][1]['x'], 1.)
+
     def test_spacing_with_anchored_text(self):
         a, b = 'P.left:1', 'P.right:2'
         atoms = {a: dict(x=0., y=0., species='P.left'), b: dict(x=1., y=0., species='P.right')}

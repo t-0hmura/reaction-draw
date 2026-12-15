@@ -1129,7 +1129,9 @@ def optimize_layout(spec, search, fig, result, initial_job=None):
             keep(search.improve(jobs, cur_fig, cur, cur_job, reason))
 
     def separate():
-        if search.left and cur['failed'] and set(cur['failed']) <= {'species_gap', 'overlap_charge'}:
+        # The same contact can also fail a label or bond check. Evaluate
+        # spacing whenever it is implicated, then check the whole candidate.
+        if search.left and set(cur['failed']) & {'species_gap', 'overlap_charge'}:
             fixed = {s['id'] for s in spec.get('species', ()) if s.get('xy') or s.get('offset')}
             jobs = _separate_products(cur_fig, cur, cur_job, fixed)
             # The spacing search already ranks shifts by clearance and then distance.
