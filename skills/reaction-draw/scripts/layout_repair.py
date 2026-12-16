@@ -403,12 +403,13 @@ def blocked_contacts(spec, result):
                 yield sid
 
 
-def displaced_terminals(spec, fig):
+def displaced_terminals(spec, fig, panels):
     """Partial coordinates whose shape was already lost during initial layout.
 
     Only consider a single unconfigured end group: one centre, terminal
     neighbours and a single link to the rest. Exclude rings and projections.
     """
+    displaced = []
     for sp in spec.get('species', ()):
         hand = sp['xy']
         if len(hand) < 3 or len(hand) >= len(sp['map_to_index']) or any(
@@ -424,6 +425,12 @@ def displaced_terminals(spec, fig):
         placed = {m: fig.xy('%s:%s' % (sp['id'], m)) for m in hand}
         requested = {m: (x * fig.bond_pt, y * fig.bond_pt) for m, (x, y) in hand.items()}
         if _fit(requested, placed)[1] > HAND_LIMIT * fig.bond_pt:
+            displaced.append(sp)
+    # Keep repeated copies of the same end group consistent, but do not spend
+    # the search on coordinates unrelated to a failing panel.
+    targets = [sp['xy'] for sp in displaced if sp['panel'] in panels]
+    for sp in displaced:
+        if sp['xy'] in targets:
             yield sp['id']
 
 
@@ -585,8 +592,9 @@ def _number_nudges(lay, result, original):
     Try small turns of the crowding neighbor's whole branch. Rings stay rigid,
     explicit coordinates keep HAND_LIMIT and the real drawing must pass all checks.
     """
+    panels = rules.affected_panels(result)
     crowded = [n for n in result['tables']['numbers']
-               if n['margin_pt'] <= rules.NUMBER_OWN_MARGIN_PT
+               if n['ref'].split('.', 1)[0] in panels and n['margin_pt'] <= rules.NUMBER_OWN_MARGIN_PT
                and n['nearest_other'].startswith('atom ')]
     base = copy.deepcopy(lay.xy)
     for deg in (5, -5, 9.5, -9.5):

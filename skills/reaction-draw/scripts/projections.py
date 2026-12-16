@@ -40,7 +40,7 @@ def conflicts(edges, xy):
                 yield (a, b, c, d), 'cross at %.1f degrees' % angle
 
 
-def _shared_chair(sp, ring):
+def _shared_chair(sp, ring, hbonds):
     """A five- or six-membered ring shares two bonds with the chair.
     Fit the return path to BOTH anchors before placing the substituents.
     A branch translated from its first anchor alone can tear the other end."""
@@ -95,7 +95,7 @@ def _shared_chair(sp, ring):
     def direction(a, b):
         return math.atan2(b[1] - a[1], b[0] - a[0])
 
-    def candidate(span, extension):
+    def candidate(span, extension, turn=0):
         pos = dict(zip(ids, RINGS['chair']))
         # Translate the opposite half along the forming and breaking bonds.
         for m in ids[3:]:
@@ -120,6 +120,8 @@ def _shared_chair(sp, ring):
             else:
                 a = max((k * math.pi / 6 for k in range(12)),
                         key=lambda v: min(abs(math.remainder(v - t, 2 * math.pi)) for t in angles))
+            if root == ids[1]:
+                a += math.radians(turn)
             pos[m] = step(p, a, extension if leaves else 1.)
             for j, shift in zip(leaves, (-1, 1)):
                 pos[j] = step(pos[m], a + shift * math.pi / 3)
@@ -134,10 +136,37 @@ def _shared_chair(sp, ring):
                      for a in labels for b, c, _, _ in edges if a not in (b, c))
         return sum(1 for _ in conflicts(edges, pos)), round(crowd, 4)
     spans = (RULES['STRETCH_MAX'], RULES['STRETCH_CAP'])
-    return min((candidate(s, l) for s in spans for l in (1., *spans)), key=rank)
+    best = min((candidate(s, l) for s in spans for l in (1., *spans)), key=rank)
+    # The exterior bisector of the chair can point into the other ring.
+    # Turn only the substituent at the middle of the shared path.
+    if rank(best)[0] and any(root == ids[1] for root, _, _ in branches):
+        def clearance(pos):
+            nearest = min(math.dist(pos[a], pos[b]) for a, b in combinations(pos, 2) if b not in adj[a])
+            return (*rank(pos), -round(nearest, 4))
+        best = min((candidate(s, l, angle) for s in spans for l in (1., *spans)
+                    for angle in range(-165, 181, 15)), key=clearance)
+    # Group the contact atoms of each partner. A terminal pair can face
+    # either way without changing the attachment or the chair itself.
+    contacts = {}
+    for a, b in hbonds:
+        if b['sid'] == sp['id']:
+            a, b = b, a
+        if a['sid'] == sp['id'] and b['sid'] != sp['id']:
+            contacts.setdefault(b['sid'], set()).add(a['atom'])
+    pairs = [pair for group in contacts.values() for pair in combinations(sorted(group), 2)]
+    if pairs:
+        def span(pos):
+            return rank(pos), sum(math.dist(pos[a], pos[b]) for a, b in pairs)
+        for _, m, leaves in branches:
+            if len(leaves) == 2 and not atoms[sp['map_to_index'][m]].get('chiral'):
+                a, b = leaves
+                other = {**best, a: best[b], b: best[a]}
+                if span(other) < span(best):
+                    best = other
+    return best
 
 
-def prepare(sp, view, style):
+def prepare(sp, view, style, hbonds=()):
     sid = sp['id']
     if not isinstance(view, dict) or set(view) - {'kind', 'atoms', 'up', 'down'}:
         fail('%s.conformation: use kind, atoms and optional up/down substituents' % sid)
@@ -167,7 +196,7 @@ def prepare(sp, view, style):
         fail('%s.conformation: atoms must follow the bonds of the requested projection' % sid)
     xy = dict(zip(ids, points))
     if kind == 'chair' and sp.get('ts') and not (view.get('up') or view.get('down')):
-        xy = _shared_chair(sp, ids) or xy
+        xy = _shared_chair(sp, ids, hbonds) or xy
     for name, sign in [('up', -1), ('down', 1)]:
         substituents = view.get(name, [])
         if not valid(substituents):

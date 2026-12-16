@@ -409,6 +409,31 @@ class Inputs(unittest.TestCase):
         self.assertLess(pts[3][1], pts[9][1])
         self.assertLess(pts[6][0], pts[3][0])
 
+    def test_substituent_on_shared_chair_path(self):
+        import projections
+        mol = dict(id='s', ts=True,
+                   smiles='[CH:1]1([OH:10])[CH:2]([O:30][C:7]([C:8](=[O:14])[O-:15])[CH2:9]2)'
+                          '[C:6]([C:60](=[O:11])[O-:12])[CH:3]2[CH:5]=[CH:4]1',
+                   conformation=dict(kind='chair', atoms=[2, 6, 3, 9, 7, 30]),
+                   bond_style={'2-30': 'partial', '3-9': 'partial', '6-3': '1.5', '2-6': '1.5',
+                               '7-9': '1.5', '7-30': '1.5'})
+        sp = load([dict(id='T', species=[mol])])['species'][0]
+        atoms = sp['graph']['atoms']
+        edges = []
+        for b in sp['graph']['bonds']:
+            i, j = (atoms[b[k]]['map'] for k in ('a', 'b'))
+            edges.append((i, j, b['order'], sp['bond_style'].get((i, j), sp['bond_style'].get((j, i)))))
+        self.assertFalse(list(projections.conflicts(edges, sp['xy'])))
+
+    def test_two_contacts_to_a_projected_ring(self):
+        import math
+        panel = json.loads((Path(__file__).parent / 'layout' / 'cmts_2.json').read_text(encoding='utf-8'))['panels'][1]
+        panel['species'].append(dict(id='water', smiles='[H:21][O:22][H:23]'))
+        for near, far in ((14, 15), (15, 14)):
+            panel['hbonds'] = [['water:21', 'substrate:13'], ['substrate:%d' % near, 'water:23']]
+            pts = load([panel])['species'][0]['xy']
+            self.assertLess(math.dist(pts[13], pts[near]), math.dist(pts[13], pts[far]))
+
     def test_perspective_crossings(self):
         from projections import conflicts
         xy = {1: (0, 0), 2: (2, 0), 3: (1, -1), 4: (1, 1), 5: (2, .2)}
@@ -1202,10 +1227,11 @@ class Search(unittest.TestCase):
         placed = {2: (0, 0), 3: (0, 1), 4: (-1, 0), 5: (0, -1)}
         fig = SimpleNamespace(bond_pt=1., xy=lambda ref: placed[int(ref.split(':')[1])])
         def candidates():
-            return list(repair.displaced_terminals(spec, fig))
+            return list(repair.displaced_terminals(spec, fig, ['P']))
         self.assertEqual(candidates(), [])  # a rigid turn preserves the shape
         placed[3] = (1, 0)
         self.assertEqual(candidates(), ['P.m'])
+        self.assertEqual(list(repair.displaced_terminals(spec, fig, ['Q'])), [])
         spec['species'][0]['ts'] = True
         self.assertEqual(candidates(), [])
         spec['species'][0]['ts'] = False

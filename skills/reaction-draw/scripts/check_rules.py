@@ -4229,6 +4229,12 @@ def _signal_counts(result, arrows=None):
     return sum(1 for s in sig if s[0] == 'route'), sum(1 for s in sig if s[0] == 'arrows_clear')
 
 
+def affected_panels(*results):
+    """Include panels repaired by intermediate candidates when rebuilding from the original input."""
+    return sorted({pid for r in results for name in r['failed']
+                   for finding in r['checks'][name]['findings'] for pid in finding.panels})
+
+
 def figure_key(result, pid=None, arrows=None):
     """Failed checks, findings, route and clearance signals, globally or within one panel.
     There is no CDXML read-back during candidate scoring.

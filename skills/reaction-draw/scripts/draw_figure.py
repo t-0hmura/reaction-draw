@@ -35,6 +35,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / 'octet'))
 import specutil  # noqa: E402
 import check_rules  # noqa: E402
+from check_rules import affected_panels as _affected_panels  # noqa: E402
 from rules import ROW_WIDTH_PT
 import numpy as np  # noqa: E402
 import stereochemistry as stereo  # noqa: E402
@@ -1007,13 +1008,6 @@ def _coupled_layouts(spec, fig, result):
         yield specutil._assemble(spec, lay.arrange()), {}
 
 
-def _affected_panels(*results):
-    # A full layout regenerated from the input must also retain panels whose
-    # problems an intermediate candidate solved. Its coordinates are not inherited.
-    return sorted({pid for r in results for name in r['failed']
-                   for finding in r['checks'][name]['findings'] for pid in finding.panels})
-
-
 def _panel_settings(picks):
     """Extract only the chosen panel from each full-figure trial."""
     choice, extra = {}, {}
@@ -1444,7 +1438,7 @@ def _plan_layout(spec, resolved, out, args, wrap, plan):
     search = _Search(out, fig, args, plan, wrap)
     search.cache[search.key(seed)] = fig, start, None
     notes = []
-    displaced = list(layout_repair.displaced_terminals(spec, fig)) if start['failed'] else []
+    displaced = list(layout_repair.displaced_terminals(spec, fig, _affected_panels(start))) if start['failed'] else []
     turns = _crossed_turns(spec, start) if start['ok'] else None
     if not _alternate_shape(spec, search, start, displaced=displaced, turns=turns, original=fig):
         search, notes = optimize_layout(spec, search, fig, start)

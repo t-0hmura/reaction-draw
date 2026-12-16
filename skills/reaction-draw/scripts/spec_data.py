@@ -1019,9 +1019,6 @@ def load_spec_v2(data, path=None):
                     if mp not in show:
                         show.append(mp)
             iupac_features.prepare_species(sp, s)
-            if 'conformation' in s:
-                import projections
-                projections.prepare(sp, s['conformation'], style)
             species.append(sp)
             by_id[sid] = sp
         panels.append({'id': pid, 'index': pi, 'title': title, 'species': keys, 'raw': p})
@@ -1082,6 +1079,10 @@ def load_spec_v2(data, path=None):
             panel['hbonds'].append(r)
             if r[0]['sid'] == r[1]['sid']:          # within one species: its 2D shape closes the ring the bond makes
                 by_id[r[0]['sid']].setdefault('intra_hbonds', []).append((r[0]['atom'], r[1]['atom']))
+        for s in p['species']:
+            if 'conformation' in s:
+                import projections
+                projections.prepare(by_id[pid + '.' + s['id']], s['conformation'], style, panel['hbonds'])
         panel['lone_pairs'] = []
         for li, l in enumerate(p.get('lone_pairs') or []):
             r = atom_ref(l, pid, 'panel %s lone_pairs[%d]' % (pid, li))
