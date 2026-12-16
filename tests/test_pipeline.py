@@ -196,6 +196,21 @@ class Inputs(unittest.TestCase):
             p.write_text(json.dumps(data), encoding='utf-8')
             self.assertEqual(dr.check_input(p, lines.append), 2)
 
+    def test_hydrogen_count_in_label_before_layout(self):
+        def check(label, keep=False):
+            mol = dict(id='s', smiles='[CH3:1][O:2][H:3]', label={'1': 'CH3', '2': label},
+                       keep_h=[3] if keep else [])
+            return dr._preflight(load([dict(id='A', species=[mol])]))[2]
+
+        self.assertFalse(check('OH'))
+        self.assertFalse(check('HO'))
+        self.assertFalse(check('O4', keep=True))
+        with self.assertRaisesRegex(specutil.SpecError, 'A.s:2: label .*OH4.*numbers'):
+            check('OH4', keep=True)
+        with self.assertRaisesRegex(specutil.SpecError, 'H count'):
+            check('OH', keep=True)
+        self.assertIn('INPUT WARNING:', check('OH4')[0])
+
     def test_conservation_and_alkene_questions(self):
         def questions(left, right, **step):
             s = load([dict(id=k, species=[dict(id='s', smiles=smiles)]) for k, smiles in

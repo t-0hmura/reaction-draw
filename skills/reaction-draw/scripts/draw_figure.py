@@ -2345,12 +2345,38 @@ def _verdict(result):
             'signals': list(result.get('signals', []))}
 
 
+def _hydrogen_labels(spec):
+    """An H drawn with its own bond cannot also appear in the atom label."""
+    errors, warnings = [], []
+    for sp in spec['species']:
+        for mp, text in sp['label'].items():
+            atom = sp['graph']['atoms'][sp['map_to_index'][mp]]
+            if atom['dummy'] or atom['symbol'] == 'H':
+                continue
+            el = re.escape(atom['symbol'])
+            match = re.fullmatch(rf'{el}H([0-9]*)|H([0-9]*){el}', text)
+            count = atom['display_h']
+            if not match or (match[1] or match[2] or '1') == str(count):
+                continue
+            message = ('%s:%s: label %r shows a different H count. The structure leaves %d H for this label '
+                       'after separately drawn H atoms are excluded. Remove the label and use "numbers" '
+                       'for an atom number.' % (sp['id'], mp, text, count))
+            if count:
+                warnings.append('INPUT WARNING: ' + message)
+            else:
+                errors.append(message)
+    if errors:
+        raise specutil.SpecError(errors)
+    return warnings
+
+
 def _preflight(spec_path):
     spec = specutil.prepare(spec_path)
+    lines = _hydrogen_labels(spec)
     graph = specutil.input_graph(spec)
     fig = check_rules.Figure(graph, {}, {}, None)
     result = check_rules.run_checks(fig, input_only=True)
-    lines = list(_input_warnings(spec))
+    lines.extend(_input_warnings(spec))
     for name in result['applicable']:
         for message in result['checks'][name]['warnings']:
             lines.append('INPUT WARNING: %s: %s. Check this step against the source.' % (name, message))
