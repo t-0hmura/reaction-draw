@@ -707,6 +707,12 @@ def _sign_seats(mol, pos):
                for i, a in enumerate(mol.atoms) if i in pos and mol.adj[i] and _text_sign(a))
 
 
+def _fold_defects(mol, xy):
+    """Chain angles and overlapping bonds affected by folding a branch."""
+    defects = shape_defects(mol, xy, ts=mol.sp.get('ts'), polymer=mol.sp.get('polymer'))
+    return {(kind, m) for kind, m, _ in defects if kind in ('chain', 'overlap')}
+
+
 def depict(sp, force_rdkit=False, chain=False):
     """Shape of one species in its own frame: {map: (x, y)} (bond length 1.0, y down) and the main chain (maps).  chain:
     an open chain drawn as a zigzag even with a hydrogen bond inside it (Layout.fit_intra_hbonds)."""
@@ -1194,6 +1200,16 @@ def iupac_positions(mol, positions, kept=(), crowded=None, blocked=None):
         if best is None:
             break
         pos = best[1]
+    # A temporary hydrogen-bond ring can push a terminal double bond between
+    # the two arms of a chain. Set its direction after the arms have settled.
+    if intra and not (kept or mol.sp.get('ts') or mol.sp.get('xy') or mol.sp.get('geometry')):
+        for i, nb in enumerate(mol.adj):
+            if len(nb) != 3 or mol.in_ring[i]:
+                continue
+            terminal = [j for j in nb if len(mol.adj[j]) == 1 and mol.order[frozenset((i, j))] == 2]
+            if len(terminal) == 1 and any(abs(d - 120) > SHAPE_CHAIN_DEG for _, d in gaps([direction(i, j) for j in nb])):
+                start, size = max(gaps([direction(i, j) for j in nb if j not in terminal]), key=lambda g: g[1])
+                move(i, terminal[0], start + size / 2)
     return pos
 
 
@@ -1373,11 +1389,13 @@ def straighten(mol, pos, key=None):
 
 def fold_path(mol, xy, hand, path, score, rigid_double=False, depth=0, stiff=(), penalty=None):
     """Layout.fold_chain on the coordinates xy ({map: (x, y)}) of molecule mol; hand: maps that do not move; stiff:
-    atom indices nothing pivots at.  A fold that draws an E/Z the input specifies the other way round where xy draws it
-    as specified (ez_wrong) is not kept, however it scores; the search still passes through it."""
+    atom indices nothing pivots at. The search may pass through a fold that reverses an E/Z bond or crowds two
+    bonds at a pivot, but cannot keep it even if it brings the contact closer."""
     acc = path[-1]
     wrong = ez_wrong(mol, xy, True)
-    kept = lambda cand: ez_wrong(mol, cand, True) <= wrong
+    existing = _fold_defects(mol, xy)
+    def kept(cand):
+        return ez_wrong(mol, cand, True) <= wrong and _fold_defects(mol, cand) <= existing
     def reflect(xy, idxs, p, q):
         (px, py), (qx, qy) = xy[mol.map[p]], xy[mol.map[q]]
         ux, uy = qx - px, qy - py

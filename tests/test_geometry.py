@@ -86,6 +86,22 @@ def test_fold_guard():
     flat[4] = xy[3]
     assert layout.ez_wrong(mol, flat, True) == {frozenset((2, 3))}, 'a zero-length double bond draws no E/Z'
 
+    # Folding an amide toward a contact must not swing C–N onto C=O.
+    spec = load(one('[NH2:1][C:2](=[O:3])[CH3:4]'))
+    mol = layout.Mol(spec['species_by_id']['P.m'])
+    xy = {1: (-.5, .866), 2: (0., 0.), 3: (-.5, -.866), 4: (1., 0.)}
+    path = mol.path(mol.idx[1], mol.idx[4])
+    fold = layout.fold_path(mol, xy, {3}, path, lambda q: layout.dist(q[1], xy[3]), depth=1)
+    assert not layout.shape_defects(mol, fold or xy)
+
+    # The temporary ring can already have crowded the carbonyl before folding.
+    mol.sp['intra_hbonds'] = [(1, 3)]
+    start = {mol.idx[m]: q for m, q in xy.items()}
+    start[mol.idx[3]] = (.5, .866)
+    placed = layout.iupac_positions(mol, start)
+    assert all(placed[mol.idx[m]] == xy[m] for m in (1, 2, 4))
+    assert not layout.shape_defects(mol, {mol.map[i]: q for i, q in placed.items()})
+
 
 def test_repair_guard():
     """layout_repair accepts a move that keeps the E/Z and refuses one that turns it (a branch mirrored over C3=C4)."""
