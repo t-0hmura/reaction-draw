@@ -1156,7 +1156,18 @@ class Search(unittest.TestCase):
             self.assertEqual(dr._text_hits(result), {'label'})
             self.assertEqual(cr.figure_key(result), cr.figure_key(result, 'P', ()))
             hit.kind = 'names'
-            self.assertFalse(dr._text_hits(result))
+            self.assertEqual(dr._text_hits(result), {'label'})
+
+    def test_residue_once_counts_labels_not_notes(self):
+        cr = dr.check_rules
+        f = SimpleNamespace(atoms={'C.tyr:31': {'kind': 'residue', 'label': 'Tyr145', 'el': 'C'}, 'C.tyr:32': {'kind': 'atom', 'el': 'C'}},
+                            nbrs={'C.tyr:31': ['C.tyr:32']}, bonds=[])
+        def found(*texts):
+            f.resolved = {'panels': [{'id': 'C', 'texts': list(texts)}]}
+            return cr.det_residue_once(f)
+        self.assertEqual(found({'text': 'Proposed Tyr145 regeneration by H^{+} release to bulk', 'xy': [0, 14]}), [])
+        self.assertEqual(found({'text': 'Tyr145', 'near': 'C.tyr:32'}),
+                         ['panel C: residue Tyr145 is shown 2 times (C.tyr); show it once'])
 
     def test_panel_neighbors_against_all_pairs(self):
         import itertools
@@ -1729,6 +1740,29 @@ class Search(unittest.TestCase):
             self.assertEqual(stats['duplicates'], 3)
             search.room = False
             self.assertEqual(search.left, 0)
+
+    def test_reopened_ring_after_spent_search(self):
+        # the layout search spends the whole allowance and an external hydrogen bond still crosses the folded molecule:
+        # reopening its ring is still drawn
+        import layout_repair as repair
+        crossing = dict(ok=False, failed=['bond_crossing'], checks={'bond_crossing': dict(findings=[])})
+        seen = []
+        def spend(spec, search, fig, start):
+            search.remaining = 0
+            search.history.append((({}, {}), crossing, []))
+            return search, []
+        with mock.patch.object(octet_draw, 'score', return_value=[{'reload': {}}]), \
+                mock.patch.object(dr.check_rules, 'scored_figure', return_value=SimpleNamespace(name='test')), \
+                mock.patch.object(dr.check_rules, 'run_checks', return_value=crossing), \
+                mock.patch.object(dr, 'optimize_layout', side_effect=spend), \
+                mock.patch.object(dr, '_crossed_turns', return_value=None), \
+                mock.patch.object(dr, '_affected_panels', return_value=set()), \
+                mock.patch.object(repair, 'displaced_terminals', return_value=[]), \
+                mock.patch.object(repair, 'blocked_contacts', return_value=['P.b']), \
+                mock.patch.object(dr, '_alternate_shape', side_effect=lambda spec, search, start, **k: seen.append(
+                    (k.get('blocked'), search.left))):
+            dr._plan_layout({}, {}, None, {}, lambda o: o, {})
+        self.assertEqual(seen[-1], (['P.b'], dr.OPEN_DRAWS))
 
     def test_degenerate_and_transient_candidates(self):
         search = dr._Search(None, SimpleNamespace(name='test'), {}, {}, lambda o: o)

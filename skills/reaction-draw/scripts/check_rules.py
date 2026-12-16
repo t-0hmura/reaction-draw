@@ -3822,8 +3822,9 @@ RESIDUE_NAME = re.compile(r'(?<![A-Za-z])([A-Z][a-z]{2})[- ]?(\d+)(?![\d])')
 
 def _residue_marks(f):
     """{panel: [(name, code, number, species, backbone)]}: the residue names a panel shows, as residue labels (backbone
-    when the dummy root is bonded to an N or a carbonyl C, i.e. the piece is main chain) and as texts naming a
-    three-letter residue (the species of the atom the text is put near; backbone when that species is cut)."""
+    when the dummy root is bonded to an N or a carbonyl C, i.e. the piece is main chain) and as texts put near an atom
+    naming a three-letter residue (the species of that atom; backbone when that species is cut).  A text placed by xy
+    is a note, not a label."""
     out = collections.defaultdict(list)
     def carbonyl(r):
         return f.atoms[r]['el'] == 'C' and any(
@@ -3838,8 +3839,10 @@ def _residue_marks(f):
                                           ref.rsplit(':', 1)[0], backbone))
     for p in f.resolved['panels']:
         for t in p.get('texts', []):
-            species = (t.get('near') or '').rsplit(':', 1)[0] or None
-            cut = species is not None and any(r.rsplit(':', 1)[0] == species and a.get('kind') == 'cut' for r, a in f.atoms.items())
+            if not t.get('near'):
+                continue
+            species = t['near'].rsplit(':', 1)[0]
+            cut = any(r.rsplit(':', 1)[0] == species and a.get('kind') == 'cut' for r, a in f.atoms.items())
             for m in RESIDUE_NAME.finditer(t.get('text') or ''):
                 out[p['id']].append((m.group(0), m.group(1), int(m.group(2)), species, cut))
     return out

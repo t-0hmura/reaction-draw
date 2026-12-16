@@ -870,6 +870,18 @@ function placeCharges(mol: any, ctx: Ctx, job: any, only?: number): {rows: any[]
   const all: Box[] = [...pcs.flat().map((p) => p.box), ...capBoxes];
   const bb = union([...px.map((p) => [p[0], p[1], p[0], p[1]] as Box), ...all]) ?? [0, 0, 1, 1];
   const field = inkField(ink, pad(bb, 2 * L), (x) => x.poly !== undefined && !(x.kind === 'mark' && x.key === 'charge' && placing.has(x.atoms[0])));
+  // the field reads whole pixels; the lines of the atom's own bonds, which the ring sits beside, are measured on their
+  // outlines, as check_rules.py measures the saved drawing
+  const cls = classify(mol, base, ctx), owners = polygonOwners(mol, base, cls);
+  const ownLines = (i: number): Pt[][] => base.polygons.filter((_: any, k: number) => cls[k] === 'bond' && owners[k] >= 0 && mol.bonds[owners[k]].atoms.includes(i));
+  const lineGap = (c: Pt, polys: Pt[][]) => {
+    let m = Infinity;
+    for (const poly of polys) {
+      if (inPoly(c, poly)) return 0;
+      poly.forEach((v, k) => { m = Math.min(m, segDist(c, v, poly[(k + 1) % poly.length])); });
+    }
+    return m;
+  };
   const angles = Array.from({length: 24}, (_, k) => k * 15);
   if (job.options?.repairCharges) for (let a = 1.25; a < 360; a += 1.25) if (a % 15) angles.push(a);
   const centers = new Map<number, (Pt | null)[]>(todo.map((i) => [i, angles.map(() => null)]));
@@ -917,6 +929,7 @@ function placeCharges(mol: any, ctx: Ctx, job: any, only?: number): {rows: any[]
     if (!c) return {total: 1e9, clear: -1e3, ownership: 1e6};
     const z = f.size * ratio(mol.atoms[i]), Rout = 0.34 * z + hw;
     let clear = field.at(c) - Rout;
+    if (clear < 10) clear = Math.min(clear, lineGap(c, ownLines(i)) - Rout);
     // Octet already seats the ring just clear of its own label's outline; measure the room to everything else
     pcs.forEach((list, j) => { if (j !== i) for (const p of list) clear = Math.min(clear, boxDist(c, p.box) - Rout); });
     for (const b of capBoxes) clear = Math.min(clear, boxDist(c, b) - Rout);

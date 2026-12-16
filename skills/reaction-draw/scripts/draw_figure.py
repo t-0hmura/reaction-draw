@@ -52,6 +52,8 @@ else:
 
 SMALL_DPI = 150
 MAX_RETRY_DRAWS = 30       # candidates the automatic fixes draw per run; then only the chosen one is drawn again
+OPEN_DRAWS = 15            # candidates kept for reopening a folded molecule's hydrogen-bond ring (_plan_layout), which
+                           # is tried after the layout search and would otherwise find that search's allowance spent
 PAIR_WORKERS = min(4, int(os.environ.get('REACTION_DRAW_WORKERS') or os.cpu_count() or 1))   # candidates drawn side by side
 ACS_COLUMNS_PT = ((234, 'single column (3.25 in)'), (ROW_WIDTH_PT, 'double column (7 in)'))
 START = time.time()
@@ -1510,6 +1512,8 @@ def _plan_layout(spec, resolved, out, args, wrap, plan):
         best = search.history[-1][1] if search.history else start
         if 'bond_crossing' in best['failed']:
             blocked = sorted(set(layout_repair.blocked_contacts(spec, best)))
+            if blocked:
+                search.remaining = max(search.remaining, OPEN_DRAWS)
             _alternate_shape(spec, search, start, blocked=blocked)
     job, current, reasons = search.history[-1] if search.history else ((resolved, {}), start, [])
     if search.left and current['ok'] and _near_count(current) and not any(
@@ -2005,9 +2009,9 @@ TEXT_CLEAR_PT = 2.0     # a moved free text keeps this much from letters and ink
 
 
 def _text_hits(result):
-    """The free texts named in failed overlap findings with a letter or a bond."""
+    """The free texts named in failed overlap findings with a letter, a bond or another name."""
     return {t for n in ('overlap_text_text', 'overlap_text_bond') if n in result['failed']
-            for x in result['checks'][n]['findings'] if x.kind != 'names' for t in x.texts}
+            for x in result['checks'][n]['findings'] for t in x.texts}
 
 
 def _text_jobs(fig, result):
@@ -2051,7 +2055,7 @@ def _text_jobs(fig, result):
                     c = (at[0] + u[0] * (dd * bpt + abs(u[0]) * w / 2.0), at[1] + u[1] * (dd * bpt + abs(u[1]) * h / 2.0))
                     box = (c[0] - w / 2.0, c[1] - h / 2.0, c[0] + w / 2.0, c[1] + h / 2.0)
                     if clear(box, own):
-                        seats.append((math.hypot(c[0] - here[0], c[1] - here[1]), c))
+                        seats.append((math.hypot(c[0] - at[0], c[1] - at[1]), c))     # nearest its own atom
             for _, c in sorted(seats)[:TEXT_SEATS]:
                 shift = {'center': 0.0, 'left': w / 2.0, 'right': -w / 2.0}.get(t['align'], 0.0)
                 resolved = copy.deepcopy(fig.resolved)
