@@ -1529,6 +1529,25 @@ class Search(unittest.TestCase):
             self.assertEqual(job['panels'][1], other)
             self.assertEqual(panel['curved'][0]['id'], 'local')
 
+    def test_unchanged_routes_during_hook_placement(self):
+        a = dict(id='A', **{'from': (1., 2.), 'to': (3., 4.)})
+        panels = [dict(curved=[a]), dict(curved=[dict(a, id='B')])]
+        fig = SimpleNamespace(resolved=dict(panels=panels), saved=dict(curved=[a, dict(a, id='B')]))
+        search = mock.Mock()
+        search.score.return_value = []
+        with mock.patch.object(dr, '_choose', return_value=None):
+            dr._hook_round(search, fig, {}, None, ['A'])
+        for _, options in search.score.call_args[0][0]:
+            self.assertEqual(set(options['fixedCurved']), {'B'})
+
+    def test_hydrogen_folded_into_a_numbered_label(self):
+        atom = dict(ref='A.n:1', h=0, align='left')
+        saved = dict(atoms=[atom])
+        for count, expected in ((0, []), (1, ['right', 'above', 'below'])):
+            resolved = dict(panels=[dict(atoms=[dict(atom, display_h=count)])])
+            choices = dr._label_directions(saved, {'A.n:1'}, resolved)
+            self.assertEqual([side for _, side in choices], expected)
+
     def test_arrow_end_label_directions(self):
         a = dict(ref='P.m:1', h=1, align='left')
         saved = {'atoms': [a, dict(a, ref='P.m:2')]}

@@ -384,10 +384,12 @@ def _retryable(result):
                for name in result['failed'] for finding in result['checks'][name]['findings'])
 
 
-def _label_directions(saved, refs):
+def _label_directions(saved, refs, resolved):
     """Alternative directions for the H of a label at a blocked number or arrow end."""
+    # A mapped H folded into this label remains a separate atom in the saved graph.
+    displayed = {a['ref']: a['display_h'] for p in resolved['panels'] for a in p.get('atoms', ()) if 'display_h' in a}
     for atom in saved.get('atoms', []):
-        if atom['ref'] in refs and atom.get('h'):
+        if atom['ref'] in refs and displayed.get(atom['ref'], atom.get('h')):
             for side in ('left', 'right', 'above', 'below'):
                 if side != atom['align']:
                     yield atom['ref'], side
@@ -413,7 +415,7 @@ def _placement_jobs(fig, result):
                 yield resolved, dict(_repair_options(fig, result), repairArrowIds=sorted(retry),
                                      fixedCurved=_fixed_curved(fig.saved, lambda i: i not in retry))
         refs = {r for x in findings for r in x.atoms}
-        for ref, side in _label_directions(fig.saved, refs):
+        for ref, side in _label_directions(fig.saved, refs, fig.resolved):
             resolved = copy.deepcopy(fig.resolved)
             next(a for p in resolved['panels'] for a in p['atoms'] if a['ref'] == ref)['native_align'] = side
             yield resolved, _repair_options(fig, result)
@@ -503,7 +505,7 @@ def _pair_moves(fig, result, pinned=()):
     # A printed H can face a ring bond in every free text position.
     # Turn the whole molecule about its labelled atom, keeping the ring intact.
     labels = [(r, None) for x in result['checks'].get('one_label_bonds', {}).get('findings', ())
-              for r in x.atoms if fig.atoms[r].get('label') and fig.atoms[r].get('h')]
+              for r in x.atoms if fig.atoms[r].get('label') and fig.atoms[r].get('display_h', fig.atoms[r].get('h'))]
     for ref, aid in dict.fromkeys([*labels, *pivots, *sources]):
         if fig.atoms[ref]['species'] in pinned:
             continue
@@ -1327,7 +1329,9 @@ def _bend_jobs(fig, result, job):
             # A horizontal H can block the side facing the target and force
             # a long arc around the molecule. Test the opposite label order.
             for atom in fig.saved['atoms']:
-                if atom['ref'] != ref or not atom.get('h') or atom.get('align') not in ('left', 'right'):
+                if atom['ref'] != ref or atom.get('align') not in ('left', 'right'):
+                    continue
+                if not fig.atoms[ref].get('display_h', atom.get('h')):
                     continue
                 trial = copy.deepcopy(resolved)
                 source = next(a for p in trial['panels'] for a in p['atoms'] if a['ref'] == ref)
@@ -2018,7 +2022,7 @@ def _number_variants(fig, saved, resolved, options, atoms_named):
             updated['repairArrowIds'] = sorted(set(options['repairArrowIds']) | mine)
         return updated
 
-    for ref, align in _label_directions(saved, numbered & atoms_named):
+    for ref, align in _label_directions(saved, numbered & atoms_named, resolved):
         if bonds.get(ref, 0) < 2 and align in ('above', 'below'):
             continue
         variant = copy.deepcopy(resolved)
@@ -2081,7 +2085,7 @@ def _number_owner_jobs(fig, result):
     opposite = {'left': 'right', 'right': 'left', 'above': 'below', 'below': 'above'}
     # Try the opposite side once per neighbor before considering perpendicular moves.
     align = {a['ref']: a.get('align') for a in fig.saved['atoms']}
-    directions = sorted(_label_directions(fig.saved, blocked),
+    directions = sorted(_label_directions(fig.saved, blocked, fig.resolved),
                         key=lambda item: item[1] != opposite.get(align[item[0]]))
     for ref, side in directions[:SECOND_SIZE // 2 - 1]:
         variant = copy.deepcopy(fig.resolved)
@@ -2352,6 +2356,12 @@ def _hook_round(search, cur_fig, cur, cur_job, ids):
     """Choose the shortest local hook that fits, preserving the kept bond lengths."""
     resolved = cur_job[0] if cur_job else cur_fig.resolved
     options = [{'compactArrows': ids}] + [{'compactArrows': ids, 'stretchArrows': {'ids': ids, 'ratio': r}} for r in STRETCH_RATIOS]
+    untouched = {c['id'] for p in resolved['panels'] if not any(a['id'] in ids for a in p['curved'])
+                 for c in p['curved']}
+    if untouched:
+        fixed = _fixed_curved(cur_fig.saved, untouched.__contains__)
+        for option in options:
+            option['fixedCurved'] = fixed
     jobs = [_retain_growth((resolved, o), cur_job) for o in options]
     found = search.score(jobs)
     def hook(k, candidate, checked):
