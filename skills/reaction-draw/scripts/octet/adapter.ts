@@ -1456,6 +1456,45 @@ function hydrogenInDoubleBondV(mol: any, i: number, side: number | undefined): b
   const [d1, d2] = bonds.map((b: any) => pageDeg(px[i], px[b.atoms[0] === i ? b.atoms[1] : b.atoms[0]]));
   return angDiff(side, d1) + angDiff(side, d2) <= angDiff(d1, d2) + 1;
 }
+// Octet puts a double bond's second line inside its ring or toward the bond's other substituents (a C=O: both lines
+// about the axis); it does not look at the letters of other atoms.  A double bond whose lines stand closer than
+// R.LETTER_CLEAR_PT to the letters of an atom of its molecule bonded to neither of its atoms (check_rules.py
+// overlap_text_bond: glyph ink against the drawn lines) takes the position (left, right or centre) that keeps them
+// clear, when one does.
+function placeDoubleBondSides(mol: any, ctx: Ctx, job: any) {
+  const need = R.LETTER_CLEAR_PT * ctx.pt, refs: string[] = job.refs ?? [], ts = new Set<number>(job.chemdraw?.ts ?? []);
+  const speciesOf = (j: number) => String(refs[j] ?? '').replace(/:[^:]*$/, '');
+  const nbrs: Set<number>[] = mol.atoms.map(() => new Set<number>());
+  for (const b of mol.bonds) if (b.type !== HBOND) { nbrs[b.atoms[0]].add(b.atoms[1]); nbrs[b.atoms[1]].add(b.atoms[0]); }
+  mol.bonds.forEach((b: any, bi: number) => {
+    if (b.type !== 2 || b.position || b.display || b.stereo || b.atoms.some((j: number) => mol.atoms[j].hidden)) return;
+    const sid = speciesOf(b.atoms[0]);
+    const room = () => {
+      const {d, cls, pcs} = drawn(mol, ctx), owners = polygonOwners(mol, d, cls);
+      const polys = d.polygons.filter((_: any, k: number) => cls[k] === 'bond' && owners[k] === bi);
+      let m = Infinity;
+      pcs.forEach((list, j) => {
+        if (b.atoms.includes(j) || b.atoms.some((e: number) => nbrs[j].has(e)) || ts.has(j) || speciesOf(j) !== sid) return;
+        for (const p of list) if (!p.sign && /\p{L}/u.test(p.text)) {
+          const q = p.ink, corners: Pt[] = [[q[0], q[1]], [q[2], q[1]], [q[0], q[3]], [q[2], q[3]]];
+          for (const poly of polys) poly.forEach((u: number[], k: number) => {
+            const v = poly[(k + 1) % poly.length];
+            m = Math.min(m, boxGap(q, [u[0], u[1], u[0], u[1]]), ...corners.map((c) => segDist(c, u as Pt, v as Pt)));
+          });
+        }
+      });
+      return m;
+    };
+    let most = room(), best: string | undefined;
+    if (most >= need) return;
+    for (const side of ['left', 'right', 'centre']) {
+      b.position = side;
+      const r = room();
+      if (r > most + 1e-6) { most = r; best = side; }
+    }
+    b.position = most >= need ? best : undefined;
+  });
+}
 function placeFoldedHydrogens(mol: any, ctx: Ctx, job: any) {
   for (let i = 0; i < mol.atoms.length; i++) {
     const dotSeat = radicalSeat(mol, job, i);
@@ -3007,6 +3046,7 @@ function placeFigure(mol: any, ctx: Ctx, job: any, T: Record<string, number>) {
   };
   followCaptions(before);
   t = now();
+  placeDoubleBondSides(mol, ctx, job);
   fitShortHashes(mol, ctx);
   placeLonePairs(mol, ctx, job);
   // placeLonePairs handles atom, bond and forming-bond targets together.
