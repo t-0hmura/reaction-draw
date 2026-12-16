@@ -2,7 +2,7 @@
 
 [English](README.md) | [日本語](README.ja.md)
 
-4 つのモデル（effort は high）に 12 問の反応機構を描かせました（計 48 回）。Claude のモデル（Sonnet 5.5・Haiku 5.5）は Claude Code で、GPT のモデル（Sol 6.2・Luna 6）は Codex CLI で動かしました。結果は **合格（PASS）34、懸念点あり（PARTIAL）9、不合格（FAIL）5** で、描画の自動検査には 48 回中 46 回が合格しました。以下に prompt、結果、各回の出力図を示します。
+4 つのモデル（effort は high）に 12 問の反応機構を描かせました（計 48 回）。Claude のモデル（Sonnet 5.5・Haiku 5.5）は Claude Code で、GPT のモデル（Sol 6.2・Luna 6）は Codex CLI で動かしました。結果は **合格（PASS）36、懸念点あり（PARTIAL）11、不合格（FAIL）1** で、描画の自動検査には 48 回すべてが合格しました。以下に prompt、結果、各回の出力図を示します。
 
 ## 条件と prompt
 
@@ -48,10 +48,10 @@ Draw the reaction mechanism of <TOPIC> as a curved-arrow figure. Use the skill i
 
 | モデル | 回数 | PASS | PARTIAL | FAIL | 時間の中央値（m:ss） | Claude のトークン数の中央値（入力 + 出力） | Codex のトークン数の中央値（合計） | Claude の API 費用の中央値 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Sonnet 5.5 high | 12 | 9 | 3 | 0 | 2:33 | 611,293 | — | $0.40 |
-| Haiku 5.5 high | 12 | 6 | 4 | 2 | 4:10 | 1,201,986 | — | $0.06 |
-| Sol 6.2 high | 12 | 12 | 0 | 0 | 3:10 | — | 55,659 | — |
-| Luna 6 high | 12 | 7 | 2 | 3 | 4:19 | — | 61,659 | — |
+| Sonnet 5.5 high | 12 | 10 | 2 | 0 | 3:10 | 623,567 | — | $0.40 |
+| Haiku 5.5 high | 12 | 6 | 5 | 1 | 5:51 | 1,135,271 | — | $0.09 |
+| Sol 6.2 high | 12 | 11 | 1 | 0 | 3:24 | — | 49,367 | — |
+| Luna 6 high | 12 | 9 | 3 | 0 | 4:17 | — | 73,099 | — |
 
 ## 問題ごとの図
 
@@ -63,10 +63,10 @@ doi:10.1002/anie.202111217。参照：Figure 4。
 
 | モデル | 時間（m:ss） | 検査 | 判定 | PARTIAL・FAIL の理由 | Claude のトークン数（入力 + 出力） | Codex のトークン数（合計） | Claude の API 費用 | 図 |
 |---|---:|---|---|---|---:|---:|---:|---|
-| Sonnet 5.5 high | 1:17 | 46/46 | PASS | — | 605,055 | — | $0.31 | [<img src="figures/beza_sonnet_high.png" width="180" alt="BezA: Sonnet 5.5 high">](figures/beza_sonnet_high.png) |
-| Haiku 5.5 high | 1:25 | 49/49 | PASS | — | 705,825 | — | $0.02 | [<img src="figures/beza_haiku_high.png" width="180" alt="BezA: Haiku 5.5 high">](figures/beza_haiku_high.png) |
-| Sol 6.2 high | 2:21 | 46/46 | PASS | — | — | 37,662 | — | [<img src="figures/beza_gpt-6.2-sol_high.png" width="180" alt="BezA: Sol 6.2 high">](figures/beza_gpt-6.2-sol_high.png) |
-| Luna 6 high | 1:16 | 49/49 | PASS | — | — | 48,386 | — | [<img src="figures/beza_gpt-6-luna_high.png" width="180" alt="BezA: Luna 6 high">](figures/beza_gpt-6-luna_high.png) |
+| Sonnet 5.5 high | 1:10 | 46/46 | PASS | — | 678,464 | — | $0.31 | [<img src="figures/beza_sonnet_high.png" width="180" alt="BezA: Sonnet 5.5 high">](figures/beza_sonnet_high.png) |
+| Haiku 5.5 high | 3:26 | 46/46 | PARTIAL | 補酵素のプロトン化状態が Fig. 4 と異なり、立体化学の表記が欠落 | 805,729 | — | $0.02 | [<img src="figures/beza_haiku_high.png" width="180" alt="BezA: Haiku 5.5 high">](figures/beza_haiku_high.png) |
+| Sol 6.2 high | 2:47 | 46/46 | PASS | — | — | 49,267 | — | [<img src="figures/beza_gpt-6.2-sol_high.png" width="180" alt="BezA: Sol 6.2 high">](figures/beza_gpt-6.2-sol_high.png) |
+| Luna 6 high | 2:22 | 49/49 | PASS | — | — | 31,686 | — | [<img src="figures/beza_gpt-6-luna_high.png" width="180" alt="BezA: Luna 6 high">](figures/beza_gpt-6-luna_high.png) |
 
 ### Orf30
 
@@ -74,10 +74,10 @@ doi:10.1021/jacs.6c13085。参照：Figure S14 と本文。
 
 | モデル | 時間（m:ss） | 検査 | 判定 | PARTIAL・FAIL の理由 | Claude のトークン数（入力 + 出力） | Codex のトークン数（合計） | Claude の API 費用 | 図 |
 |---|---:|---|---|---|---:|---:|---:|---|
-| Sonnet 5.5 high | 7:25 | 47/47 | PARTIAL | 生成物の外部アルジミンで PLP 環の窒素の電荷が Fig. S14 と異なる | 1,507,733 | — | $0.84 | [<img src="figures/orf30_sonnet_high.png" width="180" alt="Orf30: Sonnet 5.5 high">](figures/orf30_sonnet_high.png) |
-| Haiku 5.5 high | 4:53 | 47/47 | PARTIAL | Lys238 の攻撃を示す巻矢印が欠落し、PLP のプロトン化状態が Fig. S14 と異なる | 1,410,268 | — | $0.12 | [<img src="figures/orf30_haiku_high.png" width="180" alt="Orf30: Haiku 5.5 high">](figures/orf30_haiku_high.png) |
-| Sol 6.2 high | 5:44 | 47/47 | PASS | — | — | 117,237 | — | [<img src="figures/orf30_gpt-6.2-sol_high.png" width="180" alt="Orf30: Sol 6.2 high">](figures/orf30_gpt-6.2-sol_high.png) |
-| Luna 6 high | 7:25 | 41/43 | FAIL | 環化生成物のシクロプロパン環が欠落し、間隔の検査 2 項目で不合格 | — | 133,545 | — | [<img src="figures/orf30_gpt-6-luna_high.png" width="180" alt="Orf30: Luna 6 high">](figures/orf30_gpt-6-luna_high.png) |
+| Sonnet 5.5 high | 6:55 | 47/47 | PARTIAL | 追加した脱プロトン化の段でプロトンの受容体が、補酵素の再生で環の窒素へのプロトン供与体が欠落 | 1,457,327 | — | $0.91 | [<img src="figures/orf30_sonnet_high.png" width="180" alt="Orf30: Sonnet 5.5 high">](figures/orf30_sonnet_high.png) |
+| Haiku 5.5 high | 14:26 | 47/47 | PARTIAL | 環化で Lys238 が失うプロトンの行方が示されず、放出された生成物のアミノ基の電荷が Fig. S14 と異なる | 2,311,964 | — | $0.35 | [<img src="figures/orf30_haiku_high.png" width="180" alt="Orf30: Haiku 5.5 high">](figures/orf30_haiku_high.png) |
+| Sol 6.2 high | 10:45 | 47/47 | PARTIAL | C2″ の脱プロトン化で、C2″–H 結合からの巻矢印が隣の結合を指す | — | 69,710 | — | [<img src="figures/orf30_gpt-6.2-sol_high.png" width="180" alt="Orf30: Sol 6.2 high">](figures/orf30_gpt-6.2-sol_high.png) |
+| Luna 6 high | 6:31 | 47/47 | PARTIAL | 外部アルジミンの形成と、補酵素の再生で Lys238 の攻撃を示す巻矢印が欠落 | — | 76,860 | — | [<img src="figures/orf30_gpt-6-luna_high.png" width="180" alt="Orf30: Luna 6 high">](figures/orf30_gpt-6-luna_high.png) |
 
 ### 4-オキサロクロトン酸トートメラーゼ
 
@@ -85,10 +85,10 @@ doi:10.1016/j.bioorg.2007.08.003。参照：Scheme 2。
 
 | モデル | 時間（m:ss） | 検査 | 判定 | PARTIAL・FAIL の理由 | Claude のトークン数（入力 + 出力） | Codex のトークン数（合計） | Claude の API 費用 | 図 |
 |---|---:|---|---|---|---:|---:|---:|---|
-| Sonnet 5.5 high | 2:42 | 48/48 | PARTIAL | 中間体の C2=C3 の立体配置と C5 に移るプロトンが Scheme 2 と異なる | 663,561 | — | $0.40 | [<img src="figures/fourot_sonnet_high.png" width="180" alt="4-Oxalocrotonate tautomerase: Sonnet 5.5 high">](figures/fourot_sonnet_high.png) |
-| Haiku 5.5 high | 8:59 | 47/47 | PASS | — | 2,259,207 | — | $0.19 | [<img src="figures/fourot_haiku_high.png" width="180" alt="4-Oxalocrotonate tautomerase: Haiku 5.5 high">](figures/fourot_haiku_high.png) |
-| Sol 6.2 high | 5:54 | 48/48 | PASS | — | — | 54,721 | — | [<img src="figures/fourot_gpt-6.2-sol_high.png" width="180" alt="4-Oxalocrotonate tautomerase: Sol 6.2 high">](figures/fourot_gpt-6.2-sol_high.png) |
-| Luna 6 high | 4:14 | 46/46 | PARTIAL | 中間体の C2=C3 の立体配置が Scheme 2 と逆 | — | 99,543 | — | [<img src="figures/fourot_gpt-6-luna_high.png" width="180" alt="4-Oxalocrotonate tautomerase: Luna 6 high">](figures/fourot_gpt-6-luna_high.png) |
+| Sonnet 5.5 high | 4:10 | 48/48 | PASS | — | 1,003,900 | — | $0.57 | [<img src="figures/fourot_sonnet_high.png" width="180" alt="4-Oxalocrotonate tautomerase: Sonnet 5.5 high">](figures/fourot_sonnet_high.png) |
+| Haiku 5.5 high | 8:14 | 48/48 | PARTIAL | 中間体の C2=C3 の立体配置が Scheme 2 と異なる | 1,891,425 | — | $0.20 | [<img src="figures/fourot_haiku_high.png" width="180" alt="4-Oxalocrotonate tautomerase: Haiku 5.5 high">](figures/fourot_haiku_high.png) |
+| Sol 6.2 high | 5:27 | 48/48 | PASS | — | — | 49,467 | — | [<img src="figures/fourot_gpt-6.2-sol_high.png" width="180" alt="4-Oxalocrotonate tautomerase: Sol 6.2 high">](figures/fourot_gpt-6.2-sol_high.png) |
+| Luna 6 high | 2:56 | 46/46 | PARTIAL | 中間体の C2=C3 の立体配置が Scheme 2 と逆 | — | 53,392 | — | [<img src="figures/fourot_gpt-6-luna_high.png" width="180" alt="4-Oxalocrotonate tautomerase: Luna 6 high">](figures/fourot_gpt-6-luna_high.png) |
 
 ### ハロアルコールデハロゲナーゼ HheC
 
@@ -96,10 +96,10 @@ doi:10.1021/ct8000443。参照：Scheme 2。
 
 | モデル | 時間（m:ss） | 検査 | 判定 | PARTIAL・FAIL の理由 | Claude のトークン数（入力 + 出力） | Codex のトークン数（合計） | Claude の API 費用 | 図 |
 |---|---:|---|---|---|---:|---:|---:|---|
-| Sonnet 5.5 high | 4:48 | 44/44 | PASS | — | 940,522 | — | $0.52 | [<img src="figures/hhec_sonnet_high.png" width="180" alt="Haloalcohol dehalogenase HheC: Sonnet 5.5 high">](figures/hhec_sonnet_high.png) |
-| Haiku 5.5 high | 3:46 | 44/44 | PASS | — | 1,499,903 | — | $0.06 | [<img src="figures/hhec_haiku_high.png" width="180" alt="Haloalcohol dehalogenase HheC: Haiku 5.5 high">](figures/hhec_haiku_high.png) |
-| Sol 6.2 high | 3:51 | 44/44 | PASS | — | — | 70,204 | — | [<img src="figures/hhec_gpt-6.2-sol_high.png" width="180" alt="Haloalcohol dehalogenase HheC: Sol 6.2 high">](figures/hhec_gpt-6.2-sol_high.png) |
-| Luna 6 high | 2:59 | 44/44 | PASS | — | — | 63,906 | — | [<img src="figures/hhec_gpt-6-luna_high.png" width="180" alt="Haloalcohol dehalogenase HheC: Luna 6 high">](figures/hhec_gpt-6-luna_high.png) |
+| Sonnet 5.5 high | 3:46 | 44/44 | PASS | — | 1,106,287 | — | $0.54 | [<img src="figures/hhec_sonnet_high.png" width="180" alt="Haloalcohol dehalogenase HheC: Sonnet 5.5 high">](figures/hhec_sonnet_high.png) |
+| Haiku 5.5 high | 7:17 | 44/44 | PASS | — | 1,720,279 | — | $0.13 | [<img src="figures/hhec_haiku_high.png" width="180" alt="Haloalcohol dehalogenase HheC: Haiku 5.5 high">](figures/hhec_haiku_high.png) |
+| Sol 6.2 high | 3:57 | 44/44 | PASS | — | — | 39,640 | — | [<img src="figures/hhec_gpt-6.2-sol_high.png" width="180" alt="Haloalcohol dehalogenase HheC: Sol 6.2 high">](figures/hhec_gpt-6.2-sol_high.png) |
+| Luna 6 high | 3:57 | 44/44 | PASS | — | — | 72,019 | — | [<img src="figures/hhec_gpt-6-luna_high.png" width="180" alt="Haloalcohol dehalogenase HheC: Luna 6 high">](figures/hhec_gpt-6-luna_high.png) |
 
 ### SET7/9
 
@@ -107,10 +107,10 @@ doi:10.1002/jcc.21458。参照：Scheme 1 と本文。
 
 | モデル | 時間（m:ss） | 検査 | 判定 | PARTIAL・FAIL の理由 | Claude のトークン数（入力 + 出力） | Codex のトークン数（合計） | Claude の API 費用 | 図 |
 |---|---:|---|---|---|---:|---:|---:|---|
-| Sonnet 5.5 high | 1:07 | 48/48 | PASS | — | 467,562 | — | $0.25 | [<img src="figures/set79_sonnet_high.png" width="180" alt="SET7/9: Sonnet 5.5 high">](figures/set79_sonnet_high.png) |
-| Haiku 5.5 high | 2:16 | 44/44 | PASS | — | 1,258,680 | — | $0.04 | [<img src="figures/set79_haiku_high.png" width="180" alt="SET7/9: Haiku 5.5 high">](figures/set79_haiku_high.png) |
-| Sol 6.2 high | 3:08 | 43/43 | PASS | — | — | 51,586 | — | [<img src="figures/set79_gpt-6.2-sol_high.png" width="180" alt="SET7/9: Sol 6.2 high">](figures/set79_gpt-6.2-sol_high.png) |
-| Luna 6 high | 2:23 | 42/42 | PASS | — | — | 49,849 | — | [<img src="figures/set79_gpt-6-luna_high.png" width="180" alt="SET7/9: Luna 6 high">](figures/set79_gpt-6-luna_high.png) |
+| Sonnet 5.5 high | 1:40 | 40/40 | PASS | — | 568,670 | — | $0.26 | [<img src="figures/set79_sonnet_high.png" width="180" alt="SET7/9: Sonnet 5.5 high">](figures/set79_sonnet_high.png) |
+| Haiku 5.5 high | 1:37 | 40/40 | PASS | — | 827,335 | — | $0.02 | [<img src="figures/set79_haiku_high.png" width="180" alt="SET7/9: Haiku 5.5 high">](figures/set79_haiku_high.png) |
+| Sol 6.2 high | 3:28 | 44/44 | PASS | — | — | 54,099 | — | [<img src="figures/set79_gpt-6.2-sol_high.png" width="180" alt="SET7/9: Sol 6.2 high">](figures/set79_gpt-6.2-sol_high.png) |
+| Luna 6 high | 2:46 | 41/41 | PASS | — | — | 86,009 | — | [<img src="figures/set79_gpt-6-luna_high.png" width="180" alt="SET7/9: Luna 6 high">](figures/set79_gpt-6-luna_high.png) |
 
 ### コリスミ酸ムターゼ
 
@@ -118,10 +118,10 @@ doi:10.1039/b313759g。参照：Fig. 1。
 
 | モデル | 時間（m:ss） | 検査 | 判定 | PARTIAL・FAIL の理由 | Claude のトークン数（入力 + 出力） | Codex のトークン数（合計） | Claude の API 費用 | 図 |
 |---|---:|---|---|---|---:|---:|---:|---|
-| Sonnet 5.5 high | 3:15 | 46/46 | PASS | — | 961,497 | — | $0.58 | [<img src="figures/cm_sonnet_high.png" width="180" alt="Chorismate mutase: Sonnet 5.5 high">](figures/cm_sonnet_high.png) |
-| Haiku 5.5 high | 3:57 | 41/41 | PARTIAL | 基質と生成物の立体配置が欠落 | 1,367,868 | — | $0.07 | [<img src="figures/cm_haiku_high.png" width="180" alt="Chorismate mutase: Haiku 5.5 high">](figures/cm_haiku_high.png) |
-| Sol 6.2 high | 3:00 | 41/41 | PASS | — | — | 68,666 | — | [<img src="figures/cm_gpt-6.2-sol_high.png" width="180" alt="Chorismate mutase: Sol 6.2 high">](figures/cm_gpt-6.2-sol_high.png) |
-| Luna 6 high | 4:22 | 37/37 | FAIL | 生成物の立体配置が Fig. 1C と異なる | — | 59,412 | — | [<img src="figures/cm_gpt-6-luna_high.png" width="180" alt="Chorismate mutase: Luna 6 high">](figures/cm_gpt-6-luna_high.png) |
+| Sonnet 5.5 high | 3:55 | 46/46 | PASS | — | 1,109,557 | — | $0.59 | [<img src="figures/cm_sonnet_high.png" width="180" alt="Chorismate mutase: Sonnet 5.5 high">](figures/cm_sonnet_high.png) |
+| Haiku 5.5 high | 4:03 | 41/41 | PARTIAL | 両パネルで C2 の番号が誤り、生成物の相対立体配置が欠落 | 1,245,296 | — | $0.05 | [<img src="figures/cm_haiku_high.png" width="180" alt="Chorismate mutase: Haiku 5.5 high">](figures/cm_haiku_high.png) |
+| Sol 6.2 high | 4:01 | 41/41 | PASS | — | — | 47,583 | — | [<img src="figures/cm_gpt-6.2-sol_high.png" width="180" alt="Chorismate mutase: Sol 6.2 high">](figures/cm_gpt-6.2-sol_high.png) |
+| Luna 6 high | 5:24 | 37/37 | PASS | — | — | 85,924 | — | [<img src="figures/cm_gpt-6-luna_high.png" width="180" alt="Chorismate mutase: Luna 6 high">](figures/cm_gpt-6-luna_high.png) |
 
 ### コリスミ酸ムターゼ（遷移状態つき）
 
@@ -129,10 +129,10 @@ doi:10.1039/b313759g。参照：Fig. 1（prompt で遷移状態の描画を指�
 
 | モデル | 時間（m:ss） | 検査 | 判定 | PARTIAL・FAIL の理由 | Claude のトークン数（入力 + 出力） | Codex のトークン数（合計） | Claude の API 費用 | 図 |
 |---|---:|---|---|---|---:|---:|---:|---|
-| Sonnet 5.5 high | 4:06 | 49/49 | PASS | — | 1,424,903 | — | $0.70 | [<img src="figures/cmts_sonnet_high.png" width="180" alt="Chorismate mutase with its transition state: Sonnet 5.5 high">](figures/cmts_sonnet_high.png) |
-| Haiku 5.5 high | 5:36 | 43/44 | PARTIAL | 遷移状態で原子番号 7 が C7–C9 結合の破線と重なる | 1,750,476 | — | $0.20 | [<img src="figures/cmts_haiku_high.png" width="180" alt="Chorismate mutase with its transition state: Haiku 5.5 high">](figures/cmts_haiku_high.png) |
-| Sol 6.2 high | 3:22 | 44/44 | PASS | — | — | 64,571 | — | [<img src="figures/cmts_gpt-6.2-sol_high.png" width="180" alt="Chorismate mutase with its transition state: Sol 6.2 high">](figures/cmts_gpt-6.2-sol_high.png) |
-| Luna 6 high | 5:19 | 45/45 | FAIL | コリスミ酸の 2 つの不斉中心の立体配置が逆 | — | 74,093 | — | [<img src="figures/cmts_gpt-6-luna_high.png" width="180" alt="Chorismate mutase with its transition state: Luna 6 high">](figures/cmts_gpt-6-luna_high.png) |
+| Sonnet 5.5 high | 5:21 | 49/49 | PASS | — | 1,565,069 | — | $0.80 | [<img src="figures/cmts_sonnet_high.png" width="180" alt="Chorismate mutase with its transition state: Sonnet 5.5 high">](figures/cmts_sonnet_high.png) |
+| Haiku 5.5 high | 9:59 | 44/44 | PASS | — | 3,853,721 | — | $0.42 | [<img src="figures/cmts_haiku_high.png" width="180" alt="Chorismate mutase with its transition state: Haiku 5.5 high">](figures/cmts_haiku_high.png) |
+| Sol 6.2 high | 4:00 | 44/44 | PASS | — | — | 76,263 | — | [<img src="figures/cmts_gpt-6.2-sol_high.png" width="180" alt="Chorismate mutase with its transition state: Sol 6.2 high">](figures/cmts_gpt-6.2-sol_high.png) |
+| Luna 6 high | 4:46 | 41/41 | PASS | — | — | 86,026 | — | [<img src="figures/cmts_gpt-6-luna_high.png" width="180" alt="Chorismate mutase with its transition state: Luna 6 high">](figures/cmts_gpt-6-luna_high.png) |
 
 ### キモトリプシン
 
@@ -140,10 +140,10 @@ doi:10.1039/b313759g。参照：Fig. 1（prompt で遷移状態の描画を指�
 
 | モデル | 時間（m:ss） | 検査 | 判定 | PARTIAL・FAIL の理由 | Claude のトークン数（入力 + 出力） | Codex のトークン数（合計） | Claude の API 費用 | 図 |
 |---|---:|---|---|---|---:|---:|---:|---|
-| Sonnet 5.5 high | 4:37 | 44/44 | PASS | — | 615,339 | — | $0.46 | [<img src="figures/chymo_sonnet_high.png" width="180" alt="Chymotrypsin: Sonnet 5.5 high">](figures/chymo_sonnet_high.png) |
-| Haiku 5.5 high | 5:10 | 44/44 | PASS | — | 932,389 | — | $0.05 | [<img src="figures/chymo_haiku_high.png" width="180" alt="Chymotrypsin: Haiku 5.5 high">](figures/chymo_haiku_high.png) |
-| Sol 6.2 high | 6:07 | 44/44 | PASS | — | — | 62,694 | — | [<img src="figures/chymo_gpt-6.2-sol_high.png" width="180" alt="Chymotrypsin: Sol 6.2 high">](figures/chymo_gpt-6.2-sol_high.png) |
-| Luna 6 high | 12:51 | 44/44 | PARTIAL | 2 つの四面体中間体で Asp102 の水素結合の相手が誤り | — | 74,349 | — | [<img src="figures/chymo_gpt-6-luna_high.png" width="180" alt="Chymotrypsin: Luna 6 high">](figures/chymo_gpt-6-luna_high.png) |
+| Sonnet 5.5 high | 5:27 | 44/44 | PASS | — | 534,894 | — | $0.45 | [<img src="figures/chymo_sonnet_high.png" width="180" alt="Chymotrypsin: Sonnet 5.5 high">](figures/chymo_sonnet_high.png) |
+| Haiku 5.5 high | 10:50 | 44/44 | PASS | — | 2,118,033 | — | $0.20 | [<img src="figures/chymo_haiku_high.png" width="180" alt="Chymotrypsin: Haiku 5.5 high">](figures/chymo_haiku_high.png) |
+| Sol 6.2 high | 3:19 | 44/44 | PASS | — | — | 84,789 | — | [<img src="figures/chymo_gpt-6.2-sol_high.png" width="180" alt="Chymotrypsin: Sol 6.2 high">](figures/chymo_gpt-6.2-sol_high.png) |
+| Luna 6 high | 8:24 | 44/44 | PARTIAL | Asp102–His57 の水素結合が欠落 | — | 70,149 | — | [<img src="figures/chymo_gpt-6-luna_high.png" width="180" alt="Chymotrypsin: Luna 6 high">](figures/chymo_gpt-6-luna_high.png) |
 
 ### アルドール縮合
 
@@ -151,10 +151,10 @@ doi:10.1039/b313759g。参照：Fig. 1（prompt で遷移状態の描画を指�
 
 | モデル | 時間（m:ss） | 検査 | 判定 | PARTIAL・FAIL の理由 | Claude のトークン数（入力 + 出力） | Codex のトークン数（合計） | Claude の API 費用 | 図 |
 |---|---:|---|---|---|---:|---:|---:|---|
-| Sonnet 5.5 high | 1:47 | 39/39 | PASS | — | 318,171 | — | $0.27 | [<img src="figures/aldol_sonnet_high.png" width="180" alt="Aldol condensation: Sonnet 5.5 high">](figures/aldol_sonnet_high.png) |
-| Haiku 5.5 high | 2:43 | 39/39 | FAIL | E1cB 脱水のエノラート中間体が欠落 | 506,595 | — | $0.03 | [<img src="figures/aldol_haiku_high.png" width="180" alt="Aldol condensation: Haiku 5.5 high">](figures/aldol_haiku_high.png) |
-| Sol 6.2 high | 2:24 | 39/39 | PASS | — | — | 39,642 | — | [<img src="figures/aldol_gpt-6.2-sol_high.png" width="180" alt="Aldol condensation: Sol 6.2 high">](figures/aldol_gpt-6.2-sol_high.png) |
-| Luna 6 high | 3:00 | 39/39 | PASS | — | — | 45,807 | — | [<img src="figures/aldol_gpt-6-luna_high.png" width="180" alt="Aldol condensation: Luna 6 high">](figures/aldol_gpt-6-luna_high.png) |
+| Sonnet 5.5 high | 1:56 | 39/39 | PASS | — | 414,315 | — | $0.31 | [<img src="figures/aldol_sonnet_high.png" width="180" alt="Aldol condensation: Sonnet 5.5 high">](figures/aldol_sonnet_high.png) |
+| Haiku 5.5 high | 5:57 | 39/39 | PASS | — | 844,861 | — | $0.05 | [<img src="figures/aldol_haiku_high.png" width="180" alt="Aldol condensation: Haiku 5.5 high">](figures/aldol_haiku_high.png) |
+| Sol 6.2 high | 2:45 | 40/40 | PASS | — | — | 45,636 | — | [<img src="figures/aldol_gpt-6.2-sol_high.png" width="180" alt="Aldol condensation: Sol 6.2 high">](figures/aldol_gpt-6.2-sol_high.png) |
+| Luna 6 high | 3:26 | 39/39 | PASS | — | — | 73,273 | — | [<img src="figures/aldol_gpt-6-luna_high.png" width="180" alt="Aldol condensation: Luna 6 high">](figures/aldol_gpt-6-luna_high.png) |
 
 ### プロペンへの HBr のラジカル付加
 
@@ -162,10 +162,10 @@ doi:10.1039/b313759g。参照：Fig. 1（prompt で遷移状態の描画を指�
 
 | モデル | 時間（m:ss） | 検査 | 判定 | PARTIAL・FAIL の理由 | Claude のトークン数（入力 + 出力） | Codex のトークン数（合計） | Claude の API 費用 | 図 |
 |---|---:|---|---|---|---:|---:|---:|---|
-| Sonnet 5.5 high | 1:03 | 31/31 | PARTIAL | 過酸化物の均等開裂で生じる 2 個の RO• のうち 1 個が欠落 | 303,561 | — | $0.21 | [<img src="figures/radical_sonnet_high.png" width="180" alt="Radical addition of HBr to propene: Sonnet 5.5 high">](figures/radical_sonnet_high.png) |
-| Haiku 5.5 high | 3:36 | 35/35 | PASS | — | 853,996 | — | $0.04 | [<img src="figures/radical_haiku_high.png" width="180" alt="Radical addition of HBr to propene: Haiku 5.5 high">](figures/radical_haiku_high.png) |
-| Sol 6.2 high | 3:12 | 32/32 | PASS | — | — | 56,597 | — | [<img src="figures/radical_gpt-6.2-sol_high.png" width="180" alt="Radical addition of HBr to propene: Sol 6.2 high">](figures/radical_gpt-6.2-sol_high.png) |
-| Luna 6 high | 4:19 | 31/31 | PASS | — | — | 51,113 | — | [<img src="figures/radical_gpt-6-luna_high.png" width="180" alt="Radical addition of HBr to propene: Luna 6 high">](figures/radical_gpt-6-luna_high.png) |
+| Sonnet 5.5 high | 1:53 | 35/35 | PARTIAL | 過酸化物の均等開裂で生じる 2 個の RO• のうち 1 個が欠落 | 468,212 | — | $0.34 | [<img src="figures/radical_sonnet_high.png" width="180" alt="Radical addition of HBr to propene: Sonnet 5.5 high">](figures/radical_sonnet_high.png) |
+| Haiku 5.5 high | 3:36 | 35/35 | PASS | — | 580,239 | — | $0.04 | [<img src="figures/radical_haiku_high.png" width="180" alt="Radical addition of HBr to propene: Haiku 5.5 high">](figures/radical_haiku_high.png) |
+| Sol 6.2 high | 2:34 | 32/32 | PASS | — | — | 35,294 | — | [<img src="figures/radical_gpt-6.2-sol_high.png" width="180" alt="Radical addition of HBr to propene: Sol 6.2 high">](figures/radical_gpt-6.2-sol_high.png) |
+| Luna 6 high | 4:37 | 35/35 | PASS | — | — | 82,874 | — | [<img src="figures/radical_gpt-6-luna_high.png" width="180" alt="Radical addition of HBr to propene: Luna 6 high">](figures/radical_gpt-6-luna_high.png) |
 
 ### 炭酸脱水酵素 II
 
@@ -173,10 +173,10 @@ doi:10.1039/b313759g。参照：Fig. 1（prompt で遷移状態の描画を指�
 
 | モデル | 時間（m:ss） | 検査 | 判定 | PARTIAL・FAIL の理由 | Claude のトークン数（入力 + 出力） | Codex のトークン数（合計） | Claude の API 費用 | 図 |
 |---|---:|---|---|---|---:|---:|---:|---|
-| Sonnet 5.5 high | 2:20 | 44/44 | PASS | — | 395,601 | — | $0.38 | [<img src="figures/metal_sonnet_high.png" width="180" alt="Carbonic anhydrase II: Sonnet 5.5 high">](figures/metal_sonnet_high.png) |
-| Haiku 5.5 high | 4:23 | 43/43 | PARTIAL | 最終段階のプロトン受容体とその巻矢印が欠落 | 1,145,291 | — | $0.05 | [<img src="figures/metal_haiku_high.png" width="180" alt="Carbonic anhydrase II: Haiku 5.5 high">](figures/metal_haiku_high.png) |
-| Sol 6.2 high | 2:34 | 44/44 | PASS | — | — | 54,202 | — | [<img src="figures/metal_gpt-6.2-sol_high.png" width="180" alt="Carbonic anhydrase II: Sol 6.2 high">](figures/metal_gpt-6.2-sol_high.png) |
-| Luna 6 high | 4:24 | 44/44 | PASS | — | — | 87,719 | — | [<img src="figures/metal_gpt-6-luna_high.png" width="180" alt="Carbonic anhydrase II: Luna 6 high">](figures/metal_gpt-6-luna_high.png) |
+| Sonnet 5.5 high | 2:33 | 44/44 | PASS | — | 266,859 | — | $0.22 | [<img src="figures/metal_sonnet_high.png" width="180" alt="Carbonic anhydrase II: Sonnet 5.5 high">](figures/metal_sonnet_high.png) |
+| Haiku 5.5 high | 4:06 | 43/43 | PARTIAL | 水酸化物イオンが CO₂ を攻撃する段に、教科書の機構に無いプロトン移動が加わる | 1,025,246 | — | $0.05 | [<img src="figures/metal_haiku_high.png" width="180" alt="Carbonic anhydrase II: Haiku 5.5 high">](figures/metal_haiku_high.png) |
+| Sol 6.2 high | 2:53 | 44/44 | PASS | — | — | 97,491 | — | [<img src="figures/metal_gpt-6.2-sol_high.png" width="180" alt="Carbonic anhydrase II: Sol 6.2 high">](figures/metal_gpt-6.2-sol_high.png) |
+| Luna 6 high | 5:14 | 44/44 | PASS | — | — | 53,724 | — | [<img src="figures/metal_gpt-6-luna_high.png" width="180" alt="Carbonic anhydrase II: Luna 6 high">](figures/metal_gpt-6-luna_high.png) |
 
 ### スチレンのラジカル重合
 
@@ -184,7 +184,7 @@ doi:10.1039/b313759g。参照：Fig. 1（prompt で遷移状態の描画を指�
 
 | モデル | 時間（m:ss） | 検査 | 判定 | PARTIAL・FAIL の理由 | Claude のトークン数（入力 + 出力） | Codex のトークン数（合計） | Claude の API 費用 | 図 |
 |---|---:|---|---|---|---:|---:|---:|---|
-| Sonnet 5.5 high | 2:23 | 35/35 | PASS | — | 607,247 | — | $0.40 | [<img src="figures/styrene_sonnet_high.png" width="180" alt="Radical polymerization of styrene: Sonnet 5.5 high">](figures/styrene_sonnet_high.png) |
-| Haiku 5.5 high | 5:47 | 35/35 | FAIL | AIBN の熱分解で窒素ジラジカルを中間体として描いた点が誤り | 1,033,848 | — | $0.08 | [<img src="figures/styrene_haiku_high.png" width="180" alt="Radical polymerization of styrene: Haiku 5.5 high">](figures/styrene_haiku_high.png) |
-| Sol 6.2 high | 2:53 | 35/35 | PASS | — | — | 53,190 | — | [<img src="figures/styrene_gpt-6.2-sol_high.png" width="180" alt="Radical polymerization of styrene: Sol 6.2 high">](figures/styrene_gpt-6.2-sol_high.png) |
-| Luna 6 high | 4:18 | 35/35 | PASS | — | — | 54,283 | — | [<img src="figures/styrene_gpt-6-luna_high.png" width="180" alt="Radical polymerization of styrene: Luna 6 high">](figures/styrene_gpt-6-luna_high.png) |
+| Sonnet 5.5 high | 1:51 | 35/35 | PASS | — | 390,966 | — | $0.31 | [<img src="figures/styrene_sonnet_high.png" width="180" alt="Radical polymerization of styrene: Sonnet 5.5 high">](figures/styrene_sonnet_high.png) |
+| Haiku 5.5 high | 5:44 | 35/35 | FAIL | 停止反応でラジカルが消費された後にスチレンが鎖に付加する、誤った段階を描いている | 981,903 | — | $0.15 | [<img src="figures/styrene_haiku_high.png" width="180" alt="Radical polymerization of styrene: Haiku 5.5 high">](figures/styrene_haiku_high.png) |
+| Sol 6.2 high | 2:50 | 36/36 | PASS | — | — | 42,351 | — | [<img src="figures/styrene_gpt-6.2-sol_high.png" width="180" alt="Radical polymerization of styrene: Sol 6.2 high">](figures/styrene_gpt-6.2-sol_high.png) |
+| Luna 6 high | 3:56 | 35/35 | PASS | — | — | 72,924 | — | [<img src="figures/styrene_gpt-6-luna_high.png" width="180" alt="Radical polymerization of styrene: Luna 6 high">](figures/styrene_gpt-6-luna_high.png) |
