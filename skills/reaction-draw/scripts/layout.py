@@ -3366,6 +3366,9 @@ class Layout(object):
                             a1, a2 = mol.map[b.GetBeginAtomIdx()], mol.map[b.GetEndAtomIdx()]
                             styles[frozenset((a1, a2))] = ('wedge' if d == Chem.BondDir.BEGINWEDGE else 'hash', (a1, a2))
                     styles = iupac_stereobonds(mol, xy_out[sid], styles)
+                    # A chair or boat shows the configuration of its ring atoms by the drawn positions.
+                    seated = {int(a.rsplit(':', 1)[1]) for a, _, _ in (sp.get('projection') or {}).get('slots', {}).values()}
+                    styles = {e: v for e, v in styles.items() if not (v[0] in ('wedge', 'hash') and v[1][0] in seated)}
                 except LayoutError:
                     self.notes.append('%s: chirality given but RDKit is missing: no wedges drawn' % sid)
             for (a, b), st in sp['bond_style'].items():

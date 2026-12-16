@@ -497,7 +497,25 @@ def compare(resolved, atoms, bonds, when):
                 original = {frozenset((b['a'], b['b'])): b for p in resolved['panels'] for b in p['bonds']}
                 edges = [dict(b, order=original[frozenset((b['a'], b['b']))]['order'])
                          if original.get(frozenset((b['a'], b['b'])), {}).get('style') == '1.5' else b for b in edges]
-            got_a, got_b = perceived(group, edges, stubs, relaxed=is_ts)
+            # A chair or boat gives the configuration of a ring atom by the face its drawn substituent points to.
+            import projections
+            drawn = {k: (v['x'], v['y']) for k, v in group.items()}
+            seated = {}
+            for panel in resolved['panels']:
+                for view in panel.get('projections', []):
+                    if set(view['points']) <= group.keys():
+                        seated.update(projections.stereo_styles(view, drawn))
+            Chem, _ = _rdkit()
+            source = Chem.MolFromSmiles(smiles, sanitize=False)
+            tagged = {'%s:%d' % (sid, a.GetAtomMapNum()) for a in source.GetAtoms()
+                      if a.GetChiralTag() != Chem.ChiralType.CHI_UNSPECIFIED} if source else set()
+            flat = []
+            for b in edges:
+                for (anchor, sub), style in seated.items():
+                    if {b['a'], b['b']} == {anchor, sub} and anchor in tagged and (b.get('style') or 'plain') == 'plain':
+                        b = dict(b, a=anchor, b=sub, style=style)
+                flat.append(b)
+            got_a, got_b = perceived(group, flat, stubs, relaxed=is_ts)
             if want_b:
                 xy = {k: (v['x'], v['y']) for k, v in group.items()}
                 adj = {k: [] for k in group}

@@ -11342,6 +11342,7 @@ function placeNumbers(mol, ctx, job, curvedPolys, dry = false, optimistic) {
   const ink = inkOf2(mol, ctx, job, d0, { curved: curvedPolys, fixed: fixedInkOf(mol, ctx, job, caps0, straight) });
   const bb = union3([...px.map((p) => [p[0], p[1], p[0], p[1]]), ...pcs.flat().map((p) => p.box), ...otherCaps.map((c) => c.box)]) ?? [0, 0, 1, 1];
   const field = inkField(ink, pad(bb, 2 * L), (x) => x.poly !== void 0 && !(optimistic && x.kind === "mark"));
+  const outlines = partnerGap(ink.filter((x) => x.poly !== void 0 && !(optimistic && x.kind === "mark")).map((x) => x.poly), 4);
   const lineBoxes = [...d0.labels.map((l) => {
     const m = measure(l.text), s = l.size / f.size;
     return [l.x, l.y - m.ascent * s - 0.189 * l.size, l.x + m.width * s, l.y + 0.212 * l.size];
@@ -11422,6 +11423,7 @@ function placeNumbers(mol, ctx, job, curvedPolys, dry = false, optimistic) {
         const limit = optimistic ? 100 : best?.cost ?? Infinity;
         if (ang + rad + (onSymbol ? 2e5 : 0) > limit) continue;
         let clear = field.overBox(box);
+        if (clear < 4) clear = Math.min(clear, outlines([[[box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]]]]) - 1);
         for (const b of P.obstacles) clear = nearerBox(clear, box, b);
         for (const b of put) clear = nearerBox(clear, box, b);
         const clr = (clear >= 12 ? 0 : ((12 - clear) / 4) ** 2) + (clear < 6.5 ? 100 + (6.5 - clear) * 50 : 0);

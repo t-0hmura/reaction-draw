@@ -1,0 +1,39 @@
+{
+  "name": "chair_stereo",
+  "format": 2,
+  "panels": [
+    {
+      "id": "A",
+      "species": [
+        {
+          "id": "menthol",
+          "smiles": "[CH3:1][CH:2]([CH3:3])[C@@H:4]1[CH2:5][CH2:6][C@@H:7]([CH3:8])[CH2:9][C@H:10]1[OH:11]",
+          "conformation": {"kind": "chair", "atoms": [4, 5, 6, 7, 9, 10], "equatorial": [2, 8, 11]}
+        }
+      ]
+    },
+    {
+      "id": "B",
+      "species": [
+        {
+          "id": "dimethyl",
+          "smiles": "[CH3:7][C@@H:1]1[CH2:3][CH2:4][CH2:5][CH2:6][C@H:2]1[CH3:8]",
+          "conformation": {"kind": "chair", "atoms": [1, 2, 6, 5, 4, 3], "axial": [7, 8]}
+        }
+      ]
+    },
+    {
+      "id": "C",
+      "species": [
+        {
+          "id": "boat",
+          "smiles": "[CH3:7][C@H:1]1[CH2:2][CH2:3][C@H:4]([CH3:8])[CH2:5][CH2:6]1",
+          "conformation": {"kind": "boat", "atoms": [1, 2, 3, 4, 5, 6], "axial": [7], "equatorial": [8]}
+        }
+      ]
+    }
+  ],
+  "arrows": [],
+  "source": "(1R,2S,5R)-Menthol with its three substituents equatorial, trans-1,2-dimethylcyclohexane with both methyl groups axial, and trans-1,4-dimethylcyclohexane in a boat with a flagpole and a bowsprit methyl group.",
+  "expected_stereo": {"A.menthol:4": "S", "A.menthol:7": "R", "A.menthol:10": "R", "B.dimethyl:1": "R", "B.dimethyl:2": "R", "C.boat:1": "r", "C.boat:4": "r"}
+}

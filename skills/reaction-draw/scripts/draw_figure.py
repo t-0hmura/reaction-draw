@@ -506,6 +506,23 @@ def _pair_moves(fig, result, pinned=()):
     # Turn the whole molecule about its labelled atom, keeping the ring intact.
     labels = [(r, None) for x in result['checks'].get('one_label_bonds', {}).get('findings', ())
               for r in x.atoms if fig.atoms[r].get('label') and fig.atoms[r].get('display_h', fig.atoms[r].get('h'))]
+
+    def in_ring(a, b):
+        seen, todo = {a}, [a]
+        while todo:
+            r = todo.pop()
+            for n in fig.nbrs.get(r, ()):
+                if (r, n) != (a, b) and n not in seen:
+                    if n == b:
+                        return True
+                    seen.add(n)
+                    todo.append(n)
+        return False
+    # Stretching cannot open a ring bond for the folded H of a label beside it.
+    labels += [(x.atoms[0], None) for x in result['checks'].get('overlap_text_bond', {}).get('findings', ())
+               if x.kind == 'letters near' and len(x.atoms) == 3 and x.atoms[0] in fig.atoms
+               and fig.atoms[x.atoms[0]].get('display_h', fig.atoms[x.atoms[0]].get('h'))
+               and fig.atoms[x.atoms[1]]['species'] == fig.atoms[x.atoms[0]]['species'] and in_ring(*x.atoms[1:])]
     for ref, aid in dict.fromkeys([*labels, *pivots, *sources]):
         if fig.atoms[ref]['species'] in pinned:
             continue

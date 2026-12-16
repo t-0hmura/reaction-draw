@@ -217,6 +217,102 @@ def test_arrow_lines():
     assert pair == [(2.0, 0.0)], pair
 
 
+def chair_listings(smiles):
+    """(isomer SMILES with maps, ring maps clockwise from an upper atom, axial maps, equatorial maps) for each chair
+    conformer RDKit embeds, seen from either face: the substituent positions read in 3D."""
+    import math
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+    from rdkit.Chem.EnumerateStereoisomers import EnumerateStereoisomers
+    out = set()
+    for iso in EnumerateStereoisomers(Chem.MolFromSmiles(smiles)):
+        for a in iso.GetAtoms():
+            a.SetAtomMapNum(a.GetIdx() + 1)
+        mh = Chem.AddHs(iso)
+        ring = list(mh.GetRingInfo().AtomRings()[0])
+        order = [ring[0]]
+        while len(order) < 6:
+            order.append(next(n.GetIdx() for n in mh.GetAtomWithIdx(order[-1]).GetNeighbors()
+                              if n.GetIdx() in ring and n.GetIdx() not in order))
+        cids = list(AllChem.EmbedMultipleConfs(mh, 12, randomSeed=7))
+        AllChem.MMFFOptimizeMoleculeConfs(mh)
+        for cid in cids:
+            P = mh.GetConformer(cid).GetPositions()
+            c = sum(P[i] for i in order) / 6
+            n = [0., 0., 0.]
+            for i, j in zip(order, order[1:] + order[:1]):     # the ring normal, counterclockwise order seen from +n
+                u0, v0 = P[i] - c, P[j] - c
+                n = [n[0] + u0[1] * v0[2] - u0[2] * v0[1], n[1] + u0[2] * v0[0] - u0[0] * v0[2],
+                     n[2] + u0[0] * v0[1] - u0[1] * v0[0]]
+            size = math.hypot(*n)
+            z = [sum((P[i] - c)[k] * n[k] for k in range(3)) / size for i in order]
+            if not all(z[i] * z[(i + 1) % 6] < 0 and abs(z[i]) > .15 for i in range(6)):     # a chair
+                continue
+            for sign in (1, -1):
+                up = [s * sign > 0 for s in z]
+                # clockwise seen from the face above
+                seq = order[::-1] if sign > 0 else order
+                seq = seq[[up[order.index(i)] for i in seq].index(True):] + seq[:[up[order.index(i)] for i in seq].index(True)]
+                axial, equatorial = [], []
+                for a in seq:
+                    for nb in mh.GetAtomWithIdx(a).GetNeighbors():
+                        j = nb.GetIdx()
+                        if j in ring or nb.GetAtomicNum() == 1:
+                            continue
+                        d = P[j] - P[a]
+                        cos = sum(d[k] * n[k] for k in range(3)) / math.dist(P[j], P[a]) / math.hypot(*n)
+                        (axial if abs(cos) > .7 else equatorial).append(j + 1)
+                out.add((Chem.MolToSmiles(iso), tuple(i + 1 for i in seq), tuple(axial), tuple(equatorial)))
+    return sorted(out)
+
+
+def test_chair_faces():
+    """A chair drawn from 3D axial and equatorial positions keeps the SMILES configuration; an equatorial
+    substituent moved to the axial position of its ring atom draws another stereoisomer."""
+    n = 0
+    for base in ('CC1CCCCC1C', 'OC1CCCC(Cl)C1', 'CC1CCCCC1(F)Cl', 'CC1CC(O)CCC1Br'):
+        for smiles, ring, axial, equatorial in chair_listings(base):
+            for moved in (None, *equatorial[:1]):
+                ax = [m for m in axial if moved is None] + ([moved] if moved else [])
+                eq = [m for m in equatorial if m != moved]
+                if moved:
+                    anchor = next(r for r in ring if r in [b.GetOtherAtomIdx(moved - 1) + 1 for b in
+                                  __import__('rdkit.Chem', fromlist=['Chem']).MolFromSmiles(smiles).GetAtomWithIdx(moved - 1).GetBonds()])
+                    if any(m in axial for m in [b.GetOtherAtomIdx(anchor - 1) + 1 for b in
+                           __import__('rdkit.Chem', fromlist=['Chem']).MolFromSmiles(smiles).GetAtomWithIdx(anchor - 1).GetBonds()]):
+                        continue
+                view = {'kind': 'chair', 'atoms': list(ring), 'axial': ax, 'equatorial': eq}
+                try:
+                    resolved = specutil.resolve(load(one(smiles, conformation=view)))
+                except (ValueError, specutil.SpecError):
+                    assert moved, (smiles, view)
+                    continue
+                atoms = {a['ref']: a for p in resolved['panels'] for a in p['atoms'] if a.get('kind') != 'center'}
+                bonds = [b for p in resolved['panels'] for b in p['bonds']]
+                assert not any(b.get('style') in ('wedge', 'hash') for b in bonds), (smiles, view)
+                found = stereochemistry.compare(resolved, atoms, bonds, 'test')
+                assert bool(found) == bool(moved), (smiles, view, found)
+                n += 1
+    return n
+
+
+def test_boat_tips():
+    """At the two tips of a boat, cis-1,4-dimethylcyclohexane has both methyl groups flagpole or both bowsprit, the
+    trans isomer one of each; the other combination draws the other isomer."""
+    cis, trans = '[CH3:7][C@H:1]1[CH2:2][CH2:3][C@@H:4]([CH3:8])[CH2:5][CH2:6]1', '[CH3:7][C@H:1]1[CH2:2][CH2:3][C@H:4]([CH3:8])[CH2:5][CH2:6]1'
+    n = 0
+    for smiles, same in ((cis, True), (trans, False)):
+        for axial, equatorial in (([7, 8], []), ([], [7, 8]), ([7], [8]), ([8], [7])):
+            view = {'kind': 'boat', 'atoms': [1, 2, 3, 4, 5, 6], 'axial': axial, 'equatorial': equatorial}
+            resolved = specutil.resolve(load(one(smiles, conformation=view)))
+            atoms = {a['ref']: a for p in resolved['panels'] for a in p['atoms'] if a.get('kind') != 'center'}
+            bonds = [b for p in resolved['panels'] for b in p['bonds']]
+            found = stereochemistry.compare(resolved, atoms, bonds, 'test')
+            assert bool(found) == (same != (len(axial) != 1)), (smiles, view, found)
+            n += 1
+    return n
+
+
 def main():
     n = test_hbond_chains()
     test_inherited_alkene_with_mapped_hydrogens()
@@ -226,7 +322,8 @@ def main():
     test_free_plus()
     test_salt_and_radical()
     test_arrow_lines()
-    print('geometry: %d E/Z chains, inherited E and Z with explicit H, folds, repairs, one-point bonds, free plus, salt, radical sign, arrow ends' % n)
+    chairs = test_chair_faces() + test_boat_tips()
+    print('geometry: %d chair and boat drawings, ' % chairs + '%d E/Z chains, inherited E and Z with explicit H, folds, repairs, one-point bonds, free plus, salt, radical sign, arrow ends' % n)
 
 
 if __name__ == '__main__':

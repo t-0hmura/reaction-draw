@@ -3569,13 +3569,24 @@ def det_metal_geometry(f):
                     styles = [next((b.get('style', 'plain') for b in f.bonds if set((b['a'], b['b'])) == set((g['center'], end))), 'plain') for end in (ref, far)]
                     if (other - degree) % 360 >= 180 and styles[0] != styles[1]:
                         out.append('%s: forbidden adjacent metal bonds span 180 degrees with different bond types' % g['center'])
-            # Translation, rotation and scale do not change the template's angular separations.
-            for i in range(len(directions)):
-                for j in range(i):
-                    if abs(adiff(directions[i], directions[j]) - adiff(expected[i], expected[j])) > 2:
-                        out.append(Finding('%s: angles do not match %s' % (g['center'], g['kind']),
-                                           kind='metal angles', atoms=[g['center']], arrows=(), warning=g['kind'] != 'linear'))
-                        break
+            # Each ligand bond keeps the template's stroke, a wedge or hash with its narrow end at the center.
+            for ref, (_, want) in zip(g['ligands'], GEOMETRIES[g['kind']]):
+                bond = next((b for b in f.bonds if {b['a'], b['b']} == {g['center'], ref}), {})
+                style = bond.get('style') if bond.get('style') in ('wedge', 'hash') else 'plain'
+                if style != want or (style != 'plain' and bond['a'] != g['center']):
+                    out.append(Finding('%s: the bond to %s is drawn %s%s, but %s uses %s there'
+                                       % (g['center'], ref, style, '' if bond.get('a', g['center']) == g['center']
+                                          else ' from the ligand', g['kind'], want),
+                                       kind='metal strokes', atoms=[g['center'], ref], arrows=()))
+            # Translation, rotation and scale do not change the template's angular separations. Beyond the
+            # 10-degree tolerance the drawing shows another geometry; a linear center allows none.
+            gap = max((abs(adiff(directions[i], directions[j]) - adiff(expected[i], expected[j]))
+                       for i in range(len(directions)) for j in range(i)), default=0.)
+            if gap > 2:
+                out.append(Finding('%s: angles do not match %s (%.1f degrees off)' % (g['center'], g['kind'], gap),
+                                   kind='metal angles', atoms=[g['center']], arrows=(), value=round(gap, 1), unit='degrees',
+                                   threshold=2 if g['kind'] == 'linear' else 10,
+                                   warning=g['kind'] != 'linear' and gap <= 10))
     return list(dict.fromkeys(out))
 
 
@@ -4064,7 +4075,9 @@ def repair_hints(f, name, findings):
         'one_label_bonds': 'restore one standard bond length between these atoms; remove conflicting xy overrides and redraw',
         'graph': 'check the named species\' SMILES and bond_style; if they are right, ' + no_fix,
         'cdxml': 'check this species\' abbrev/residue element and bond_style; if they are right, ' + no_fix,
-        'stereochemistry': 'remove any bond_style override that contradicts the SMILES; if the STEREO lines agree with the source, ' + no_fix,
+        'stereochemistry': ('remove any bond_style override that contradicts the SMILES; in a chair or boat, put the named ring '
+                            'atom\'s substituent on the other face as the source draws it, or list the ring atoms in the other '
+                            'direction for the mirror image; if the STEREO lines agree with the source, ' + no_fix),
         'frame': 'run --check-env with the same --browser-cmd; install Arial or Liberation Sans if its font-width check fails, then redraw',
         'arrows_shape': '{move} to allow a short arc between the arrow\'s from/to maps',
         'column_arrows': no_fix,

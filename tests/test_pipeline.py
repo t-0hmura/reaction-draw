@@ -739,6 +739,43 @@ class Inputs(unittest.TestCase):
             self.assertFalse(panel.extras)
             self.assertTrue(all(a['ion_text'] and not a['circled'] for a in specutil.resolve(spec)['panels'][0]['atoms']))
 
+    def test_metal_geometry_strokes_and_angles(self):
+        """Every coordination template is drawn as its strokes and angles; a changed stroke, a stroke drawn from
+        the ligand and an angle beyond the 10-degree tolerance fail, a smaller angle change warns."""
+        import math
+        import check_rules as cr
+        raw = json.loads((Path(__file__).parent / 'layout' / 'metal_geometries.json').read_text(encoding='utf-8'))
+        q = specutil.resolve(load(raw['panels']))
+        self.assertFalse(cr.det_metal_geometry(cr.Figure(q, {}, None, None)))
+        self.assertEqual(len({g['kind'] for p in q['panels'] for g in p['metal_geometry']}), 8)
+
+        def found(change):
+            r = json.loads(json.dumps(q))
+            change(r)
+            return [(x.kind, x.warning) for x in cr.det_metal_geometry(cr.Figure(r, {}, None, None))]
+
+        def restyle(r):
+            b = next(b for b in r['panels'][7]['bonds'] if b.get('style') == 'wedge')
+            b['style'] = 'hash'
+        self.assertEqual(found(restyle), [('metal strokes', False)])
+
+        def reverse(r):
+            b = next(b for b in r['panels'][6]['bonds'] if b.get('style') == 'wedge')
+            b['a'], b['b'] = b['b'], b['a']
+        self.assertEqual(found(reverse), [('metal strokes', False)])
+
+        def turn(degrees):
+            def change(r):
+                g = r['panels'][3]['metal_geometry'][0]
+                atoms = {a['ref']: a for a in r['panels'][3]['atoms']}
+                c, a = atoms[g['center']], atoms[g['ligands'][0]]
+                t = math.radians(degrees)
+                dx, dy = a['x'] - c['x'], a['y'] - c['y']
+                a['x'], a['y'] = c['x'] + dx * math.cos(t) - dy * math.sin(t), c['y'] + dx * math.sin(t) + dy * math.cos(t)
+            return change
+        self.assertEqual(found(turn(6)), [('metal angles', True)])
+        self.assertEqual(found(turn(20)), [('metal angles', False)])
+
     def test_chain_angles_only_between_visible_bonds(self):
         import check_rules as cr
         xy = {'N': (0, 0), 'C': (1, 0), 'H': (0, 1), 'O': (0, -1)}

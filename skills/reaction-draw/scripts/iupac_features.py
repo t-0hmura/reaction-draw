@@ -361,8 +361,11 @@ def geometry_layout(sp, xy):
     if set(xy) <= set(sp['xy']):
         for mp, cfg in sp.get('geometry', {}).items():
             for ligand, (_, style) in zip(cfg['ligands'], GEOMETRIES[cfg['kind']]):
-                if style != 'plain':
-                    sp['bond_style'].setdefault((mp, ligand), style)
+                # A metal bond already carries the plain coordination style: the template's stroke replaces it.
+                key = (ligand, mp) if (ligand, mp) in sp['bond_style'] else (mp, ligand)
+                if style != 'plain' and sp['bond_style'].get(key, 'coord') == 'coord':
+                    sp['bond_style'].pop(key, None)
+                    sp['bond_style'][(mp, ligand)] = style
         return dict(sp['xy'])
     for mp, cfg in sp.get('geometry', {}).items():
         x, y = xy[mp]

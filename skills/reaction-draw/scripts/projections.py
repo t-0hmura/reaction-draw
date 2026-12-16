@@ -14,6 +14,109 @@ RINGS = {
     'boat': [(-1.35, -.53), (-.5, 0), (.5, 0), (1.35, -.53), (.5, .57), (-.5, .57)],
     'haworth': [(-1.25, 0), (-.5, -.66), (.5, -.66), (1.25, 0), (.5, .66), (-.5, .66)],
 }
+DIRECTIONS = ('up', 'down', 'axial', 'equatorial')
+
+
+def slots(kind, ring):
+    """The two substituent positions of each atom of a chair or boat ring (points in projection order, y down):
+    {'axial': ((dx, dy), face), 'equatorial': ((dx, dy), face)} with a unit direction and the face of the ring the
+    bond points to, +1 above and -1 below. The ring is seen from above, its near edge lower. A chair has vertical
+    axial bonds, up at the upper atoms, and equatorial bonds parallel to the ring bonds once removed. A boat has a
+    vertical flagpole and an outward bowsprit at each tip. The axial bond of a rear base atom of a boat would run
+    onto the front atom below it, so that position is None."""
+    cx, cy = (sum(p[k] for p in ring) / 6 for k in (0, 1))
+    upper = [y < (ring[i - 1][1] + ring[(i + 1) % 6][1]) / 2 for i, (_, y) in enumerate(ring)]
+    rear = sorted((i for i in range(6) if not upper[i]), key=lambda i: ring[i][1])[:2]
+    out = []
+    for i, (x, y) in enumerate(ring):
+        side = 1. if x > cx else -1.
+        if kind == 'chair':
+            (ax, ay), (bx, by) = ring[(i + 1) % 6], ring[(i + 2) % 6]
+            n = math.hypot(bx - ax, by - ay)
+            dx, dy = (bx - ax) / n, (by - ay) / n
+            if dx * (x - cx) + dy * (y - cy) < 0:
+                dx, dy = -dx, -dy
+            face = 1 if upper[i] else -1
+            end = (x, y - face)
+            clear = not any(crosses((x, y), end, ring[j], ring[(j + 1) % 6]) for j in range(6) if i not in (j, (j + 1) % 6))
+            out.append({'axial': ((0., -1. * face), face) if clear else None, 'equatorial': ((dx, dy), -face)})
+        elif upper[i]:
+            out.append({'axial': ((0., -1.), 1), 'equatorial': ((side, 0.), -1)})
+        elif i in rear:
+            out.append({'axial': None, 'equatorial': ((.26 * side, -.966), 1)})
+        else:
+            out.append({'axial': ((0., 1.), -1), 'equatorial': ((.866 * side, .5), 1)})
+    return out
+
+
+def _tag(Chem, center, ends, faces=None, styles=None):
+    """The chiral tag RDKit gives a carbon with distinct neighbors at ends (x, y down): in 3D with each listed
+    substituent above (+1) or below (-1) the ring plane (faces), or flat with wedge and hash bonds (styles)."""
+    m = Chem.RWMol()
+    m.AddAtom(Chem.Atom(6))
+    for i, el in enumerate((9, 17, 35, 53)[:len(ends)]):
+        m.AddAtom(Chem.Atom(el))
+        m.AddBond(0, i + 1, Chem.BondType.SINGLE)
+    m.GetAtomWithIdx(0).SetNoImplicit(True)
+    m.GetAtomWithIdx(0).SetNumExplicitHs(4 - len(ends))
+    m = m.GetMol()
+    Chem.SanitizeMol(m)
+    conf = Chem.Conformer(len(ends) + 1)
+    for i, (x, y) in enumerate([center] + list(ends)):
+        conf.SetAtomPosition(i, (x, -y, .8 * faces[i - 3] if faces and i >= 3 else 0.))
+    conf.Set3D(bool(faces))
+    m.AddConformer(conf, assignId=True)
+    if faces:
+        Chem.AssignStereochemistryFrom3D(m)
+    else:
+        for i, st in enumerate(styles):
+            if st:
+                m.GetBondWithIdx(i + 2).SetBondDir(Chem.BondDir.BEGINWEDGE if st == 'wedge' else Chem.BondDir.BEGINDASH)
+        Chem.AssignChiralTypesFromBondDirs(m)
+    return m.GetAtomWithIdx(0).GetChiralTag()
+
+
+def stereo_styles(view, xy):
+    """{(ring atom, substituent): 'wedge' or 'hash'}: the stereobonds a flat drawing at the drawn coordinates needs
+    for the substituents a chair or boat view places. Each substituent is above or below the ring as the nearest
+    drawn position at its ring atom says. The configuration is that of the ring seen from above: a regular ring with
+    the drawn cyclic order, its substituents outward and above or below it."""
+    placed = view.get('slots') or {}
+    refs = list(view['points'])[:6]
+    if view['kind'] not in ('chair', 'boat') or not placed or not set(refs) <= xy.keys():
+        return {}
+    from stereochemistry import _rdkit
+    Chem, _ = _rdkit()
+    ring = [xy[r] for r in refs]
+    table = slots(view['kind'], ring)
+    turn = 1 if sum(x * v - u * y for (x, y), (u, v) in zip(ring, ring[1:] + ring[:1])) > 0 else -1
+    flat = [(math.cos(math.radians(60 * i)), turn * math.sin(math.radians(60 * i))) for i in range(6)]
+    seated = {}
+    for sub, (anchor, _, _) in placed.items():
+        if sub in xy and anchor in refs:
+            seated.setdefault(anchor, []).append(sub)
+    out = {}
+    for anchor, subs in seated.items():
+        k = refs.index(anchor)
+        a, faces = xy[anchor], []
+        for s in subs:
+            dx, dy = xy[s][0] - a[0], xy[s][1] - a[1]
+            n = math.hypot(dx, dy) or 1.
+            faces.append(min((math.hypot(dx / n - u, dy / n - v), f) for seat in table[k].values() if seat
+                             for (u, v), f in [seat])[1])
+        out_point = tuple(1.5 * c for c in flat[k])
+        truth = _tag(Chem, flat[k], [flat[k - 1], flat[(k + 1) % 6]] + [out_point] * len(subs), faces=faces)
+        ends = [ring[k - 1], ring[(k + 1) % 6]] + [xy[s] for s in subs]
+        # One stereobond: two at one atom need not agree in a flat drawing, and the reader then takes either.
+        for i, f in enumerate(faces):
+            for st in (('wedge', 'hash') if f > 0 else ('hash', 'wedge')):
+                styles = [st if j == i else None for j in range(len(subs))]
+                if _tag(Chem, a, ends, styles=styles) == truth:
+                    out[(anchor, subs[i])] = st
+                    break
+            if (anchor, subs[i]) in out:
+                break
+    return out
 
 
 def conflicts(edges, xy):
@@ -202,8 +305,8 @@ def _shared_chair(sp, ring, hbonds, style):
 
 def prepare(sp, view, style, hbonds=()):
     sid = sp['id']
-    if not isinstance(view, dict) or set(view) - {'kind', 'atoms', 'up', 'down'}:
-        fail('%s.conformation: use kind, atoms and optional up/down substituents' % sid)
+    if not isinstance(view, dict) or set(view) - {'kind', 'atoms', *DIRECTIONS}:
+        fail('%s.conformation: use kind, atoms and optional up, down, axial or equatorial substituents' % sid)
     kind, ids = view.get('kind'), view.get('atoms')
     if not isinstance(kind, str) or kind not in (*RINGS, 'sawhorse', 'newman'):
         fail('%s.conformation: use chair, boat, haworth, sawhorse or newman' % sid)
@@ -216,7 +319,7 @@ def prepare(sp, view, style, hbonds=()):
     if not valid(ids) or len(ids) != (6 if kind in RINGS else 8) or len(set(ids)) != len(ids):
         fail('%s.conformation: give distinct mapped atoms in projection order' % sid)
     if kind not in RINGS:
-        if 'up' in view or 'down' in view:
+        if any(k in view for k in DIRECTIONS):
             fail('%s.%s: give the six substituents in projection order' % (sid, kind))
         required = [(ids[0], ids[1])] + [(ids[i // 3], m) for i, m in enumerate(ids[2:])]
         points = [(0, 0), (.866, -.5)]
@@ -229,20 +332,93 @@ def prepare(sp, view, style, hbonds=()):
     if not all(frozenset(pair) in edges for pair in required):
         fail('%s.conformation: atoms must follow the bonds of the requested projection' % sid)
     xy = dict(zip(ids, points))
-    if kind == 'chair' and sp.get('ts') and not (view.get('up') or view.get('down')):
+    shared = kind == 'chair' and sp.get('ts') and not any(view.get(k) for k in DIRECTIONS)
+    if shared:
         xy = _shared_chair(sp, ids, hbonds, style) or xy
-    for name, sign in [('up', -1), ('down', 1)]:
+    if kind == 'haworth' and ('axial' in view or 'equatorial' in view):
+        fail('%s.haworth: use up or down; axial and equatorial apply to chair and boat views' % sid)
+    placed = {}
+    for name in DIRECTIONS:
         substituents = view.get(name, [])
         if not valid(substituents):
             fail('%s.conformation.%s: list substituent atom maps' % (sid, name))
         for m in substituents:
             anchors = [a for a in ids if frozenset((a, m)) in edges]
-            if len(anchors) != 1 or m in xy:
+            if len(anchors) != 1 or m in xy or m in placed:
                 fail('%s.conformation: map %s needs one ring attachment and one direction' % (sid, m))
-            x, y = xy[anchors[0]]
+            placed[m] = (anchors[0], name)
+    if kind == 'haworth':
+        for m, (anchor, name) in placed.items():
+            x, y = xy[anchor]
+            sign = -1 if name == 'up' else 1
             if (x, y + sign) in xy.values():
                 fail('%s.conformation: two substituents occupy the same position' % sid)
             xy[m] = (x, y + sign)
+    elif kind in RINGS:
+        # Up and down name the face; the chair or boat fixes whether that bond is axial or equatorial.
+        base = [xy[m] for m in ids]
+        table = slots(kind, base)
+        other = {'axial': 'equatorial', 'equatorial': 'axial'}
+
+        def seat(order):
+            """{(ring atom, axial or equatorial): substituent} with the ring listed from order, or the substituent
+            whose position the drawing cannot show there."""
+            seats = {}
+            for m, (anchor, name) in placed.items():
+                at = table[order.index(anchor)]
+                if name in ('up', 'down'):
+                    want = 1 if name == 'up' else -1
+                    name = next(k for k, v in at.items() if (v[1] if v else -at[other[k]][1]) == want)
+                if at[name] is None:
+                    return m
+                if (anchor, name) in seats:
+                    fail('%s.conformation: two substituents occupy the same position' % sid)
+                seats[(anchor, name)] = m
+            # The other drawn substituent of a ring atom takes its remaining position.
+            for anchor in order:
+                taken = [k for a, k in seats if a == anchor]
+                rest = [a['map'] for a in atoms if a['map'] not in order and a['map'] not in placed
+                        and frozenset((anchor, a['map'])) in edges and (a['symbol'] != 'H' or a.get('keep_h'))]
+                if len(taken) == 1 and len(rest) == 1 and rest[0] not in seats.values():
+                    if not table[order.index(anchor)][other[taken[0]]]:
+                        return rest[0]
+                    seats[(anchor, other[taken[0]])] = rest[0]
+                # A stereocenter in the ring shows its configuration only through these positions.
+                if atoms[sp['map_to_index'][anchor]].get('chiral') and not taken and rest and not shared:
+                    fail('%s.conformation: give the substituent at stereocenter %s as axial or equatorial, as the '
+                         'source draws it' % (sid, anchor))
+            return seats
+
+        def crowd(order, seats):
+            """Overlap of the substituents' first atoms, and of a point further along each longer branch."""
+            ends = []
+            for (anchor, name), m in seats.items():
+                (dx, dy), _ = table[order.index(anchor)][name]
+                x, y = base[order.index(anchor)]
+                ends.append((m, (x + dx, y + dy)))
+                if sum(m in e for e in edges) > 1:
+                    ends.append((m, (x + 1.8 * dx, y + 1.8 * dy)))
+            return round(sum(max(0., 1.5 - math.dist(p, q)) for (a, p), (b, q) in combinations(ends, 2) if a != b), 4)
+
+        # Listing the ring from another atom of the same height (a chair turned by 120 degrees, a boat by 180)
+        # shows the same conformation; take the listing whose axial bonds stay clear of the ring and whose
+        # substituents stand apart, the given one when they tie.
+        options = []
+        for shift in ((0,) if shared else (0, 2, 4) if kind == 'chair' else (0, 3)):
+            order = ids[shift:] + ids[:shift]
+            seats = seat(order)
+            if isinstance(seats, dict):
+                options.append((crowd(order, seats), shift, order, seats))
+        if not options:
+            fail('%s.%s: map %s cannot be axial here in any listing of the ring: its bond would cross the ring'
+                 % (sid, kind, seat(ids)))
+        _, _, ids, seats = min(options, key=lambda o: o[:2])
+        xy.update(zip(ids, base))
+        placed = {}
+        for (anchor, name), m in seats.items():
+            (dx, dy), face = table[ids.index(anchor)][name]
+            xy[m] = (xy[anchor][0] + dx, xy[anchor][1] + dy)
+            placed['%s:%s' % (sid, m)] = ('%s:%s' % (sid, anchor), name, face)
     if kind == 'haworth' and not any(set(pair) == set(ids[4:]) for pair in sp['bond_style']):
         sp['bond_style'][tuple(ids[4:])] = 'bold'
     if kind == 'newman':
@@ -257,7 +433,8 @@ def prepare(sp, view, style, hbonds=()):
     if sp.get('ts') and kind in RINGS and '1.5' in sp['bond_style'].values():
         xy = reserve_ink(sp, xy, style, allow_turn=False)
     sp['xy'] = xy
-    sp['projection'] = {'kind': kind, 'points': {'%s:%s' % (sid, m): p for m, p in xy.items()}}
+    sp['projection'] = {'kind': kind, 'points': {'%s:%s' % (sid, m): p for m, p in xy.items()},
+                        **({'slots': placed} if kind in ('chair', 'boat') and placed else {})}
 
 
 def place(sp, pos):
@@ -271,12 +448,40 @@ def place(sp, pos):
         a, c = (graph['atoms'][b[k]]['map'] for k in ('a', 'b'))
         adj[a].append(c)
         adj[c].append(a)
+    # A branch beyond a chair or boat substituent continues from the bond the view gives that substituent:
+    # its next atoms fan out at 120 degrees, each turning its own part of the branch with it.
+    roots = {int(key.rsplit(':', 1)[1]): int(anchor.rsplit(':', 1)[1])
+             for key, (anchor, _, _) in (sp.get('projection') or {}).get('slots', {}).items()}
+    turn = {m: 0. for m in target}
     todo = list(target)
     for m in todo:
-        for j in adj[m]:
-            if j not in target:
-                target[j] = tuple(target[m][k] + pos[j][k] - pos[m][k] for k in (0, 1))
+        nxt = [j for j in adj[m] if j not in target]
+        fan = {1: (60,), 2: (60, -60), 3: (90, 0, -90)}.get(len(nxt))
+        if m in roots and fan:
+            a = roots[m]
+            axis = math.atan2(target[m][1] - target[a][1], target[m][0] - target[a][0])
+            old = {j: math.atan2(pos[j][1] - pos[m][1], pos[j][0] - pos[m][0]) for j in nxt}
+            nxt.sort(key=lambda j: -math.remainder(old[j] - math.atan2(pos[m][1] - pos[a][1], pos[m][0] - pos[a][0]),
+                                                    2 * math.pi))
+            if len(nxt) == 1:
+                # A single next atom takes the side with more room.
+                def room(angle):
+                    p = (target[m][0] + math.cos(angle), target[m][1] + math.sin(angle))
+                    return min(math.dist(p, q) for k, q in target.items() if k != m)
+                fan = (max((60, -60), key=lambda d: room(axis + math.radians(d))),)
+            for j, d in zip(nxt, fan):
+                new = axis + math.radians(d)
+                length = math.dist(pos[j], pos[m])
+                target[j] = (target[m][0] + length * math.cos(new), target[m][1] + length * math.sin(new))
+                turn[j] = new - old[j]
                 todo.append(j)
+            continue
+        for j in nxt:
+            t = turn[j] = turn[m]
+            dx, dy = pos[j][0] - pos[m][0], pos[j][1] - pos[m][1]
+            target[j] = (target[m][0] + dx * math.cos(t) - dy * math.sin(t),
+                         target[m][1] + dx * math.sin(t) + dy * math.cos(t))
+            todo.append(j)
     return {**pos, **target}
 
 
@@ -380,6 +585,11 @@ def check(view, reload):
             issue = _newman(list(points)[2:], saved)
             if issue:
                 yield '%s: %s' % (label, issue)
+        seated = {a for a, _, _ in (view.get('slots') or {}).values()}
+        wedged = [b for b in saved.get('bonds', {}).values() if b.get('style') in ('wedge', 'hash') and b.get('first') in seated]
+        if wedged:
+            yield '%s: %s at %s; the %s view shows this configuration by its drawn positions' % (
+                label, wedged[0]['style'], wedged[0]['first'], view['kind'])
         if view['kind'] in ('chair', 'boat'):
             # The tips are on opposite sides in a chair and on the same side
             # in a boat. Check this even if the reference template is wrong.

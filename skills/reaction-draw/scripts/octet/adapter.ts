@@ -2611,6 +2611,9 @@ function placeNumbers(mol: any, ctx: Ctx, job: any, curvedPolys: number[][][], d
   const ink = inkOf(mol, ctx, job, d0, {curved: curvedPolys, fixed: fixedInkOf(mol, ctx, job, caps0, straight)});
   const bb = union([...px.map((p) => [p[0], p[1], p[0], p[1]] as Box), ...pcs.flat().map((p) => p.box), ...otherCaps.map((c: any) => c.box)]) ?? [0, 0, 1, 1];
   const field = inkField(ink, pad(bb, 2 * L), (x) => x.poly !== undefined && !(optimistic && x.kind === 'mark'));
+  // The field is sampled every few px and can miss the corner of a thin stroke inside a number's box: near a stroke,
+  // measure the outlines themselves, keeping one px for the glyphs' rounding on reload.
+  const outlines = partnerGap(ink.filter((x) => x.poly !== undefined && !(optimistic && x.kind === 'mark')).map((x) => x.poly as Pt[]), 4);
   // an SVG text's line box reaches 0.189 em above a capital's top and 0.212 em below the baseline
   const lineBoxes: Box[] = [...d0.labels.map((l: any) => { const m = measure(l.text), s = l.size / f.size; return [l.x, l.y - m.ascent * s - 0.189 * l.size, l.x + m.width * s, l.y + 0.212 * l.size] as Box; }), ...otherCaps.map((c: any) => c.box)];
   // px (4.03 px = 1 pt), between the number's glyph ink and the rest: own gap at least 6 and about 8; the nearest other
@@ -2692,6 +2695,7 @@ function placeNumbers(mol: any, ctx: Ctx, job: any, curvedPolys: number[][][], d
       const limit = optimistic ? 100 : best?.cost ?? Infinity;
       if (ang + rad + (onSymbol ? 2e5 : 0) > limit) continue;
       let clear = field.overBox(box);
+      if (clear < 4) clear = Math.min(clear, outlines([[[box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]]]]) - 1);
       for (const b of P.obstacles) clear = nearerBox(clear, box, b);
       for (const b of put) clear = nearerBox(clear, box, b);
       const clr = (clear >= 12 ? 0 : ((12 - clear) / 4) ** 2) + (clear < 6.5 ? 100 + (6.5 - clear) * 50 : 0);
