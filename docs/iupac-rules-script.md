@@ -87,7 +87,7 @@ The `reaction-draw` scripts apply these rules automatically. Rules decided by th
 - Avoid labels that would require an interior charge; draw the atoms explicitly, or place the charge separately above or below its own symbol.
 - Place lone pairs close to the atom, directly above, below, left, or right of the label, with the two dots parallel to the nearest side; strongly avoid other angles unless unavoidable.
 - Drawing lone pairs as solid lines is not acceptable.
-- Prefer placing an unpaired-electron dot beside the complete element/H label, and place a reacting dot on the side facing its fishhook target; departures produce warnings.
+- Prefer placing an unpaired-electron dot beside the complete element/H label, and place a reacting dot on the side facing its fishhook target, or in the open space between the atom's bonds when the fishhook goes into one of them; departures produce warnings.
 - A radical carbon may be left unlabeled, though labeling it is preferred.
 - Represent multiple unpaired electrons with a multiplier before the dot at the top right (`2•`) or with well-separated dots; two adjacent dots denote a lone pair.
 - In radical ions, place the charge immediately after the dot (`•+`, `•–`); for monocharged polyradicals, enclose the multiplier and dot in parentheses.

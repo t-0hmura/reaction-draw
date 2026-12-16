@@ -56,6 +56,8 @@ NUMBER_CLEAR_PT = 1.2          # an atom number keeps this much white from bonds
 NUMBER_OWN_MARGIN_PT = RULES['NUMBER_OWN_MARGIN_PT']     # the nearest other atom / number / circle is at least this much farther than the own atom
 NUMBER_LETTER_CLEAR_PT = RULES['NUMBER_LETTER_CLEAR_PT']   # no other atom's letters, nor the H written with its own, closer than this to a number (not between two labels)
 SIZE_TOL_PT = 0.05
+HEAD_AT_ATOM = RULES['HEAD_AT_ATOM']  # a head at a bond carried on to another bond this near its own atoms points at the atom (rules.py)
+WRAP_RATIO_MAX = RULES['WRAP_RATIO_MAX']  # the same round the far end of a neighbouring bond (rules.py)
 ARC_RATIO_MAX = RULES['ARC_RATIO_MAX'] # a curved arrow's length / the distance between its ends (half circle 1.57; 220 degrees 2.0)
 ARC_RATIO_MIN = 1.06   # a curved arrow at least this long for the distance between its ends (an arc bulging 0.15 of it)
 COLUMN_ANGLE_TOL = 2.0         # degrees from vertical for reaction arrows joining panels in one column
@@ -965,6 +967,16 @@ def _arrow_crossings(f, aid, shapes):
     return out
 
 
+def _body_line(f, aid):
+    """The center line of curved arrow aid's body: the middles of its stroke pieces, the head left out (as
+    _arrow_crossings takes it)."""
+    shapes = next((s for a, s in f.scene()['arrows'] if a == aid), [])
+    c = next((x for x in f.report['curved'] if x['id'] == aid), None)
+    end = tuple(c['end']) if c and c.get('end') else None
+    body = [s for s in shapes if not (end and s.closed and any(math.dist(q, end) < 0.1 for q in s.pts))]
+    return [(sum(p[0] for p in s.pts) / len(s.pts), sum(p[1] for p in s.pts) / len(s.pts)) for s in body]
+
+
 def _crossing_piece(f, aid, shapes, piece, s):
     """True when the contact of arrow piece with ink s belongs to a clean crossing of s's line: s is a bond's or a
     hydrogen bond's ink, the arrow crosses that line cleanly and the piece lies at the crossing.  The head never does."""
@@ -1329,16 +1341,42 @@ def det_arrows_count(f):
     return out
 
 
+def _neighbour_bonds(c):
+    """(shared atom, other atom of the source bond, other atom of the target bond) when arrow c moves a bond's electrons
+    into a neighbouring bond of the same atom, else None."""
+    if not c or c['from']['kind'] != 'bond' or c['to']['kind'] != 'bond':
+        return None
+    shared = set(c['from']['refs']) & set(c['to']['refs'])
+    if len(shared) != 1:
+        return None
+    x = shared.pop()
+    return x, next(r for r in c['from']['refs'] if r != x), next(r for r in c['to']['refs'] if r != x)
+
+
+def _wraps(f, c, start, end):
+    """True when arrow c takes a bond's electrons into a neighbouring bond of the same atom round the far end of that
+    bond: its tail and head lie on the two sides of the target bond's line."""
+    pair = _neighbour_bonds(c)
+    if not pair:
+        return False
+    x, _, b = pair
+    (ax, ay), (bx, by) = f.xy(x), f.xy(b)
+    side = lambda q: (bx - ax) * (q[1] - ay) - (by - ay) * (q[0] - ax)
+    return side(start) * side(end) < 0
+
+
 def det_arrows_shape(f):
     """A curved arrow is an arc from its start to its end, not a loop around other parts of the drawing."""
     out = []
+    asked = {c['id']: c for c in f.curved}
     for c in f.report['curved']:
         if c.get('length') is None or c['start'] is None or c['end'] is None:
             continue
         chord = math.hypot(c['end'][0] - c['start'][0], c['end'][1] - c['start'][1])
-        if c['length'] > ARC_RATIO_MAX * max(chord, 0.5):
+        limit = WRAP_RATIO_MAX if _wraps(f, asked.get(c['id']), c['start'], c['end']) else ARC_RATIO_MAX
+        if c['length'] > limit * max(chord, 0.5):
             out.append(Finding('%s: %.1f pt of arrow for %.1f pt between its ends (%.1f times; at most %.1f): a loop, not an arc'
-                               % (c['id'], c['length'], chord, c['length'] / max(chord, 0.5), ARC_RATIO_MAX), arrows=[c['id']],
+                               % (c['id'], c['length'], chord, c['length'] / max(chord, 0.5), limit), arrows=[c['id']],
                                kind='loop'))
         elif chord > 0.5 and c['length'] < ARC_RATIO_MIN * chord:
             out.append('%s: %.1f pt of arrow for %.1f pt between its ends (%.3f times; at least %.2f): nearly straight, not a curve'
@@ -1618,6 +1656,43 @@ def det_arrows_ends(f):
                     if abs(t - .5) > BOND_END_OFF:
                         out.append(Finding('%s %s: %.0f %% along the drawn line of bond %s, not near its middle' % (c['id'], side, 100 * t, '-'.join(want)),
                                            arrows=[c['id']], atoms=want, value=100 * t, unit='%', kind=side + ' off middle'))
+                    # a bond's electrons moving into a neighbouring bond of the same atom leave it from the side facing
+                    # that bond: the tail on that side, the body not across the bond's drawn line (adapter.ts tailOut)
+                    elif side == 'start' and (pair := _neighbour_bonds(c)):
+                        x, a, b = pair
+                        (px_, py_), (qx, qy) = f.xy(x), f.xy(a)
+                        cross = lambda q: (qx - px_) * (q[1] - py_) - (qy - py_) * (q[0] - px_)
+                        body = _body_line(f, c['id'])
+                        if cross(pt) * cross(f.xy(b)) < 0 or any(_seg_cross(u, v, (ax, ay), (bx, by))
+                                                                 for u, v in zip(body, body[1:])):
+                            out.append(Finding('%s start: leaves its bond %s from the far side from the bond %s-%s it moves into'
+                                               % (c['id'], '-'.join(want), x, b), arrows=[c['id']], atoms=want,
+                                               kind='tail outside angle'))
+                    # a head at a bond points at it (within HEAD_AIM_DEG of the nearest point of its drawn line) and,
+                    # carried on, does not meet another bond's drawn line within a bond length before its own
+                    # (adapter.ts atOther)
+                    elif side == 'end' and (u := _head_dir(f, c['id'], pt)):
+                        own = _ray_seg(pt, u, (ax, ay), (bx, by))
+                        tn = min(1.0, max(0.0, t))
+                        nx, ny = ax + (bx - ax) * tn - pt[0], ay + (by - ay) * tn - pt[1]
+                        dn = math.hypot(nx, ny)
+                        dev = math.degrees(math.acos(max(-1.0, min(1.0, (u[0] * nx + u[1] * ny) / dn)))) if dn > 0.25 else 0.0
+                        if dev > HEAD_AIM_DEG:
+                            out.append(Finding('%s end: head points %.0f degrees away from its bond %s (at most %d)'
+                                               % (c['id'], dev, '-'.join(want), HEAD_AIM_DEG), arrows=[c['id']],
+                                               atoms=list(want), value=dev, unit='deg', kind='head away from bond'))
+                            continue
+                        for b in f.bonds:
+                            if {b['a'], b['b']} == set(want) or f.atoms[b['a']].get('hidden_h') or f.atoms[b['b']].get('hidden_h'):
+                                continue
+                            sl = _ray_seg(pt, u, *_drawn_segment(f, b['a'], b['b']))
+                            hit = (pt[0] + u[0] * sl, pt[1] + u[1] * sl) if sl is not None else None
+                            if sl is not None and sl <= f.bond_pt and (own is None or sl < own) \
+                                    and min(math.dist(hit, f.xy(r)) for r in want) >= HEAD_AT_ATOM * f.bond_pt:
+                                out.append(Finding('%s end: head points at bond %s-%s (%.1f pt ahead), not at its bond %s'
+                                                   % (c['id'], b['a'], b['b'], sl, '-'.join(want)), arrows=[c['id']],
+                                                   atoms=list(want), value=sl, unit='pt', kind='head at another bond'))
+                                break
                 elif side == 'end' and want_end['kind'] == 'atom':
                     if c['from']['kind'] == 'bond' and want[0] in c['from']['refs']:
                         # a bond's electrons onto its own atom reach it from the bond's side, not round past it
@@ -3784,9 +3859,25 @@ def det_radical_direction(f):
             out.append('%s: fishhook tail has no measured unpaired-electron dot' % arrow['id'])
             continue
         dot = min((m['center_pt'] for m in marks), key=lambda p: math.dist(p, row['start']))
-        target = tuple(sum(f.xy(r)[k] for r in arrow['to']['refs']) / len(arrow['to']['refs']) for k in (0, 1))
-        if adiff(angle_of(f.xy(ref), dot), angle_of(f.xy(ref), target)) > 90:
-            out.append('%s: reacting unpaired-electron dot faces away from its target' % arrow['id'])
+        side = angle_of(f.xy(ref), dot)
+        if arrow['to']['kind'] == 'bond' and ref in arrow['to']['refs']:
+            # a dot whose electron goes into one of its own bonds sits off its bonds (adapter.ts placeRadicals): 120
+            # degrees from a lone bond, else in the middle of the widest opening between them
+            dirs = sorted(angle_of(f.xy(ref), f.xy(n)) for n in f.nbrs.get(ref, []))
+            if len(dirs) == 1:
+                wish = [(dirs[0] + 120) % 360, (dirs[0] + 240) % 360]
+            else:
+                wide, wish = -1.0, []
+                for k, t in enumerate(dirs):
+                    g = (dirs[k + 1] if k + 1 < len(dirs) else dirs[0] + 360) - t
+                    if g > wide + 1e-6:
+                        wide, wish = g, [(t + g / 2) % 360]
+            if wish and min(adiff(side, w) for w in wish) > 90:
+                out.append('%s: reacting unpaired-electron dot sits beside the bond its fishhook goes into' % arrow['id'])
+        else:
+            target = tuple(sum(f.xy(r)[k] for r in arrow['to']['refs']) / len(arrow['to']['refs']) for k in (0, 1))
+            if adiff(side, angle_of(f.xy(ref), target)) > 90:
+                out.append('%s: reacting unpaired-electron dot faces away from its target' % arrow['id'])
         if math.dist(dot, row['start']) > LONE_PAIR_TAIL_MAX_PT:
             out.append('%s: fishhook tail is off its drawn unpaired-electron dot' % arrow['id'])
     return out

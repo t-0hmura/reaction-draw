@@ -58,7 +58,7 @@ IUPAC rules ([decided by the agent](../skills/reaction-draw/references/iupac-rul
 ## Radicals, metal complexes, and isotopes
 
 - Use the dedicated input keys for radicals, coordination bonds, η-ligands, oxidation states, and isotopes; never simulate them with charges, extra bonds, or plain text.
-- Place a reacting radical dot facing the target of its fishhook arrow.
+- Place a reacting radical dot facing the target of its fishhook arrow. When the arrow goes into one of the radical atom's own bonds, place the dot in the open space between that atom's bonds (120 degrees from the bond on an atom with one bond).
 - Draw coordination bonds as plain single bonds, using a single bond between a metal and a π system.
 
 ## Color

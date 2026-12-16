@@ -32,6 +32,8 @@ RULES = {
     'ARROW_CLEAR_BOND': 0.035,       # an arrow this close to ink that is not its own start or end reads as touching it
                                      # (arrows_clear; 0.5 pt at the ACS bond length 14.4 pt)
     'ARC_RATIO_MAX': 2.0,            # a curved arrow's length / the distance between its ends (220 degrees)
+    'WRAP_RATIO_MAX': 4.5,           # the same for a bond's electrons into a neighbouring bond of the same atom drawn
+                                     # round the far end of that bond, tail and head on the two sides of its line (290 degrees)
     'CROSS_DEG': 30,                 # a curved arrow's body may cross the line of a bond or a hydrogen bond at this angle
     'CROSS_END': 0.25,               # or more, through the middle of the line (this fraction of it from either atom),
     'CROSS_TEXT_PT': 2.0,            # with no letter within this of the crossing
@@ -44,6 +46,8 @@ RULES = {
     'ALONG_LEN': 0.3,                # over this many bond lengths of its course,
     'ALONG_BODY': 0.1,               # this many of them on its body before the head, reads as part of that line
     'HOOK_DEV_MAX': 70,              # a bond's electrons onto its own atom reach it within this of the bond's direction
+    'HEAD_AT_ATOM': 0.15,            # a head at a bond, carried on, that meets another bond this near (bond lengths) one of
+                                     # its own bond's atoms points at that atom, not at the other bond
     'BOND_END_OFF': 0.25,            # an arrow's tail or head at a bond lies within this (fraction of the drawn line)
                                      # of its middle
     'MEET_BONDS': 0.15,              # the tips of the two fishhooks of one forming bond end within this of each other

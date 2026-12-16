@@ -400,8 +400,10 @@ def _placement_jobs(fig, result):
     if 'arrows_ends' in result['failed']:
         findings = result['checks']['arrows_ends']['findings']
         # Local hooks can occupy either side of a bond. Give a route that
-        # needs its middle first choice before trying to lengthen the bond.
-        priority = {aid for x in findings if x.kind in ('start off middle', 'end off middle') for aid in x.arrows}
+        # needs its middle (or the side facing its target bond) first choice
+        # before trying to lengthen the bond.
+        priority = {aid for x in findings if x.kind in ('start off middle', 'end off middle', 'tail outside angle')
+                    for aid in x.arrows}
         if priority:
             resolved = copy.deepcopy(fig.resolved)
             retry = set()
@@ -2296,8 +2298,9 @@ GROW_DRAWS = 8
 
 
 def _growth_jobs(fig, result, grown):
-    """A bond too crowded for what belongs at it: an arrow end off the middle of its bond, a short hook curling past
-    its atom (arrows_ends), or a number nearer another atom than its own (number_place).  Open-chain bonds grow to
+    """A bond too crowded for what belongs at it: an arrow end off the middle of its bond or leaving it from the side away
+    from its target bond, a short hook curling past its atom (arrows_ends), or a number nearer another atom than its own
+    (number_place).  Open-chain bonds grow to
     GROW_RATIOS standard lengths, drawn side by side: for an arrow end, its bond together with the arrow's other bond
     when the two meet at one atom (that atom stays, the outer atoms move), then its bond alone, either side moving; for
     a hook, its bond, either side moving; for a number, each bond of its atom, the neighbour's side moving.  The drawing
@@ -2318,9 +2321,9 @@ def _growth_jobs(fig, result, grown):
             reached, other = x.atoms[:2]
             groups += [((other, reached, reached),), ((reached, other, other),)]
             continue
-        if x.kind not in ('start off middle', 'end off middle') or not open_bond(*x.atoms[:2]):
+        if x.kind not in ('start off middle', 'end off middle', 'tail outside angle') or not open_bond(*x.atoms[:2]):
             continue
-        aid, end, (a, b) = x.arrows[0], x.kind.split()[0], x.atoms[:2]
+        aid, end, (a, b) = x.arrows[0], 'end' if x.kind.startswith('end') else 'start', x.atoms[:2]
         other = (curved.get(aid) or {}).get('from' if end == 'end' else 'to') or {}
         refs = other.get('refs', []) if other.get('kind') == 'bond' else []
         shared = set(refs) & {a, b}
