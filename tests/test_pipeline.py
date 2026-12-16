@@ -477,6 +477,10 @@ class Inputs(unittest.TestCase):
         self.assertEqual(p['arrows'][0]['from']['sid'], 'P.m_3')
         self.assertEqual(p['arrows'][0]['to']['sid'], 'P.m')
         self.assertEqual(spec['raw']['panels'][0]['texts'][0]['near'], 'm_3:3')
+        mix['bond_style'] = {'2-1': 'wavy'}
+        spec = load([panel])
+        self.assertEqual(spec['species_by_id']['P.m']['bond_style'], {(2, 1): 'wavy'})
+        self.assertEqual(spec['species_by_id']['P.m_3']['bond_style'], {})
         # Explicit coordinates refer to the original assembly.
         mix['xy'] = {'3': [0, 2]}
         self.assertEqual(load([panel])['panels'][0]['species'], ['m'])
@@ -1364,6 +1368,14 @@ class Search(unittest.TestCase):
             self.assertEqual(changed['from'], [1., -2.])
             self.assertEqual(changed['to'], [4., -6.])
             self.assertAlmostEqual((changed['bend'] - arc['bend']) * 5 * fig.bond_pt, sign * warning.threshold / 2)
+        warning.kind, warning.arrows = 'arrow', ['A', 'B']
+        fig.curved.append(dict(id='B', electrons=2))
+        left, right = candidates()
+        for changed, sign in [(left, -1), (right, 1)]:
+            self.assertAlmostEqual((changed['bend'] - arc['bend']) * 5 * fig.bond_pt, sign * warning.threshold)
+        fig.curved[-1]['bend'] = .3
+        self.assertEqual(candidates(), [])
+        warning.kind, warning.arrows = 'bond', ['A']
         for overrides in [dict(bend=.45), dict(electrons=1)]:
             fig.curved = [dict(id='A', **overrides)]
             self.assertEqual(candidates(), [])

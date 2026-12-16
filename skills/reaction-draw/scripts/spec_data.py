@@ -476,7 +476,7 @@ def _separate_partners(spec, path):
         for s in panel['species']:
             key = s['id']
             sid = pid + '.' + key
-            if sid not in groups or set(s) - {'id', 'smiles', 'cut', 'show', 'abbrev', 'residue', 'label', 'keep_h'}:
+            if sid not in groups or set(s) - {'id', 'smiles', 'cut', 'show', 'abbrev', 'residue', 'label', 'keep_h', 'bond_style'}:
                 separate.append(s)
                 continue
             try:
@@ -507,6 +507,9 @@ def _separate_partners(spec, path):
                 for k in ('abbrev', 'residue', 'label'):
                     if s.get(k):
                         part[k] = {m: v for m, v in s[k].items() if int(m) in maps}
+                if s.get('bond_style'):
+                    styles = spec['species_by_id'][sid]['bond_style']
+                    part['bond_style'] = {f'{a}-{b}': v for (a, b), v in styles.items() if a in maps and b in maps}
                 owner.update({(sid, m): pid + '.' + name for m in maps})
                 separate.append(part)
         _start_at_hydrogen([panel], drawn)

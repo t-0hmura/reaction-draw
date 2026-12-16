@@ -1281,8 +1281,9 @@ def _bend_jobs(fig, result, job):
                         # Reusing rounded coordinates for unrelated arrows can shift their CDXML endpoints.
                         routes = {**(options.get('fixedCurved') or {}), a: adjusted, b: fixed[b]}
                         yield resolved, dict(options, fixedCurved=routes)
-            continue
-        if w.kind != 'bond' or w.arrows[0] not in automatic:
+            if a not in automatic or b not in automatic:
+                continue
+        elif w.kind != 'bond' or w.arrows[0] not in automatic:
             continue
         aid = w.arrows[0]
         donor = automatic[aid].get('from', {})
@@ -1303,9 +1304,10 @@ def _bend_jobs(fig, result, job):
         if not arc or not arc['bend']:
             continue
         chord = math.dist(arc['from'], arc['to']) * fig.bond_pt
-        if not chord or abs(arc['bend']) * chord <= w.threshold / 2:
+        shift_pt = w.threshold if w.kind == 'arrow' else w.threshold / 2
+        if not chord or abs(arc['bend']) * chord <= shift_pt:
             continue
-        for shift in (-w.threshold / 2, w.threshold / 2):
+        for shift in (-shift_pt, shift_pt):
             adjusted = dict(arc, bend=arc['bend'] + shift / chord)
             yield resolved, dict(options, fixedCurved={**fixed, aid: adjusted})
 
