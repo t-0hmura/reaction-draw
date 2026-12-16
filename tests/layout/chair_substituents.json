@@ -1,0 +1,25 @@
+{
+  "name": "chair_substituents",
+  "format": 2,
+  "panels": [
+    {
+      "id": "A",
+      "species": [
+        {
+          "id": "s",
+          "smiles": "[CH:1]1([OH:7])[CH2:2][CH2:3][CH:4]([Cl:8])[CH2:5][CH2:6]1",
+          "conformation": {
+            "kind": "chair",
+            "atoms": [1, 2, 3, 4, 5, 6],
+            "up": [7],
+            "down": [8]
+          }
+        }
+      ]
+    }
+  ],
+  "expected_stereo": {
+    "s:1": "unspecified",
+    "s:4": "unspecified"
+  }
+}

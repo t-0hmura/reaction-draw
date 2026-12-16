@@ -422,6 +422,7 @@ class Figure(object):
                'boxes': copy.deepcopy(rl.get('boxes') or [])}
         out['hbonds'] = copy.deepcopy(rl.get('hbonds') or [])
         out['delocalized'] = copy.deepcopy(rl.get('delocalized') or [])
+        out['newman'] = copy.deepcopy(rl.get('newman') or [])
         for a in rl.get('atoms') or []:
             h = a.get('h')
             out['atoms'][a['ref']] = {'el': a.get('el'), 'label': a.get('text'),
@@ -1123,6 +1124,24 @@ def det_graph(f):
         return ['reload.json is missing: the saved file was not read back']
     out = []
     for panel in f.resolved['panels']:
+        for ring in panel.get('wheland', []):
+            owner = next(r for r in ring if f.atoms[r]['charge'] == 1)
+            for name, model in _models(f):
+                if not model or not set(ring) <= model['atoms'].keys():
+                    out.append('%s: incomplete Wheland ring' % name)
+                    continue
+                points = [(model['atoms'][r]['x'], model['atoms'][r]['y']) for r in ring]
+                center = tuple(sum(c) / 6 for c in zip(*points))
+                curves = [v for v in model['delocalized'] if v['center'] == owner]
+                if (len(curves) != 1 or curves[0]['kind'] != 'curve' or curves[0]['head'] != 'none'
+                        or curves[0]['tail'] != 'none' or len(curves[0].get('path', [])) != 5):
+                    out.append('%s: missing open five-carbon delocalization curve' % name)
+                    continue
+                for p, q in zip(points[1:], curves[0]['path']):
+                    target = tuple(c + .65 * (v - c) for c, v in zip(center, p))
+                    if math.dist(q, target) > .01:
+                        out.append('%s: Wheland curve does not follow the five conjugated carbons' % name)
+                        break
         for projection in panel.get('projections', []):
             import projections
             out.extend(projections.check(projection, rl))
@@ -1888,6 +1907,12 @@ def det_charge_own_atom(f):
             out.append('circle for unknown atom %s' % ref)
             continue
         ctr, r = c['center'], c['outer_d'] / 2.0
+        ring = next((ring for p in f.resolved['panels'] for ring in p.get('wheland', []) if ref in ring), None)
+        if ring:
+            center = tuple(sum(f.xy(a)[k] for a in ring) / 6 for k in (0, 1))
+            if math.dist(ctr, center) > .01 * f.bond_pt:
+                out.append('%s: the delocalized charge is not centered in the six-membered ring' % ref)
+            continue
         # nearest atom to the circle: labeled atoms by the glyphs of their label, skeletal atoms by their point
         def gap_to(x):
             parts = f.label_parts(x) if f.labeled(x) else []
@@ -2229,6 +2254,27 @@ def _svg_colors(svg_text):
     return used
 
 
+def _wheland_cdxml(f, rings):
+    """Check the visible CDXML as well as the restored contributor in the reader."""
+    try:
+        root = ET.fromstring(f.cdxml_text[f.cdxml_text.index('<CDXML'):])
+        refs = list(f.atoms)
+        nodes = {refs[int(n.get('AtomNumber'))]: n for n in root.iter('n') if n.get('AtomNumber') is not None}
+        orders = {frozenset((b.get('B'), b.get('E'))): float(b.get('Order', '1')) for b in root.iter('b')}
+        signs = [tuple(map(float, g.get('BoundingBox').split()[:2])) for g in root.iter('graphic')
+                 if g.get('SymbolType') == 'CirclePlus']
+        for ring in rings:
+            ids = [nodes[r].get('id') for r in ring]
+            ps = [tuple(map(float, nodes[r].get('p').split())) for r in ring]
+            center = tuple(sum(c) / 6 for c in zip(*ps))
+            if [orders.get(frozenset(pair)) for pair in zip(ids, ids[1:] + ids[:1])] != [1, 1.5, 1.5, 1.5, 1.5, 1]:
+                yield 'CDXML: delocalization must exclude the saturated carbon'
+            if not any(math.dist(center, p) < .01 * f.bond_pt for p in signs):
+                yield 'CDXML: missing circled charge at the Wheland ring center'
+    except (AttributeError, KeyError, IndexError, TypeError, ValueError, ET.ParseError):
+        yield 'CDXML: incomplete Wheland group'
+
+
 def det_cdxml(f):
     """figure.cdxml (what ChemDraw opens), read back by Octet's CDXML reader without Octet's JSON layer."""
     if not f.reload['present']:
@@ -2237,6 +2283,9 @@ def det_cdxml(f):
     if c is None:
         return ['no CDXML-only reload ("cdxml_only" in reload.json): the file for ChemDraw was not read back']
     out = []
+    rings = [r for panel in f.resolved['panels'] for r in panel.get('wheland', [])]
+    if rings:
+        out.extend(_wheland_cdxml(f, rings))
     if c['lost']:
         out.append('CDXML alone: the reader lost %d item(s): %s' % (c['lost'], json.dumps(c['lost_raw'], ensure_ascii=False)[:200]))
     want, have = set(f.atoms), set(c['atoms'])

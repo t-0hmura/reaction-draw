@@ -28,6 +28,7 @@ For worked examples see [chair transition state](examples/chair_ts.json), [ring 
 
 | Key | Meaning |
 |---|---|
+| `wheland` | For a Wheland intermediate, give the six carbon maps in ring order, starting at the sp³ carbon, e.g. `"wheland": [1, 2, 3, 4, 5, 6]`. Write one resonance contributor in SMILES. The drawing shows an open arc along the other five carbons and a circled plus at the ring center. To show individual contributors, omit this key and link their panels with `"kind": "resonance"`. |
 | `radicals` | `{"<map>":1}`: number of unpaired electrons (0, 1, or 2). List every atom that carries an unpaired electron; the count must agree with the bracket H count, charge, and bonds. An unpaired electron that the SMILES implies but `radicals` does not list fails the checks, since a missing bracket H gives the same radical. Carbon radical labels are shown; a fishhook starting at an atom leaves its movable dot. Two unpaired electrons use separated dots; radical ions retain both dot and charge. More than two localized unpaired electrons on a single atom are not supported. |
 | `oxidation` | `{"<map>":2}`: adds a superscript Roman-numeral oxidation state (`0` for zero); does not affect the formal charge. |
 | `geometry` | `{"<center map>":"linear"}` or `{"1":{"kind":"square_planar","ligands":[2,3,4,5]}}`. Ligand order follows the template, defaulting to SMILES neighbor order. Specify the geometry explicitly from the source; it is not inferred from the coordination number. |

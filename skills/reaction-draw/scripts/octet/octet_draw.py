@@ -845,35 +845,47 @@ def build_job(resolved, options=None):
                     straight_names.append('newman-' + ref)
                     align = 'center' if abs(dx) < .01 else 'right' if dx < 0 else 'left'
                     cap(caption(text, right+1.85*dx, baseline(-cy-1.85*dy, label_pt), align), 'newman')
-                arrow_groups.append({'kind': 'newman', 'indices': group})
+                arrow_groups.append({'kind': 'newman', 'indices': group, 'refs': ordered[2:]})
                 right += 4
 
-    def delocalized_ligands():
+    hybrids = []
+
+    def delocalization_curves():
         # Open delocalized ligands use a native editable headless curve; closed ones use Octet's haptic ellipse.
         for panel in panels:
-            for eta in panel.get('eta', []):
-                if not eta.get('path'):
-                    continue
+            paths = [(eta['path'], pos[eta['center']], eta['center'], False) for eta in panel.get('eta', []) if eta.get('path')]
+            for ring in panel.get('wheland', []):
+                center = tuple(sum(pos[r][k] for r in ring) / len(ring) for k in (0, 1))
+                owner = next(r for r in ring if atoms[index[r]]['charge'] == 1)
+                paths.append((ring[1:], center, owner, True))
+                hybrids.append(dict(ring=[index[r] for r in ring], owner=index[owner]))
+                fixed_angles.append(index[owner])
+            for path, (x, y), owner, cyclic in paths:
                 curve_index = len(arrows)
-                points = [pos[ref] for ref in eta['path']]
-                x, y = pos[eta['center']]
+                points = [pos[ref] for ref in path]
                 points = [(x + .65 * (px - x), -(y + .65 * (py - y))) for px, py in points]
                 curve = []
                 for i, point in enumerate(points):
                     before, after = points[max(0, i - 1)], points[min(len(points) - 1, i + 1)]
                     tangent = ((after[0] - before[0]) / 6, (after[1] - before[1]) / 6)
+                    if cyclic:
+                        # Circular cubic segments subtending one hexagon edge.
+                        dx, dy = point[0] - x, point[1] + y
+                        turn = dx * (after[1] - before[1]) - dy * (after[0] - before[0])
+                        k = math.copysign(4 / 3 * math.tan(math.pi / 12), turn)
+                        tangent = (-k * dy, k * dx)
                     curve.append({'at': point, 'c1': [point[k] - tangent[k] for k in (0, 1)], 'c2': [point[k] + tangent[k] for k in (0, 1)]})
                 arrows.append({'kind': 'curve', 'x1': points[0][0], 'y1': points[0][1], 'x2': points[-1][0], 'y2': points[-1][1],
                                'curve': {'points': curve}, 'start': 'none', 'end': 'none', 'colour': '#000000'})
-                arrow_groups.append({'kind': 'delocalization', 'indices': [curve_index], 'center': eta['center']})
-                straight_names.append('eta-curve-' + eta['center'])
+                arrow_groups.append({'kind': 'delocalization', 'indices': [curve_index], 'center': owner})
+                straight_names.append(('wheland-' if cyclic else 'eta-curve-') + owner)
 
     doc_atoms, fixed_labels = atom_labels()
     doc_bonds, move_ends = bond_lines()
     ts_frames = panel_annotations()
     straight_names, arrow_groups = reaction_arrows()
     end_on_views()
-    delocalized_ligands()
+    delocalization_curves()
 
     # the same atom in several panels (same atom map and element, one per panel): its circled charge goes the same way
     groups = {}
@@ -903,6 +915,8 @@ def build_job(resolved, options=None):
     doc['annotations'].append({'keyword': 'figure-drawing', 'content': json.dumps(resolved.get('drawing', {'charge_circles': True, 'partial_bonds': 'dashed'}))})
     if arrow_groups:
         doc['annotations'].append({'keyword': 'figure-arrow-groups', 'content': json.dumps(arrow_groups)})
+    if hybrids:
+        doc['annotations'].append({'keyword': 'figure-wheland', 'content': json.dumps(hybrids)})
     chemistry = {str(k): {key: a[key] for key in ('h', 'display_h', 'radical', 'isotope', 'hidden_h', 'oxidation') if key in a}
                  for k, a in enumerate(atoms) if any(a.get(key) for key in ('hidden_h', 'preserve_h', 'radical', 'isotope')) or a.get('oxidation') is not None}
     if chemistry:
@@ -924,6 +938,7 @@ def build_job(resolved, options=None):
             'chemdraw': {'coord': [[index[b['a']], index[b['b']]][::1 if (atoms[index[b['b']]].get('el') or 'C') not in NONMETALS else -1]
                                    for b in bond_rows if b.get('style') == 'coord'],
                          'ts': [k for k, a in enumerate(atoms) if a.get('ts')],
+                         'wheland': hybrids,
                          'polymer_captions': [k for k, role in enumerate(roles) if role == 'polymer_subscript']}}
     return page, notes
 

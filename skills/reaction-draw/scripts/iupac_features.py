@@ -38,6 +38,29 @@ def fail(message):
     raise SpecError(message)
 
 
+def wheland_ring(sp, ring):
+    """Read one localized contributor. The first atom is the saturated site."""
+    atoms = sp['graph']['atoms']
+    by_map = {a['map']: a for a in atoms}
+    if (not isinstance(ring, list) or len(ring) != 6 or
+            not all(type(m) is int and m in by_map for m in ring) or len(set(ring)) != 6 or
+            any(by_map[m]['symbol'] != 'C' or by_map[m].get('aromatic') or by_map[m].get('radical') for m in ring)):
+        fail('wheland: list six distinct nonaromatic ring carbons, starting at the saturated carbon')
+    edges = {frozenset(atoms[b[k]]['map'] for k in ('a', 'b')): b['order'] for b in sp['graph']['bonds']}
+    cycle = [frozenset(pair) for pair in zip(ring, ring[1:] + ring[:1])]
+    charges = [by_map[m]['charge'] for m in ring]
+    if charges.count(1) != 1 or charges.count(0) != 5 or charges.index(1) not in (1, 3, 5):
+        fail('wheland: use one +1 charge at an ortho or para carbon in the contributing structure')
+    expected = {1: [1, 1, 2, 1, 2, 1], 3: [1, 2, 1, 1, 2, 1], 5: [1, 2, 1, 2, 1, 1]}
+    if [edges.get(pair) for pair in cycle] != expected[charges.index(1)] or any(
+            sum(n for pair, n in edges.items() if m in pair) + by_map[m]['h'] != 4 - by_map[m]['charge']
+            for m in ring):
+        fail('wheland: follow the ring from the sp3 site and supply both conjugated double bonds')
+    if any(frozenset(pair) in cycle for pair in sp['bond_style']) or sp.get('ts'):
+        fail('wheland: omit other ring bond styles and transition-state notation')
+    return ['%s:%d' % (sp['id'], m) for m in ring]
+
+
 def coordination_edges(graph, styles=None):
     """Plain metal bonds and explicit donor arrows are coordination, with unchanged charges/H."""
     atoms = graph['atoms']

@@ -327,6 +327,52 @@ class Inputs(unittest.TestCase):
             self.assertIn('CDXML', next(projections.check(view, reload)))
         self.assertEqual(len({repr(s) for s in shapes}), 3)
 
+    def test_ring_tips_independent_of_template(self):
+        import projections
+        for kind, other in (('chair', 'boat'), ('boat', 'chair')):
+            points = dict(enumerate(projections.RINGS[other]))
+            atoms = {m: dict(x=x, y=y) for m, (x, y) in points.items()}
+            # Even if the reference and the loaded file agree, the two
+            # nominal conformations must not have the same folding direction.
+            errors = list(projections.check(dict(kind=kind, points=points), dict(atoms=atoms)))
+            self.assertTrue(any('tip directions' in e for e in errors))
+
+    def test_newman_origins_and_labels(self):
+        import math
+        import projections
+        refs = list('abcdef')
+        circle = dict(kind='oval', x1=-1., x2=1., y1=-1., y2=1.)
+        labels, lines = [], []
+        for i, ref in enumerate(refs):
+            angle = math.radians([90, 210, 330, 270, 30, 150][i])
+            x, y = math.cos(angle), math.sin(angle)
+            lines.append({'ref': ref, 'from': (0., 0.) if i < 3 else (x, y), 'to': (2*x, 2*y)})
+            labels.append(dict(role='newman', text=ref, x=3*x, y=3*y))
+        saved = dict(atoms={r: dict(el=r) for r in refs}, captions=labels, newman=[lines], boxes=[circle])
+        self.assertIsNone(projections._newman(refs, saved))
+        for k, key, bad in [(3, 'from', (0, 0)), (0, 'to', lines[3]['to']), (1, 'ref', 'c')]:
+            trial = copy.deepcopy(saved)
+            trial['newman'][0][k][key] = bad
+            self.assertTrue(projections._newman(refs, trial))
+        labels[0]['text'], labels[3]['text'] = labels[3]['text'], labels[0]['text']
+        self.assertTrue(projections._newman(refs, saved))
+
+    def test_wheland_contributors_and_saturated_site(self):
+        path = Path(__file__).parent / 'layout'
+        raw = json.loads((path / 'wheland_forms.json').read_text(encoding='utf-8'))
+        ring = [1, 2, 3, 4, 5, 6]
+        for i, panel in enumerate(raw['panels']):
+            mol = panel['species'][0]
+            mol['wheland'] = ring
+            props = dict(expected_stereo=raw['expected_stereo'])
+            spec = load([dict(id='A', species=[mol])], **props)
+            p = specutil.input_graph(spec)['panels'][0]
+            self.assertEqual(p['wheland'][0], ['A.s:%d' % j for j in ring])
+            self.assertEqual([a['ref'] for a in p['atoms'] if a['charge']], ['A.s:%d' % (2 + 2*i)])
+            for bad in (ring[1:] + ring[:1], ring[:-1], ring[:-1] + [1], [1, 3, 2, 4, 5, 6]):
+                with self.assertRaises(specutil.SpecError):
+                    load([dict(id='A', species=[dict(mol, wheland=bad)])], **props)
+
     def test_label_clearance_preserves_ring_proportions(self):
         import math
         raw = json.loads((Path(__file__).parent / 'layout' / 'cmts_2.json').read_text(encoding='utf-8'))

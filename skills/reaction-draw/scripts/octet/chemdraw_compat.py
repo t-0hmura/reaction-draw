@@ -302,6 +302,15 @@ def adapt(cdxml, svg, report, refs, extra=None, marks_only=False):
     protected = hydrogen_bonds()
     folded_hydrogens()
     transition_states()
+    # Native delocalized order on the four conjugated edges. The reversible
+    # record retains the input contributor for bond-order and charge checks.
+    for hybrid in (extra or {}).get('wheland', []):
+        path = [node_of[refs[i]] for i in hybrid['ring'][1:]]
+        edges = {frozenset(pair) for pair in zip(path, path[1:])}
+        for b in root.iter('b'):
+            if frozenset((b.get('B'), b.get('E'))) in edges:
+                keep(b)
+                b.set('Order', '1.5')
     coordination_bonds()
     captions()
 

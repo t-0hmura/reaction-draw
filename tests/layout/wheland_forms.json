@@ -1,0 +1,63 @@
+{
+  "name": "wheland_forms",
+  "format": 2,
+  "panels": [
+    {
+      "id": "A",
+      "species": [
+        {
+          "id": "s",
+          "smiles": "[C:1]1([H:7])([Br:8])[CH+:2][CH:3]=[CH:4][CH:5]=[CH:6]1",
+          "keep_h": [7]
+        }
+      ],
+      "arrows": [
+        {
+          "from": "s:3=4",
+          "to": "s:2-3"
+        }
+      ]
+    },
+    {
+      "id": "B",
+      "species": [
+        {
+          "id": "s",
+          "smiles": "[C:1]1([H:7])([Br:8])[CH:2]=[CH:3][CH+:4][CH:5]=[CH:6]1",
+          "keep_h": [7]
+        }
+      ],
+      "arrows": [
+        {
+          "from": "s:5=6",
+          "to": "s:4-5"
+        }
+      ]
+    },
+    {
+      "id": "C",
+      "species": [
+        {
+          "id": "s",
+          "smiles": "[C:1]1([H:7])([Br:8])[CH:2]=[CH:3][CH:4]=[CH:5][CH+:6]1",
+          "keep_h": [7]
+        }
+      ]
+    }
+  ],
+  "reaction_arrows": [
+    {
+      "kind": "resonance",
+      "from": "A",
+      "to": "B"
+    },
+    {
+      "kind": "resonance",
+      "from": "B",
+      "to": "C"
+    }
+  ],
+  "expected_stereo": {
+    "s:1": "unspecified"
+  }
+}

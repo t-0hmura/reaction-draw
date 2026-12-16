@@ -330,21 +330,63 @@ def reserve_ink(sp, pos, style, *, allow_turn=True):
     return {m: (x0 + ratio*(x-x0), y0 + ratio*(y-y0)) for m, (x, y) in pos.items()}
 
 
+def _newman(refs, saved):
+    """Check the end-on drawing independently of its editable sawhorse."""
+    group = next((g for g in saved.get('newman', ()) if len(g) == 6 and all(g)
+                  and [line['ref'] for line in g] == refs), None)
+    if not group:
+        return 'missing Newman bonds or incorrect substituent order'
+    x, y = group[0]['from']
+    radius = math.dist((x, y), group[3]['from'])
+    if radius <= 0 or not any(b['kind'] == 'oval' and
+            math.dist((x, y), ((b['x1'] + b['x2']) / 2, (b['y1'] + b['y2']) / 2)) < .01 and
+            all(abs(abs(b[k+'2'] - b[k+'1']) / 2 - radius) < .01 for k in ('x', 'y'))
+            for b in saved['boxes']):
+        return 'missing or displaced Newman circle'
+    captions = [c for c in saved['captions'] if c['role'] == 'newman']
+    for i, line in enumerate(group):
+        # The first front substituent points down. Rear bonds are anti to their partners.
+        angle = math.radians(90 + 120 * i + (180 if i >= 3 else 0))
+        dx, dy = math.cos(angle), math.sin(angle)
+        r = 0. if i < 3 else radius
+        length = math.dist((x, y), line['to'])
+        if (length <= radius or line.get('head') not in (None, 'none') or line.get('tail') not in (None, 'none')
+                or math.dist(line['from'], (x + r * dx, y + r * dy)) > .01
+                or math.dist(line['to'], (x + length * dx, y + length * dy)) > .01):
+            return '%s: wrong front/rear origin or Newman angle' % refs[i]
+        atom = saved['atoms'][refs[i]]
+        h = atom.get('h') or 0
+        text = atom.get('label') or atom['el'] + ('H' if h else '') + (str(h) if h > 1 else '')
+        if not captions:
+            return 'missing Newman labels'
+        nearest = min(captions, key=lambda c: math.dist(line['to'], (c['x'], c['y'])))
+        if nearest['text'] != text or math.dist(line['to'], (nearest['x'], nearest['y'])) > radius * 2:
+            return '%s: wrong substituent at the end of the Newman bond' % refs[i]
+        captions.remove(nearest)
+
+
 def check(view, reload):
     """A projection can translate, but cannot silently flatten, flip or lose a substituent."""
     points = view['points']
     for label, saved in [('drawing', reload), ('CDXML', reload.get('cdxml'))]:
         if not saved:
             continue
-        if view['kind'] == 'newman':
-            count = sum(c['role'] == 'newman' for c in saved['captions'])
-            if count < 6 or not any(b['kind'] == 'oval' for b in saved['boxes']):
-                yield '%s: incomplete Newman view' % label
         atoms = saved['atoms']
         root = next(iter(points))
         if not points.keys() <= atoms.keys():
             yield '%s: missing atoms in %s projection' % (label, view['kind'])
             continue
+        if view['kind'] == 'newman':
+            issue = _newman(list(points)[2:], saved)
+            if issue:
+                yield '%s: %s' % (label, issue)
+        if view['kind'] in ('chair', 'boat'):
+            # The tips are on opposite sides in a chair and on the same side
+            # in a boat. Check this even if the reference template is wrong.
+            y = [atoms[r]['y'] for r in list(points)[:6]]
+            a, b = (y[i] - (y[i - 1] + y[i + 1]) / 2 for i in (0, 3))
+            if a >= 0 or (b <= 0 if view['kind'] == 'chair' else b >= 0):
+                yield '%s: incorrect tip directions for %s' % (label, view['kind'])
         for ref, p in points.items():
             offset = [atoms[ref][k] - atoms[root][k] for k in ('x', 'y')]
             expected = [v - u for u, v in zip(points[root], p)]

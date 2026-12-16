@@ -10085,7 +10085,20 @@ function render2(mol, style, measure, scale) {
     const h = mol.bonds.filter((b) => b.atoms.includes(i) && b.atoms.some((j) => j !== i && mol.atoms[j].hidden && mol.atoms[j].label === "H")).length;
     return h ? { ...a, implicitHCount: a.implicitHCount + h } : a;
   }) };
-  return renderPartialBonds(display, style, measure, scale);
+  const hybrid = mol.annotations?.find((a) => a.keyword === "figure-wheland");
+  if (!hybrid) return renderPartialBonds(display, style, measure, scale);
+  const systems = JSON.parse(hybrid.content);
+  const bonds = display.bonds.map((b) => b.type === 2 && systems.some(({ ring }) => b.atoms.every((i) => ring.includes(i))) ? { ...b, type: 1 } : b);
+  const d = renderPartialBonds({ ...display, bonds }, style, measure, scale);
+  for (const { ring, owner } of systems) {
+    const mark = d.electrons.find((e) => e.atom === owner && e.key === "charge");
+    if (!mark || !mol.atoms[owner].circled) throw new Error("Wheland ion requires a circled charge");
+    const center = [0, 1].map((k) => ring.reduce((v, i) => v + mol.atoms[i].location[k], 0) * (k ? -scale : scale) / ring.length);
+    const reach = 0.34 * style.size + style.line / 2 + 0.6;
+    d.polygons = d.polygons.map((p) => p.every((q) => dist(q, mark.at) <= reach) ? p.map((q) => [q[0] + center[0] - mark.at[0], q[1] + center[1] - mark.at[1]]) : p);
+    mark.at = center;
+  }
+  return d;
 }
 function logicalStraight(mol, rows) {
   const groups = (mol.annotations ?? []).filter((a) => a.keyword === "figure-arrow-groups").flatMap((a) => JSON.parse(a.content));
@@ -11698,7 +11711,20 @@ function viewOf(m, refs, numberReqs, placedIds, captionRoles = []) {
     annotations: m.annotations ?? [],
     delocalized: (m.annotations ?? []).filter((a) => a.keyword === "figure-arrow-groups").flatMap((a) => JSON.parse(a.content)).filter((g) => g.kind === "delocalization").map((g) => {
       const a = m.arrows?.[g.indices[0]];
-      return { center: g.center, kind: a?.kind, points: a?.curve?.points.length ?? 0, head: a?.end ?? "none", tail: a?.start ?? "none" };
+      return {
+        center: g.center,
+        kind: a?.kind,
+        points: a?.curve?.points.length ?? 0,
+        path: a?.curve?.points.map((p) => [p.at[0], -p.at[1]]),
+        head: a?.end ?? "none",
+        tail: a?.start ?? "none"
+      };
+    }),
+    newman: (m.annotations ?? []).filter((a) => a.keyword === "figure-arrow-groups").flatMap((a) => JSON.parse(a.content)).filter((g) => g.kind === "newman").map((g) => {
+      return g.indices.map((i, k) => {
+        const a = m.arrows?.[i];
+        return a && { ref: g.refs?.[k], from: [a.from[0], -a.from[1]], to: [a.to[0], -a.to[1]], head: a.end, tail: a.start };
+      });
     }),
     style: m.style ? { preset: m.style.preset, bond: m.style.bond, line: m.style.line, labelFont: m.style.labelFont, labelSize: m.style.labelSize, captionFont: m.style.captionFont, captionSize: m.style.captionSize } : null
   };

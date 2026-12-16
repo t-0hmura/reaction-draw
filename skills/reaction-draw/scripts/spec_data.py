@@ -556,7 +556,7 @@ V2_PANEL_KEYS = {'id', 'title', 'species', 'arrows', 'hbonds', 'lone_pairs', 'bo
                  'eta', 'pseudobonds', 'polyhedron'}
 V2_SPECIES_KEYS = {'id', 'smiles', 'abbrev', 'residue', 'cut', 'show', 'label', 'xy', 'near', 'flip', 'rotate', 'offset',
                    'bond_style', 'note', 'expected_stereo', 'ts', 'radicals', 'oxidation', 'geometry', 'keep_h', 'radical_angles',
-                   'polymer', 'conformation'}
+                   'polymer', 'conformation', 'wheland'}
 
 
 def parse_ref(text, panel=None, where='reference'):
@@ -1080,6 +1080,9 @@ def load_spec_v2(data, path=None):
             if r[0]['sid'] == r[1]['sid']:          # within one species: its 2D shape closes the ring the bond makes
                 by_id[r[0]['sid']].setdefault('intra_hbonds', []).append((r[0]['atom'], r[1]['atom']))
         for s in p['species']:
+            if 'wheland' in s:
+                sp = by_id[pid + '.' + s['id']]
+                sp['wheland'] = iupac_features.wheland_ring(sp, s['wheland'])
             if 'conformation' in s:
                 import projections
                 projections.prepare(by_id[pid + '.' + s['id']], s['conformation'], style, panel['hbonds'])
@@ -1478,6 +1481,8 @@ def _assemble(spec, lay):
             'texts': [dict(t, x=round(t['x'], 4), y=round(t['y'], 4)) for t in pl['texts']],
             'eta': panel.get('resolved_eta', []), 'pseudobonds': panel.get('resolved_pseudobonds', []),
             'metal_geometry': panel.get('resolved_geometry', []),
+            'wheland': [sp['wheland'] for key in panel['species']
+                        for sp in [spec['species_by_id'][pid + '.' + key]] if sp.get('wheland')],
             'projections': [sp['projection'] for key in panel['species']
                             for sp in [spec['species_by_id'][pid + '.' + key]] if sp.get('projection')],
             'angle_exceptions': dict(panel['angle_exceptions'])})

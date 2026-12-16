@@ -1,0 +1,20 @@
+{
+  "name": "wheland_hybrid",
+  "format": 2,
+  "panels": [
+    {
+      "id": "A",
+      "species": [
+        {
+          "id": "s",
+          "smiles": "[C:1]1([H:7])([Br:8])[CH+:2][CH:3]=[CH:4][CH:5]=[CH:6]1",
+          "keep_h": [7],
+          "wheland": [1, 2, 3, 4, 5, 6]
+        }
+      ]
+    }
+  ],
+  "expected_stereo": {
+    "s:1": "unspecified"
+  }
+}
