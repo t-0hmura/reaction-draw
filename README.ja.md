@@ -55,7 +55,7 @@ AIエージェントに次のように依頼してください。[導入手順](
 
 ## ベンチマークしたモデル
 
-Claude の 2 モデルと GPT の 2 モデル（effort: high）に反応機構を描く 12 問を出題しました。Sol 6.2 high は 11 問、Sonnet 5.5 high は 10 問、Haiku 5.5 high は 6 問、Luna 6 high は 9 問で合格しました。1 枚あたりの所要時間の中央値は、Sonnet 5.5 high が約 3 分、Haiku 5.5 high が約 6 分、Sol 6.2 high が約 3.5 分、Luna 6 high が約 4.5 分でした。詳細は [docs/benchmark](docs/benchmark/README.ja.md) を参照してください。
+Claude の 2 モデルと GPT の 2 モデル（effort: high）に反応機構を描く 12 問を出題しました。Sol 6.2 high は 12 問、Sonnet 5.5 high は 11 問、Haiku 5.5 high は 7 問、Luna 6 high は 6 問で合格しました。1 枚あたりの所要時間の中央値は、Sonnet 5.5 high が約 2.5 分、Haiku 5.5 high が約 4.5 分、Sol 6.2 high が約 3 分、Luna 6 high が約 4 分でした。詳細は [docs/benchmark](docs/benchmark/README.ja.md) を参照してください。
 
 ## 限界
 

@@ -55,7 +55,7 @@ The agent (Claude Sonnet 5.5) redrew the figure from this image and the prompt a
 
 ## Benchmarked models
 
-Four models (two Claude and two GPT) were benchmarked on 12 reaction-mechanism problems at high effort. Sol 6.2 high (~3.5 min/figure) passed 11 problems, Sonnet 5.5 high (~3 min/figure) passed 10, Haiku 5.5 high (~6 min/figure) passed 6, and Luna 6 high (~4.5 min/figure) passed 9. See [docs/benchmark](docs/benchmark/README.md) for details.
+Four models (two Claude and two GPT) were benchmarked on 12 reaction-mechanism problems at high effort. Sol 6.2 high (~3 min/figure) passed 12 problems, Sonnet 5.5 high (~2.5 min/figure) passed 11, Haiku 5.5 high (~4.5 min/figure) passed 7, and Luna 6 high (~4 min/figure) passed 6. See [docs/benchmark](docs/benchmark/README.md) for details.
 
 ## Limitations
 
