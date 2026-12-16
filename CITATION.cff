@@ -6,7 +6,7 @@ authors:
   - family-names: Ohmura
     given-names: Takuto
     affiliation: The University of Tokyo
-version: 2.1.0
+version: 2.1.1
 doi: 10.5281/zenodo.24436446
 license: Apache-2.0
 repository-code: "https://github.com/t-0hmura/reaction-draw"
