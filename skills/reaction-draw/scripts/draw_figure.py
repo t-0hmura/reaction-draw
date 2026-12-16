@@ -1168,9 +1168,12 @@ def optimize_layout(spec, search, fig, result, initial_job=None):
     if not (layout_failed or routes or numbers or _local_arrows(fig, result) or _spacing(fig).gaps or _retryable(result)):
         return search, notes
     base = check_rules.run_checks(fig, scoring=True) if fig.svg_text else result
-    jobs = [_retain_growth(job, initial_job) for job in _coupled_layouts(spec, fig, result)]
-    if jobs:
-        chosen, checked, job, reasons = search.improve(jobs, fig, base, None, 'joint label, number and charge spacing')
+    for proposals, reason in ((_coupled_layouts(spec, fig, result), 'joint label, number and charge spacing'),
+                              (_number_frames(spec, result), 'numbered scaffold orientation')):
+        jobs = [_retain_growth(job, initial_job) for job in proposals]
+        if not jobs:
+            continue
+        chosen, checked, job, reasons = search.improve(jobs, fig, base, None, reason)
         if checked['ok'] and job is not None:
             search.remember(job, checked, reasons)
             return search, notes
@@ -1995,6 +1998,31 @@ def _number_variants(fig, saved, resolved, options, atoms_named):
                 jobs.append((resolved, dict(free_panel(ref), stretchAt={'refs': [ref], 'ratio': ratio})))
                 sides.append(('stretch', ref, ratio))
     return jobs, sides
+
+
+def _number_frames(spec, result):
+    """Rebuild a repeated scaffold if the same number is misplaced across panels."""
+    if 'number_place' not in result['failed']:
+        return
+    groups = {}
+    for entry in result['tables']['numbers']:
+        if entry['margin_pt'] >= 0:
+            continue
+        sid, atom = entry['ref'].rsplit(':', 1)
+        sp = spec['species_by_id'][sid]
+        if not any(sp.get(k) for k in ('xy', 'rotate', 'flip', 'offset', 'near', 'geometry', 'projection', 'ts')):
+            groups.setdefault((sp['key'], atom), set()).add(sid)
+    affected = {sid for group in groups.values() if len(group) > 1 for sid in group}
+    if not affected:
+        return
+    for turn in (0, 180):
+        trial = copy.deepcopy(spec)
+        for sid in affected:
+            trial['species_by_id'][sid].update(independent=True, rotate=turn)
+        try:
+            yield specutil.resolve(trial), {}
+        except (specutil.SpecError, ValueError):
+            continue
 
 
 def _number_owner_jobs(fig, result):

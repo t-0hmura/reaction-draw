@@ -1090,6 +1090,22 @@ class Search(unittest.TestCase):
             merged = dr._merge_hooks(hooks('A', 1.2), hooks('B', ratio))
             self.assertEqual(merged['stretchArrows']['ratios'], {'A': 1.2, 'B': ratio})
 
+    def test_repeated_number_placement(self):
+        a, b = 'A.m', 'B.m'
+        spec = dict(species_by_id={sid: dict(key='m', rotate=0) for sid in (a, b)})
+        rows = [dict(ref=sid + ':7', margin_pt=-1.) for sid in (a, b)]
+        result = dict(failed=['number_place'], tables=dict(numbers=rows))
+        with mock.patch.object(specutil, 'resolve', side_effect=lambda s: s['species_by_id']):
+            trials = list(dr._number_frames(spec, result))
+            self.assertEqual([s[a]['rotate'] for s, _ in trials], [0, 180])
+            self.assertTrue(all(s[k]['independent'] for s, _ in trials for k in (a, b)))
+            self.assertNotIn('independent', spec['species_by_id'][a])
+            rows[1]['ref'] = b + ':8'
+            self.assertFalse(list(dr._number_frames(spec, result)))
+            rows[1]['ref'] = b + ':7'
+            spec['species_by_id'][b]['rotate'] = 30
+            self.assertFalse(list(dr._number_frames(spec, result)))
+
     def test_numbers_blocked_by_neighbors(self):
         refs = ['P.m:1', 'Q.m:1']
         panels, saved, pieces, marks = [], [], {}, []

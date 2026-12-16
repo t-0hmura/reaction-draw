@@ -996,6 +996,8 @@ class Layout(object):
     def reference(self, sid):
         """The placed appearance of the same molecule this one copies: the nearest earlier panel, else the nearest later one."""
         sp = self.sp[sid]
+        if sp.get('independent'):
+            return None
         here = self.pidx[sp['panel']]
         cands = []
         for p in self.panels:
@@ -1033,7 +1035,7 @@ class Layout(object):
         along the broken bond until it is a contact distance from the atom it left and clear of what stands in the
         panel (the group that took its place). None without such atoms or when the spec places it."""
         sp, mol = self.sp[sid], self.mol[sid]
-        if sp['near'] is not None:
+        if sp['near'] is not None or sp.get('independent'):
             return None
         was, broken = self.before(sid)
         if not was:
