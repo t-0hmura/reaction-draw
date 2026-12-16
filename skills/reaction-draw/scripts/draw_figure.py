@@ -1331,7 +1331,7 @@ def _crossed_turns(spec, result):
     return turns
 
 
-def _alternate_shape(spec, search, start, *, displaced=(), blocked=(), turns=None):
+def _alternate_shape(spec, search, start, *, displaced=(), blocked=(), turns=None, original=None):
     """Try another shape for a distorted end group, a blocked contact or a local arrow."""
     if not search.left or not (displaced or blocked or turns):
         return
@@ -1343,7 +1343,8 @@ def _alternate_shape(spec, search, start, *, displaced=(), blocked=(), turns=Non
     for sid, pairs in (turns or {}).items():
         trial['species_by_id'][sid]['neighbor_bonds'] = pairs
     try:
-        job = specutil.resolve(trial), {}
+        capture = {} if turns else None
+        job = specutil.resolve(trial, capture=capture), {}
     except (ValueError, specutil.SpecError):
         return
     candidate, checked, error = search.score([job])[0]
@@ -1360,8 +1361,24 @@ def _alternate_shape(spec, search, start, *, displaced=(), blocked=(), turns=Non
         if len(search.history) > previous:
             job, checked, reasons = search.history[-1]
             del search.history[previous:]
-    if turns and (_crossed_turns(trial, checked) or _warnings(checked) >= _warnings(start)):
-        return
+    if turns:
+        # Later panels can inherit the new orientation. Keep their original
+        # geometry and place the rows again before judging the changed panels.
+        if not search.left or not checked['ok']:
+            return
+        lay = capture['layout']
+        changed = {trial['species_by_id'][sid]['panel'] for sid in turns}
+        for panel in original.resolved['panels']:
+            if panel['id'] not in changed:
+                for atom in panel['atoms']:
+                    lay.xy[atom['species']][int(atom['ref'].rsplit(':', 1)[1])] = atom['x'], atom['y']
+        resolved = specutil._assemble(trial, lay.arrange())
+        atoms = {a['ref']: a for p in resolved['panels'] for a in p['atoms']}
+        _keep_saved_marks(atoms, original.saved, tuple(pid + '.' for pid in changed))
+        job = _retain_growth((resolved, _repair_options(candidate, checked)), job)
+        _, checked, error = search.score([job])[0]
+        if error or _crossed_turns(trial, checked) or _added_warnings(start, checked) or _more_signals(start, checked):
+            return
     if checked['ok'] and check_rules.protected_kept(start, checked):
         search.remember(job, checked, ['alternate initial shape: ' + ', '.join(displaced or blocked or turns)] + reasons)
         return True
@@ -1386,7 +1403,7 @@ def _plan_layout(spec, resolved, out, args, wrap, plan):
     notes = []
     displaced = list(layout_repair.displaced_terminals(spec, fig)) if start['failed'] else []
     turns = _crossed_turns(spec, start) if start['ok'] else None
-    if not _alternate_shape(spec, search, start, displaced=displaced, turns=turns):
+    if not _alternate_shape(spec, search, start, displaced=displaced, turns=turns, original=fig):
         search, notes = optimize_layout(spec, search, fig, start)
         # Keep a successful placement. Only reopen the temporary ring if the
         # external hydrogen bond still crosses the folded molecule.
