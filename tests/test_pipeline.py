@@ -1371,6 +1371,32 @@ class Search(unittest.TestCase):
         spec['species'][0]['xy'][1] = (0, -1)
         self.assertEqual(candidates(), [])  # fully specified
 
+    def test_pair_apart_90_at_a_semicircle(self):
+        # no two bonds that may carry the stereobonds stand 60 degrees apart, and a lone wedge leaves the other three in
+        # a semicircle: the pair 90 degrees apart, its wedge and hash by the configuration
+        import math
+        import molecule_layout
+        turn = lambda p, d: (p[0] + math.cos(math.radians(d)), p[1] + math.sin(math.radians(d)))
+        xy = {1: (0, 0), 2: turn((0, 0), 30), 3: turn((0, 0), 90), 4: turn((0, 0), 180), 5: turn((0, 0), 300)}
+        xy.update({6: turn(xy[3], 150), 7: turn(xy[3], 30), 9: turn(xy[5], 0)})
+        xy[8] = turn(xy[7], 90)
+        for hand, styles in (('@', ('hash', 'wedge')), ('@@', ('wedge', 'hash'))):
+            smiles = '[C%s:1]([CH3:2])([S+:3]([CH3:6])[CH2:7][CH3:8])([H:4])[CH2:5][F:9]' % hand
+            spec = load([dict(id='P', species=[dict(id='m', smiles=smiles)])], expected_stereo={'P.m:3': 'unspecified'})
+            mol = layout.Layout(spec).mol['P.m']
+            for lone in ('wedge', 'hash'):
+                out = molecule_layout.iupac_stereobonds(mol, xy, {frozenset((1, 4)): (lone, (1, 4))})
+                self.assertEqual({tuple(sorted(e)): v[0] for e, v in out.items()}, {(1, 2): styles[0], (1, 5): styles[1]})
+
+    def test_given_stereobond_replaces_same_type(self):
+        # a hash given at a center where the pair chosen by the scripts has its own hash elsewhere: the given one alone
+        def stereo(style):
+            sp = dict(id='m', smiles='[C@:1]([CH3:2])([S+:3]([CH3:6])[CH2:7][CH3:8])([H:4])[CH2:5][F:9]', bond_style=style)
+            panel = specutil.resolve(load([dict(id='P', species=[sp])], expected_stereo={'P.m:3': 'unspecified'}))['panels'][0]
+            return sorted((b['b'], b['style']) for b in panel['bonds'] if b['a'] == 'P.m:1' and b['style'] != 'plain')
+        self.assertEqual(stereo({'1-4': 'wedge'}), [('P.m:2', 'hash'), ('P.m:4', 'wedge')])
+        self.assertEqual(stereo({'1-4': 'hash'}), [('P.m:4', 'hash')])
+
     def test_wide_turn_at_stereocenter(self):
         import math
         mol = dict(id='m', smiles='[C@:1]([CH2:2][F:3])([CH2:4][Cl:5])([CH2:6][Br:7])[H:8]', keep_h=[8])

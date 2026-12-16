@@ -1204,6 +1204,17 @@ def wedge_pairs(mol, xy):
     return out
 
 
+def _semicircle(nb, way, styles, center, mol):
+    """One wedge or hash at the four-bond atom with map center (neighbor indices nb) in styles, and its three plain
+    bonds within 180 degrees (check_rules.py stereo_display).  way: {neighbor index: direction}."""
+    directed = [j for j in nb if styles.get(frozenset((center, mol.map[j])), ('plain', (None,)))[0] in ('wedge', 'hash')
+                and styles[frozenset((center, mol.map[j]))][1][0] == center]
+    if len(directed) != 1:
+        return False
+    plain = sorted(way[j] for j in nb if j not in directed)
+    return max((plain[(k + 1) % 3] - plain[k]) % 360 for k in range(3)) >= 180 - 1
+
+
 def iupac_stereobonds(mol, xy, styles):
     """Prefer adjacent wedge/hash pairs on four explicit neighbors; validate their CIP assignment.  A pair is also
     refused when it takes from a double bond the E/Z it reads without it (a hash on the only other bond of the N of
@@ -1244,11 +1255,14 @@ def iupac_stereobonds(mol, xy, styles):
         elif small_ring_substituent:
             choices = [(min(simple, key=lambda j: len(mol.subtree(j, i))),)]
         elif len(nb) == 4 and len(simple) >= 2:
-            for a, b in itertools.combinations(simple, 2):
-                pa, pb, p = xy[mol.map[a]], xy[mol.map[b]], xy[atom['map']]
-                separation = adiff(ang(pa[0] - p[0], pa[1] - p[1]), ang(pb[0] - p[0], pb[1] - p[1]))
-                if abs(separation - 60) <= 10:
-                    choices.append((a, b))
+            p = xy[atom['map']]
+            way = {j: ang(xy[mol.map[j]][0] - p[0], xy[mol.map[j]][1] - p[1]) for j in nb}
+            for apart in (60, 90):
+                # a pair 90 degrees apart (acceptable) only where no pair stands 60 apart and a lone stereobond here
+                # leaves three plain bonds in a semicircle, which check_rules.py stereo_display refuses
+                if apart == 90 and (choices or mol.in_ring[i] or not _semicircle(nb, way, result, atom['map'], mol)):
+                    break
+                choices = [(a, b) for a, b in itertools.combinations(simple, 2) if abs(adiff(way[a], way[b]) - apart) <= 10]
         elif len(nb) == 3:
             # the implicit H must stay readable: a stereobond to a branched substituent leaves it ambiguous (the rule
             # stereo_display checks), so such a neighbor comes last; then the smallest substituent first

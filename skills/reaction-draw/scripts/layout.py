@@ -3371,6 +3371,13 @@ class Layout(object):
                     styles = {e: v for e, v in styles.items() if not (v[0] in ('wedge', 'hash') and v[1][0] in seated)}
                 except LayoutError:
                     self.notes.append('%s: chirality given but RDKit is missing: no wedges drawn' % sid)
+            # a wedge or hash given at a center replaces one of the same type chosen here at that center (a wedge given
+            # where the pair chosen here has its hash would otherwise stand beside the pair's own wedge)
+            given, asked = {}, {frozenset(k) for k in sp['bond_style']}
+            for (a, b), st in sp['bond_style'].items():
+                if st in ('wedge', 'hash'):
+                    given.setdefault(a, set()).add(st)
+            styles = {e: v for e, v in styles.items() if e in asked or v[0] not in given.get(v[1][0], ())}
             for (a, b), st in sp['bond_style'].items():
                 styles[frozenset((a, b))] = (st, (a, b))
             # An unknown alkene end with two substituents needs both single bonds wavy.
