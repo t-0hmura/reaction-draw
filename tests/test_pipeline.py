@@ -196,6 +196,13 @@ class Inputs(unittest.TestCase):
             p.write_text(json.dumps(data), encoding='utf-8')
             self.assertEqual(dr.check_input(p, lines.append), 2)
 
+    def test_duplicate_atom_number_and_label(self):
+        panels = [dict(id='A', species=[dict(id='co2', smiles='[O:1]=[C:2]=[O:3]', show=[2])])]
+        for key in ('2', 'co2:2', 'A.co2:2'):
+            with self.assertRaisesRegex(specutil.SpecError, 'A.co2:2: "numbers" repeats'):
+                dr._preflight(load(panels, numbers={key: 'C'}))
+        dr._preflight(load(panels, numbers={'2': '1', '3': 'Oγ'}))
+
     def test_hydrogen_count_in_label_before_layout(self):
         def check(label, keep=False):
             mol = dict(id='s', smiles='[CH3:1][O:2][H:3]', label={'1': 'CH3', '2': label},

@@ -2384,9 +2384,14 @@ def _verdict(result):
             'signals': list(result.get('signals', []))}
 
 
-def _hydrogen_labels(spec):
-    """An H drawn with its own bond cannot also appear in the atom label."""
+def _check_atom_labels(spec, graph):
+    """Catch duplicate labels and separately drawn hydrogens before layout."""
     errors, warnings = [], []
+    for panel in graph['panels']:
+        for atom in panel['atoms']:
+            if atom.get('number') and atom['number'] == atom.get('label'):
+                errors.append('%s: "numbers" repeats the atom label %r. Remove the duplicate entry and keep '
+                              'only numbers needed to identify atoms in the source.' % (atom['ref'], atom['label']))
     for sp in spec['species']:
         for mp, text in sp['label'].items():
             atom = sp['graph']['atoms'][sp['map_to_index'][mp]]
@@ -2411,8 +2416,8 @@ def _hydrogen_labels(spec):
 
 def _preflight(spec_path):
     spec = specutil.prepare(spec_path)
-    lines = _hydrogen_labels(spec)
     graph = specutil.input_graph(spec)
+    lines = _check_atom_labels(spec, graph)
     fig = check_rules.Figure(graph, {}, {}, None)
     result = check_rules.run_checks(fig, input_only=True)
     lines.extend(_input_warnings(spec))
