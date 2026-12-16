@@ -443,7 +443,7 @@ def _placement_jobs(fig, result):
 
 
 PAIR_TARGETS = ('arrows_ends', 'arrows_shape', 'overlap_arrow_bond', 'overlap_arrow_text', 'overlap_arrow_arrow',
-                'overlap_text_text', 'overlap_text_bond')
+                'overlap_text_text', 'overlap_text_bond', 'one_label_bonds')
 
 
 def _pair_pivots(fig, result):
@@ -483,7 +483,7 @@ def _pair_moves(fig, result, pinned=()):
     import math
     if not _retryable(result) or not set(PAIR_TARGETS) & set(result['failed']):
         return
-    named = [x for n in PAIR_TARGETS for x in result['checks'][n]['findings']]
+    named = [x for n in PAIR_TARGETS for x in result['checks'].get(n, {}).get('findings', ())]
     arrows, atoms = {a for x in named for a in x.arrows}, {r for x in named for r in x.atoms}
     sources = [(c['from']['refs'][0], c['id']) for p in fig.resolved['panels'] for c in p['curved']
                if c['from']['kind'] == 'atom' and c['electrons'] == 2 and (c['id'] in arrows or c['from']['refs'][0] in atoms)]
@@ -499,11 +499,16 @@ def _pair_moves(fig, result, pinned=()):
     saved = fig.saved
     spacing = bool({'overlap_text_text', 'overlap_text_bond'} & set(result['failed']))
     pivots = dict.fromkeys(_pair_pivots(fig, result))
-    for ref, aid in dict.fromkeys([*pivots, *sources]):
+    # A printed H can face a ring bond in every free text position.
+    # Turn the whole molecule about its labelled atom, keeping the ring intact.
+    labels = [(r, None) for x in result['checks'].get('one_label_bonds', {}).get('findings', ())
+              for r in x.atoms if fig.atoms[r].get('label') and fig.atoms[r].get('h')]
+    for ref, aid in dict.fromkeys([*labels, *pivots, *sources]):
         if fig.atoms[ref]['species'] in pinned:
             continue
         # the routes of the other panels stay as drawn while this panel is adjusted
-        panel_id = next(p['id'] for p in fig.resolved['panels'] if any(c['id'] == aid for c in p['curved']))
+        panel_id = ref.split('.', 1)[0] if aid is None else next(
+            p['id'] for p in fig.resolved['panels'] if any(c['id'] == aid for c in p['curved']))
         untouched = {c['id'] for p in fig.resolved['panels'] if p['id'] != panel_id for c in p['curved']
                      if c['id'] not in every_arrows}
         fixed = _fixed_curved(saved, lambda i: i in untouched)
@@ -518,7 +523,9 @@ def _pair_moves(fig, result, pinned=()):
                     ((0, .7), (.7, 0), (0, -.7), (-.7, 0), (1, 0), (-1, 0), (0, 1), (0, -1))]
         motions += [(d, 0, 0) for d in (-5, 5, -10, 10)]
         pivot = (ref, aid) in pivots
-        if pivot:
+        if aid is None:
+            motions = [(d, 0, 0) for d in (30, -30, 60, -60, 90, -90)]
+        elif pivot:
             motions = [(90, 0, 0), (-90, 0, 0)]
         for degree, sx, sy, repair in ((d, sx, sy, repair) for d, sx, sy in motions
                                        for repair in ((False, True) if abs(d) in (5, 10) else (True,))):
@@ -540,8 +547,9 @@ def _pair_moves(fig, result, pinned=()):
                        'fixedNumbers': fixed_numbers}
             if pivot:
                 options = dict(_repair_options(fig, result), fixedCurved=fixed, fixedNumbers=fixed_numbers)
-            yield resolved, options, 'axial lone pair for %s: rigid move of %s (%+g deg, offset %.3f/%.3f bonds)' % (
-                aid, sid, degree, sx, sy), int(abs(degree) in (5, 10))
+            reason = 'label at ' + ref if aid is None else 'axial lone pair for ' + aid
+            yield resolved, options, '%s: rigid move of %s (%+g deg, offset %.3f/%.3f bonds)' % (
+                reason, sid, degree, sx, sy), int(abs(degree) in (5, 10))
 
 
 def _repair_options(fig, result):
@@ -556,7 +564,7 @@ def _repair_options(fig, result):
 
 SETTLE_CHECKS = ('overlap_text_bond', 'overlap_text_text', 'overlap_arrow_bond', 'overlap_arrow_text', 'overlap_arrow_arrow',
                  'bond_crossing', 'arrows_ends', 'arrows_shape', 'hbond_dots', 'overlap_charge', 'charge_open',
-                 'lone_pair_geometry', 'species_gap')
+                 'lone_pair_geometry', 'species_gap', 'one_label_bonds')
                                                        # failed checks that settle's places can change
 FIRST_RANKS = (3, 7)     # settle's next layouts scored for the panels the first drawing names: ranks 1-3, then 4-7 for
                          # the panels still failing a check
@@ -1302,15 +1310,38 @@ def _bend_jobs(fig, result, job):
             yield resolved, dict(options, fixedCurved={**fixed, aid: adjusted})
 
 
-def _alternate_shape(spec, search, start, *, displaced=(), blocked=()):
-    """Try a different initial shape only for a distorted end group or a blocked contact."""
-    if not search.left or not (displaced or blocked):
+def _crossed_turns(spec, result):
+    """Bonds sharing an atom that need adjacent positions for their curved arrow."""
+    hits = {aid for w in result['checks'].get('overlap_arrow_bond', {}).get('warnings', ())
+            if w.exception == 'own atom' for aid in w.arrows}
+    turns = {}
+    if hits:
+        for panel in spec['panels']:
+            for arc in panel['arrows']:
+                if arc['id'] not in hits or arc.get('bend') is not None:
+                    continue
+                a, b = arc['from'], arc['to']
+                sid = a['sid']
+                sp = spec['species_by_id'][sid]
+                if b['sid'] != sid or not a.get('atom2') or not b.get('atom2') or sp['xy'] or sp.get('ts') or sp.get('geometry'):
+                    continue
+                u, v = {a['atom'], a['atom2']}, {b['atom'], b['atom2']}
+                if len(u & v) == 1:
+                    turns.setdefault(sid, []).append((next(iter(u & v)), *sorted(u ^ v)))
+    return turns
+
+
+def _alternate_shape(spec, search, start, *, displaced=(), blocked=(), turns=None):
+    """Try another shape for a distorted end group, a blocked contact or a local arrow."""
+    if not search.left or not (displaced or blocked or turns):
         return
     trial = copy.deepcopy(spec)
     for sid in displaced:
         trial['species_by_id'][sid]['xy'] = {}
     for sid in blocked:
         trial['species_by_id'][sid]['open_contacts'] = True
+    for sid, pairs in (turns or {}).items():
+        trial['species_by_id'][sid]['neighbor_bonds'] = pairs
     try:
         job = specutil.resolve(trial), {}
     except (ValueError, specutil.SpecError):
@@ -1319,17 +1350,20 @@ def _alternate_shape(spec, search, start, *, displaced=(), blocked=()):
     if error:
         return
     reasons = []
-    if not checked['ok']:
+    if not checked['ok'] or turns:
         # Reuse the same search and budget. An incomplete trial must never
         # replace the original placement or enter the export fallback list.
         previous = len(search.history)
         optimize_layout(trial, search, candidate, checked)
-        if len(search.history) == previous:
+        if len(search.history) == previous and not checked['ok']:
             return
-        job, checked, reasons = search.history[-1]
-        del search.history[previous:]
+        if len(search.history) > previous:
+            job, checked, reasons = search.history[-1]
+            del search.history[previous:]
+    if turns and (_crossed_turns(trial, checked) or _warnings(checked) >= _warnings(start)):
+        return
     if checked['ok'] and check_rules.protected_kept(start, checked):
-        search.remember(job, checked, ['alternate initial shape: ' + ', '.join(displaced or blocked)] + reasons)
+        search.remember(job, checked, ['alternate initial shape: ' + ', '.join(displaced or blocked or turns)] + reasons)
         return True
 
 
@@ -1351,7 +1385,8 @@ def _plan_layout(spec, resolved, out, args, wrap, plan):
     search.cache[search.key(seed)] = fig, start, None
     notes = []
     displaced = list(layout_repair.displaced_terminals(spec, fig)) if start['failed'] else []
-    if not _alternate_shape(spec, search, start, displaced=displaced):
+    turns = _crossed_turns(spec, start) if start['ok'] else None
+    if not _alternate_shape(spec, search, start, displaced=displaced, turns=turns):
         search, notes = optimize_layout(spec, search, fig, start)
         # Keep a successful placement. Only reopen the temporary ring if the
         # external hydrogen bond still crosses the folded molecule.

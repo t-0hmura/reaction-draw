@@ -1148,6 +1148,41 @@ class Search(unittest.TestCase):
         spec['species'][0]['xy'][1] = (0, -1)
         self.assertEqual(candidates(), [])  # fully specified
 
+    def test_clear_turn_between_bonds(self):
+        a = dict(sid='P.m', atom=1, atom2=2)
+        b = dict(sid='P.m', atom=2, atom2=3)
+        arc = {'id': 'A', 'from': a, 'to': b}
+        sp = dict(xy={})
+        spec = dict(panels=[dict(arrows=[arc])], species_by_id={'P.m': sp})
+        hit = dr.check_rules.Finding('contact', arrows=['A'], exception='own atom')
+        report = dict(checks=dict(overlap_arrow_bond=dict(warnings=[hit])))
+        self.assertEqual(dr._crossed_turns(spec, report), {'P.m': [(2, 1, 3)]})
+        for k in ('xy', 'ts', 'geometry'):
+            sp[k] = {2: (0, 0)}
+            self.assertFalse(dr._crossed_turns(spec, report))
+            sp[k] = {}
+        arc['bend'] = .3
+        self.assertFalse(dr._crossed_turns(spec, report))
+
+    def test_bond_at_written_hydrogen(self):
+        n, c = 'P.m:1', 'P.m:2'
+        atoms = {n: dict(ref=n, species='P.m', label='N1', h=1, x=0., y=0.),
+                 c: dict(ref=c, species='P.m', label=None, h=2, x=1., y=0.)}
+        panel = dict(id='P', atoms=list(atoms.values()), curved=[])
+        fig = SimpleNamespace(atoms=atoms, resolved=dict(panels=[panel]), saved={})
+        hit = dr.check_rules.Finding('contact', atoms=[n, c])
+        checks = {name: dict(findings=[]) for name in dr.PAIR_TARGETS}
+        checks['one_label_bonds']['findings'] = [hit]
+        result = dict(checks=checks, failed=['one_label_bonds'])
+        with mock.patch.object(dr, '_more_crossings', return_value=False):
+            self.assertFalse(list(dr._pair_moves(fig, result, {'P.m'})))
+            moves = list(dr._pair_moves(fig, result))
+        self.assertTrue(moves)
+        for res, *_ in moves:
+            a, b = res['panels'][0]['atoms']
+            self.assertEqual((a['x'], a['y']), (0., 0.))
+            self.assertAlmostEqual(b['x'] ** 2 + b['y'] ** 2, 1.)
+
     def test_opposing_transfers_use_both_acceptors(self):
         def arc(name, donor, acceptor):
             return {'id': name, 'from': dict(kind='atom', refs=[donor]),

@@ -1022,6 +1022,7 @@ def iupac_positions(mol, positions, kept=(), crowded=None, blocked=None):
         # its dotted line can pass clear of them
         ends = [[j for j in nb if k in mol.subtree(j, i)] for pair in intra if i not in pair for k in pair]
         closing = [(ends[k][0], ends[k + 1][0]) for k in range(0, len(ends), 2) if ends[k] and ends[k + 1] and ends[k] != ends[k + 1]]
+        closing.extend((mol.idx[a], mol.idx[b]) for m, a, b in mol.sp.get('neighbor_bonds', ()) if m == mol.map[i])
         doubles = [j for j in nb if mol.order[frozenset((i, j))] == 2]
         square = not stereo and (len(terminal) == 4 or not terminal and all(len(mol.adj[j]) >= 3 for j in nb) or len(doubles) >= 2)
         small = len(terminal) in (1, 3) and not square and not (poly and len(nb) - len(terminal) == 2)
