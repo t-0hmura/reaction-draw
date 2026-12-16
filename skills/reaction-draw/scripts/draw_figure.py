@@ -524,7 +524,11 @@ def _pair_moves(fig, result, pinned=()):
         # the molecule intact.
         motions += [(d, sx, sy) for d in (-90, 90) for sx, sy in
                     ((0, .7), (.7, 0), (0, -.7), (-.7, 0), (1, 0), (-1, 0), (0, 1), (0, -1))]
-        motions += [(d, 0, 0) for d in (-5, 5, -10, 10)]
+        # A translation leaves a parallel donor bond pointing along the
+        # arrow. Try turning it about the donor before shifting the molecule.
+        tilts = [(d, 0, 0) for d in (-5, 5, -10, 10)]
+        parallel = any(x.kind == 'parallel' and aid in x.arrows for x in named)
+        motions = tilts + motions if parallel else motions + tilts
         pivot = (ref, aid) in pivots
         if aid is None:
             motions = [(d, 0, 0) for d in (30, -30, 60, -60, 90, -90)]
@@ -1266,7 +1270,7 @@ def optimize_layout(spec, search, fig, result, initial_job=None):
                         SECOND_SIZE, notes)
         if not jobs:
             break
-        moves = [j[:2] for j in jobs]
+        moves = [_retain_growth(j[:2], cur_job) for j in jobs]
         found = search.score(moves)
         k = _choose(cur, found, moves, preference=lambda i: jobs[i][3])
         if k is None:
@@ -1352,9 +1356,13 @@ def _bend_jobs(fig, result, job):
 
 
 def _crossed_turns(spec, result):
-    """Bonds sharing an atom that need adjacent positions for their curved arrow."""
     hits = {aid for w in result['checks'].get('overlap_arrow_bond', {}).get('warnings', ())
             if w.exception == 'own atom' for aid in w.arrows}
+    return _local_turns(spec, hits)
+
+
+def _local_turns(spec, hits):
+    """Bonds sharing an atom that need space for their automatic curved arrow."""
     turns = {}
     if hits:
         for panel in spec['panels']:
@@ -1370,6 +1378,65 @@ def _crossed_turns(spec, result):
                 if len(u & v) == 1:
                     turns.setdefault(sid, []).append((next(iter(u & v)), *sorted(u ^ v)))
     return turns
+
+
+def _turn_layout(trial, lay, turns, original):
+    """Later panels can inherit the new orientation. Keep their original geometry and place the rows again."""
+    changed = {trial['species_by_id'][sid]['panel'] for sid in turns}
+    for panel in original.resolved['panels']:
+        if panel['id'] not in changed:
+            for atom in panel['atoms']:
+                lay.xy[atom['species']][int(atom['ref'].rsplit(':', 1)[1])] = atom['x'], atom['y']
+    resolved = specutil._assemble(trial, lay.arrange())
+    atoms = {a['ref']: a for p in resolved['panels'] for a in p['atoms']}
+    _keep_saved_marks(atoms, original.saved, tuple(pid + '.' for pid in changed))
+    return resolved
+
+
+def _wedge_clearance(spec, search, fig, result, previous):
+    """Open a tight bond-to-bond turn around its own hashed wedge."""
+    hashed = {frozenset((b['a'], b['b'])) for b in fig.bonds if b.get('style') == 'hash'}
+    hits = {c['id'] for w in result['checks']['arrows_clear']['warnings']
+            if w.kind == 'bond' and frozenset(w.atoms) in hashed for c in fig.curved
+            if c['id'] in w.arrows and any(set(w.atoms) == set(c[end]['refs']) for end in ('from', 'to'))}
+    turns = _local_turns(spec, hits)
+    if not turns or not search.left:
+        return
+    trial = copy.deepcopy(spec)
+    for sid, pairs in turns.items():
+        trial['species_by_id'][sid]['wide_turns'] = pairs
+    capture = {}
+    try:
+        specutil.resolve(trial, capture=capture)
+        resolved = _turn_layout(trial, capture['layout'], turns, fig)
+    except (ValueError, specutil.SpecError):
+        return
+    job = _retain_growth((resolved, _repair_options(fig, result)), previous)
+    placed, checked, error = search.score([job])[0]
+    if error:
+        return
+    if checked['failed'] == ['species_gap']:
+        pinned = {s['id'] for s in trial['species'] if s.get('xy') or s.get('offset')}
+        gaps = _separate_products(placed, checked, job, pinned)
+        placed, checked, job, _ = search.improve(gaps, placed, checked, job, 'molecular spacing', preference=lambda i: i)
+    if not checked['ok'] or _near_count(checked) >= _near_count(result):
+        return
+    # The number at the shared atom may now sit closer to a neighboring label.
+    if search.left and _added_warnings(result, checked):
+        close = {w.atoms[0] for w in checked['checks']['number_place']['warnings'] if w.kind == 'number margin'}
+        extra = []
+        for sid, pairs in turns.items():
+            for center, a, b in pairs:
+                ref = '%s:%d' % (sid, center)
+                for end in ('%s:%d' % (sid, a), '%s:%d' % (sid, b)):
+                    if ref in close and frozenset((ref, end)) not in hashed:
+                        extra.append(dict(a=ref, b=end, move=end, ratio=STRETCH_RATIOS[0]))
+        if extra:
+            job = job[0], dict(job[1], stretchBonds=job[1].get('stretchBonds', []) + extra)
+            _, checked, error = search.score([job])[0]
+    if not error and checked['ok'] and _near_count(checked) < _near_count(result) and not (
+            _added_warnings(result, checked) or _more_signals(result, checked) or _closer(result, checked)):
+        return job, checked
 
 
 def _alternate_shape(spec, search, start, *, displaced=(), blocked=(), turns=None, original=None):
@@ -1403,19 +1470,9 @@ def _alternate_shape(spec, search, start, *, displaced=(), blocked=(), turns=Non
             job, checked, reasons = search.history[-1]
             del search.history[previous:]
     if turns:
-        # Later panels can inherit the new orientation. Keep their original
-        # geometry and place the rows again before judging the changed panels.
         if not search.left or not checked['ok']:
             return
-        lay = capture['layout']
-        changed = {trial['species_by_id'][sid]['panel'] for sid in turns}
-        for panel in original.resolved['panels']:
-            if panel['id'] not in changed:
-                for atom in panel['atoms']:
-                    lay.xy[atom['species']][int(atom['ref'].rsplit(':', 1)[1])] = atom['x'], atom['y']
-        resolved = specutil._assemble(trial, lay.arrange())
-        atoms = {a['ref']: a for p in resolved['panels'] for a in p['atoms']}
-        _keep_saved_marks(atoms, original.saved, tuple(pid + '.' for pid in changed))
+        resolved = _turn_layout(trial, capture['layout'], turns, original)
         job = _retain_growth((resolved, _repair_options(candidate, checked)), job)
         _, checked, error = search.score([job])[0]
         if error or _crossed_turns(trial, checked) or _added_warnings(start, checked) or _more_signals(start, checked):
@@ -1460,6 +1517,8 @@ def _plan_layout(spec, resolved, out, args, wrap, plan):
         _, checked, candidate, why = search.improve(bends, placed, current, job, 'arrow clearance')
         if why and _near_count(checked) < _near_count(current) and not _added_warnings(current, checked):
             search.remember(candidate, checked, reasons + why)
+        elif alternative := _wedge_clearance(spec, search, placed, current, job):
+            search.remember(*alternative, reasons + ['arrow clear of hashed wedge'])
     plan['seed'] = _verdict(start)
     plan['evaluations'] = 1 + plan.pop('draws')
     plan['spacing_evaluations'] = plan.pop('room_draws')

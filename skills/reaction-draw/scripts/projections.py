@@ -4,7 +4,7 @@ from itertools import combinations, product
 import math
 from iupac_features import fail
 from rules import RULES
-from svg_geometry import crosses, dist_pt_seg
+from svg_geometry import crosses, dist_pt_seg, label_width
 
 
 # Coordinates in bond lengths, y down. The first and fourth atoms are the
@@ -40,7 +40,7 @@ def conflicts(edges, xy):
                 yield (a, b, c, d), 'cross at %.1f degrees' % angle
 
 
-def _shared_chair(sp, ring, hbonds):
+def _shared_chair(sp, ring, hbonds, style):
     """A five- or six-membered ring shares two bonds with the chair.
     Fit the return path to BOTH anchors before placing the substituents.
     A branch translated from its first anchor alone can tear the other end."""
@@ -50,20 +50,21 @@ def _shared_chair(sp, ring, hbonds):
         u, v = (atoms[b[k]]['map'] for k in ('a', 'b'))
         adj[u].append(v)
         adj[v].append(u)
-        style = sp['bond_style'].get((u, v), sp['bond_style'].get((v, u)))
-        edges.append((u, v, b['order'], style))
+        stroke = sp['bond_style'].get((u, v), sp['bond_style'].get((v, u)))
+        edges.append((u, v, b['order'], stroke))
     partial = {frozenset((u, v)) for u, v, _, st in edges if st == 'partial'}
     if len(partial) != 2:
         return None
-    # The two changing edges bound the shared arc. Preserve the order around
-    # the chair, including the face of every stereocenter.
+    # The changing edges may be on either side of the shared arc. Keep
+    # the requested chair and its cyclic order in both cases.
     bridges = []
     for i in range(6):
         ids = ring[i:] + ring[:i]
-        if not all(frozenset((ids[k], ids[k + 1])) in partial for k in (-1, 2)):
-            continue
+        on_chair = all(frozenset((ids[k], ids[k + 1])) in partial for k in (-1, 2))
         for a, c in product(adj[ids[0]], adj[ids[2]]):
             if a in ring or c in ring or a == c:
+                continue
+            if not on_chair and {frozenset((ids[0], a)), frozenset((ids[2], c))} != partial:
                 continue
             if c in adj[a]:
                 bridges.append((ids, (a, c)))
@@ -97,7 +98,7 @@ def _shared_chair(sp, ring, hbonds):
 
     def candidate(span, extension, turn=0):
         pos = dict(zip(ids, RINGS['chair']))
-        # Translate the opposite half along the forming and breaking bonds.
+        # Translate the opposite half along the sides of the chair.
         for m in ids[3:]:
             pos[m] = tuple(a + (span - 1) * b for a, b in zip(pos[m], RINGS['chair'][-1]))
         start, end = pos[ids[0]], pos[ids[2]]
@@ -163,6 +164,39 @@ def _shared_chair(sp, ring, hbonds):
                 other = {**best, a: best[b], b: best[a]}
                 if span(other) < span(best):
                     best = other
+    # A displayed CH2 can extend well beyond the width of its carbon.
+    # Make room along the free branch without displacing the bridge or
+    # changing the angles of the terminal group.
+    size, bond = style['font_size_pt'], style['bond_length_pt']
+    wide = {a['map']: label_width(a['symbol'], size, bond) / 2 + label_width('H' + str(a['h']), size, bond)
+            for a in atoms if a['map'] in core & labels and a['map'] not in sp['label'] and a['h'] >= 2}
+    if not wide:
+        return best
+
+    def cost(pos, leaves):
+        points = reserve_ink(sp, pos, style, allow_turn=False)
+        short = 0.
+        for i, reach in wide.items():
+            x, y = points[i]
+            for j in leaves:
+                if j in labels and abs(points[j][1] - y) < size / bond:
+                    other = atoms[sp['map_to_index'][j]]['symbol']
+                    need = reach + label_width(other, size, bond) / 2 + RULES['LETTER_CLEAR_PT'] / bond
+                    short += max(0., need - abs(points[j][0] - x))
+        return rank(pos), short
+
+    for root, m, leaves in branches:
+        if len(leaves) != 2 or not cost(best, leaves)[1]:
+            continue
+        axis = direction(best[root], best[m])
+        for length, radius in product(spans, (1., RULES['STRETCH_MAX'])):
+            if length < math.dist(best[root], best[m]) - 1e-6:
+                continue
+            trial = {**best, m: step(best[root], axis, length)}
+            for j in leaves:
+                trial[j] = step(trial[m], direction(best[m], best[j]), radius)
+            if cost(trial, leaves) < cost(best, leaves):
+                best = trial
     return best
 
 
@@ -196,7 +230,7 @@ def prepare(sp, view, style, hbonds=()):
         fail('%s.conformation: atoms must follow the bonds of the requested projection' % sid)
     xy = dict(zip(ids, points))
     if kind == 'chair' and sp.get('ts') and not (view.get('up') or view.get('down')):
-        xy = _shared_chair(sp, ids, hbonds) or xy
+        xy = _shared_chair(sp, ids, hbonds, style) or xy
     for name, sign in [('up', -1), ('down', 1)]:
         substituents = view.get(name, [])
         if not valid(substituents):

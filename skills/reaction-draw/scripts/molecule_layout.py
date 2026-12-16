@@ -978,7 +978,8 @@ def iupac_positions(mol, positions, kept=(), crowded=None, blocked=None):
                 continue
         stereo = i in mol.stereogenic
         terminal = [j for j in nb if len(mol.adj[j]) == 1 and j not in poly_ends]
-        if i in kept:
+        wide = [(mol.idx[a], mol.idx[b]) for m, a, b in mol.sp.get('wide_turns', ()) if m == mol.map[i]]
+        if i in kept and not wide:
             ds = sorted(direction(i, j) for j in nb)
             spans = sorted((ds[(k + 1) % 4] - ds[k]) % 360 for k in range(4))
             if (max(abs(a - b) for a, b in zip(spans, (60, 60, 120, 120))) <= 2
@@ -996,14 +997,20 @@ def iupac_positions(mol, positions, kept=(), crowded=None, blocked=None):
         pattern = [0, 90, 180, 270] if square else [0, 60, 180, 300] if small else [0, 60, 150, 270]
         best = None
         for rotation in range(0, 360, 30):
-            if small and rotation % 90:
+            if small and rotation % 90 and not wide:
                 continue
             angles = [(rotation + a) % 360 for a in pattern]
             for perm in itertools.permutations(nb):
                 at = dict(zip(perm, angles))
                 if square and len(doubles) == 2 and adiff(at[doubles[0]], at[doubles[1]]) < 179:
                     continue
-                if small and perm[0] not in terminal:
+                # A short arrow can wrap around a hashed wedge in a 60 degree
+                # sector. Try the 120 degree sector, retaining an axial H.
+                if wide and any(adiff(at[a], at[b]) != 120 for a, b in wide):
+                    continue
+                if small and wide and not any(at[j] % 90 == 0 for j in terminal):
+                    continue
+                if small and not wide and perm[0] not in terminal:
                     continue
                 # Two chain neighbors form 120 degrees; the two simple ends form 60 degrees.
                 chain = [j for j in nb if j not in terminal]

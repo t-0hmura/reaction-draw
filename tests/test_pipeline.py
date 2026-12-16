@@ -409,6 +409,26 @@ class Inputs(unittest.TestCase):
         self.assertLess(pts[3][1], pts[9][1])
         self.assertLess(pts[6][0], pts[3][0])
 
+    def test_chair_on_either_ring_and_space_for_methylene(self):
+        import math
+        raw = json.loads((Path(__file__).parent / 'layout' / 'cmts_2.json').read_text(encoding='utf-8'))
+        sp = raw['panels'][1]['species'][0]
+
+        def points(ring, show):
+            sp['conformation']['atoms'], sp['show'] = ring, show
+            spec = load(raw['panels'], numbers=raw['numbers'])
+            return next(s['xy'] for s in spec['species'] if s.get('projection'))
+
+        ring = [10, 2, 3, 9, 7, 13]
+        plain, labelled = points(ring, []), points(ring, [9])
+        self.assertEqual({i for i in plain if plain[i] != labelled[i]}, {6, 11, 12})
+        self.assertGreater(min(labelled[i][0] - labelled[9][0] for i in (11, 12)), 1.65)
+        self.assertAlmostEqual(math.dist(labelled[11], labelled[6]), math.dist(labelled[12], labelled[6]))
+        other = points([10, 2, 3, 5, 4, 1], [])
+        self.assertEqual(plain.keys(), other.keys())
+        self.assertGreater(other[5][1], other[3][1])
+        self.assertLess(other[9][1], other[3][1])
+
     def test_substituent_on_shared_chair_path(self):
         import projections
         mol = dict(id='s', ts=True,
@@ -1241,6 +1261,19 @@ class Search(unittest.TestCase):
         spec['species'][0]['xy'][1] = (0, -1)
         self.assertEqual(candidates(), [])  # fully specified
 
+    def test_wide_turn_at_stereocenter(self):
+        import math
+        mol = dict(id='m', smiles='[C@:1]([CH2:2][F:3])([CH2:4][Cl:5])([CH2:6][Br:7])[H:8]', keep_h=[8])
+        spec = load([dict(id='P', species=[mol])])
+        spec['species'][0]['wide_turns'] = [(1, 2, 8)]
+        panel = specutil.resolve(spec)['panels'][0]
+        pts = {int(a['ref'].split(':')[-1]): (a['x'], a['y']) for a in panel['atoms']}
+        for m in (2, 4, 6, 8):
+            self.assertAlmostEqual(math.dist(pts[1], pts[m]), 1., places=3)
+        self.assertAlmostEqual(math.dist(pts[2], pts[8]), math.sqrt(3), places=3)
+        self.assertIn(0., [x - y for x, y in zip(pts[1], pts[8])])
+        self.assertEqual(sorted(b['style'] for b in panel['bonds'] if b['style'] in ('hash', 'wedge')), ['hash', 'wedge'])
+
     def test_clear_turn_between_bonds(self):
         a = dict(sid='P.m', atom=1, atom2=2)
         b = dict(sid='P.m', atom=2, atom2=3)
@@ -1275,6 +1308,24 @@ class Search(unittest.TestCase):
             a, b = res['panels'][0]['atoms']
             self.assertEqual((a['x'], a['y']), (0., 0.))
             self.assertAlmostEqual(b['x'] ** 2 + b['y'] ** 2, 1.)
+
+    def test_parallel_donor_turns_before_translation(self):
+        a, b = 'P.m:1', 'P.m:2'
+        atoms = {a: dict(ref=a, species='P.m', x=0., y=0.), b: dict(ref=b, species='P.m', x=1., y=0.)}
+        arc = {'id': 'A', 'from': dict(kind='atom', refs=[a]), 'to': dict(kind='atom', refs=['P.n:3']), 'electrons': 2}
+        panel = dict(id='P', atoms=list(atoms.values()), curved=[arc])
+        fig = SimpleNamespace(atoms=atoms, resolved=dict(panels=[panel]), saved={})
+        hit = dr.check_rules.Finding('contact', kind='parallel', atoms=[a, b], arrows=['A'])
+        checks = {name: dict(findings=[]) for name in dr.PAIR_TARGETS}
+        checks['overlap_arrow_bond']['findings'] = [hit]
+        result = dict(checks=checks, failed=['overlap_arrow_bond'])
+        with mock.patch.object(dr, '_more_crossings', return_value=False):
+            res, options, *_ = next(dr._pair_moves(fig, result))
+        donor, neighbor = res['panels'][0]['atoms']
+        self.assertEqual((donor['x'], donor['y']), (0., 0.))
+        self.assertNotEqual(neighbor['y'], 0.)
+        previous = (fig.resolved, dict(repairCharges=True))
+        self.assertTrue(dr._retain_growth((res, options), previous)[1]['repairCharges'])
 
     def test_opposing_transfers_use_both_acceptors(self):
         def arc(name, donor, acceptor):
