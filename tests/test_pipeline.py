@@ -355,6 +355,29 @@ class Inputs(unittest.TestCase):
         sp['conformation']['atoms'] = ring[2:] + ring[:2]
         self.assertEqual(load([dict(id='T', species=[sp])])['species'][0]['xy'], xy)
 
+    def test_rotation_outside_projection(self):
+        import math
+        mol = dict(id='s', smiles='[CH:1]1([O:7][CH3:8])[CH2:2][CH:3]([OH:9])[CH2:4][CH2:5][CH2:6]1',
+                   conformation=dict(kind='chair', atoms=[1, 2, 3, 4, 5, 6], up=[9]))
+        spec = specutil.prepare(load([dict(id='R', species=[mol])],
+                                     expected_stereo={'s:1': 'unspecified', 's:3': 'unspecified'}))
+        fig = SimpleNamespace(resolved=specutil.resolve(spec))
+        def moves(mp):
+            hit = SimpleNamespace(atoms=['R.s:%d' % mp], panels=['R'])
+            result = dict(failed=['arrows_ends'], checks={'arrows_ends': dict(findings=[hit])})
+            return list(dr._projection_moves(spec, fig, result, 'R', None))
+        def point(r, mp):
+            atom = next(a for a in r['panels'][0]['atoms'] if a['ref'] == 'R.s:%d' % mp)
+            return atom['x'], atom['y']
+        self.assertFalse(moves(9))
+        options = moves(8)
+        self.assertTrue(options)
+        for r, _ in options:
+            for a, b in [(1, 2), (1, 6), (3, 9), (1, 7), (7, 8)]:
+                self.assertAlmostEqual(math.dist(point(r, a), point(r, b)),
+                                       math.dist(point(fig.resolved, a), point(fig.resolved, b)), places=3)
+            self.assertAlmostEqual(point(r, 3)[1] - point(r, 9)[1], 1.)
+
     def test_bridged_chair(self):
         import math
         from svg_geometry import crosses
@@ -1539,6 +1562,18 @@ class Search(unittest.TestCase):
             self.assertIs(fig, old)
             self.assertIs(checked, good)
             self.assertIn('cdxml', notes[0])
+            # The initial export fixed a collision, but still had a misplaced arrow.
+            # An older candidate must not reintroduce the collision on retry.
+            initial = dict(ok=False, failed=['arrows_ends'], checks={})
+            stale = dict(ok=False, failed=['arrows_ends', 'overlap_text_text'], checks={})
+            search.history.clear()
+            search.remember(({}, {}), stale, ['earlier layout'])
+            with mock.patch.object(dr.check_rules, 'load_figure', return_value=SimpleNamespace()), \
+                    mock.patch.object(dr.check_rules, 'run_checks', return_value=stale):
+                fig, checked, notes = dr._export_choice(search, old, initial, draw, [])
+            self.assertIs(fig, old)
+            self.assertIs(checked, initial)
+            self.assertIn('overlap_text_text', notes[0])
             self.assertEqual((out / 'figure.cdxml').read_text(), '{"resolved":{}}')
 
 

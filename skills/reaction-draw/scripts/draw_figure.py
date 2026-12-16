@@ -1157,6 +1157,41 @@ def _panel_proposals(spec, search, fig, result, base, initial_job, routes, notes
             return (candidate, checked, jobs[k], [reason]), settings
 
 
+def _projection_moves(spec, fig, result, pid, job):
+    """Rotate free branches at the rim of a projection, preserving the ring and all specified substituents."""
+    import layout
+    import layout_repair
+    affected = {ref for name in result['failed'] for finding in result['checks'][name]['findings']
+                if pid in finding.panels for ref in finding.atoms}
+    targets = [sp for sp in spec['species'] if sp['panel'] == pid and sp.get('projection')
+               and any(ref.startswith(sp['id'] + ':') for ref in affected)]
+    if not targets:
+        return
+    lay = layout.Layout(spec)
+    for panel in fig.resolved['panels']:
+        for a in panel['atoms']:
+            if a.get('kind') != 'center':
+                lay.xy.setdefault(a['species'], {})[int(a['ref'].rsplit(':', 1)[1])] = (a['x'], a['y'])
+    for sp in targets:
+        sid, fixed = sp['id'], sp['xy']
+        mol = lay.mol[sid]
+        for root in sorted(fixed):
+            i = mol.idx[root]
+            for j in mol.adj[i]:
+                if mol.map[j] in fixed or mol.order[frozenset((i, j))] != 1 or frozenset((i, j)) in mol.ring_bonds:
+                    continue
+                branch = {mol.map[k] for k in mol.subtree(j, i)}
+                if branch.intersection(fixed) or not any('%s:%s' % (sid, m) in affected for m in branch):
+                    continue
+                for angle in (-30, 30, -45, 45):
+                    pos = layout_repair._turn(lay.xy[sid], root, branch, angle)
+                    if lay.ez_kept(sid, pos):
+                        trial = layout.Layout(spec)
+                        trial.xy = copy.deepcopy(lay.xy)
+                        trial.xy[sid] = pos
+                        yield _retain_growth((specutil._assemble(spec, trial.arrange()), {}), job)
+
+
 def optimize_layout(spec, search, fig, result, initial_job=None):
     """Choose complete jobs in memory. Only export after all proposal rounds."""
     import layout
@@ -1261,6 +1296,9 @@ def optimize_layout(spec, search, fig, result, initial_job=None):
         alternative = _alternate_panels(spec, search, deferred, cur_fig, cur, cur_job, notes)
         if alternative and check_rules.protected_kept(base, alternative[1]):
             keep(alternative)
+    if not cur['ok'] and search.left and any(sp.get('projection') for sp in spec['species']):
+        for pid in _affected_panels(cur):
+            improve(_projection_moves(spec, cur_fig, cur, pid, cur_job), 'branch turned outside the projection')
     return search, notes
 
 
@@ -1451,7 +1489,8 @@ def _export_choice(search, original, initial, draw, notes):
                 if ('cdxml' in full['failed'] or not check_rules.protected_kept(initial, full)
                         or not check_rules.protected_kept(predicted, full)
                         or check_rules.figure_key(full) > check_rules.figure_key(predicted)
-                        or (initial['ok'] and not full['ok'])):
+                        or not set(full['failed']).issubset(initial['failed'])
+                        or check_rules.figure_key(full) > check_rules.figure_key(initial)):
                     notes.append('candidate rejected on read-back: ' + ', '.join(full['failed']))
                     continue
                 for name in OUTPUTS:
