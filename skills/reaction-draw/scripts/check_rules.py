@@ -3322,7 +3322,9 @@ def _step_info(f):
 
 
 def _summary_question(left, right):
-    """A summary may intentionally omit arrows. Ask about a new bond between retained heavy atoms."""
+    """A summary may intentionally omit arrows. Ask about a new bond between retained heavy atoms, and about a step
+    that only breaks bonds or changes their order while every heavy atom stays (a homolysis or fragmentation, which
+    a source usually draws with arrows)."""
     panel, _, bonds, coord, _, _ = left
     other, _, final, _, _, _ = right
     a, b = panel['state'], other['state']
@@ -3331,7 +3333,15 @@ def _summary_question(left, right):
     common = {m for m in a.keys() & b.keys() if a[m][2:] == b[m][2:] and a[m][2] != 'H' and a[m][3] == 'atom'}
     formed = sorted('-'.join(sorted(pair)) for pair in final.keys() - bonds.keys() - coord if pair <= common)
     if not formed:
-        return
+        kept = [{m for m, v in s.items() if v[2] != 'H' and v[3] == 'atom'} for s in (a, b)]
+        broken = sorted('-'.join(sorted(pair)) for pair in bonds.keys() - final.keys() if pair <= common)
+        changed = sorted('-'.join(sorted(pair)) for pair in bonds.keys() & final.keys()
+                         if pair <= common and bonds[pair] != final[pair])
+        if kept[0] != kept[1] or not (broken or changed):
+            return
+        what = ' and '.join(x for x in ('breaking ' + ', '.join(broken) if broken else '',
+                                        'changing ' + ', '.join(changed) if changed else '') if x)
+        return 'Does the source omit the arrows %s? If not, remove "summary" and add the arrows.' % what
     def heavy(state):
         return {m: v[2:] for m, v in state.items() if v[2] != 'H'}
     charges = [sum(v[0] for v in state.values()) for state in (a, b)]
@@ -3360,6 +3370,33 @@ def _missing_product(panel, lost):
                 arrow['id'], '-'.join(panel['state'][m][2] + ':' + m for m in sorted(pair)))
 
 
+_LOST = re.compile(r'(?:^|[\s,;(])[−-]\s*((?:[A-Z][a-z]?\d*)+)(?!\w)')
+
+
+def _lost_label_question(step, panel):
+    """A reaction-arrow label "−X" says X leaves in this step, so X drawn as a species of the next panel contradicts
+    it: the label belongs on the arrow after which X is no longer drawn."""
+    text = ' '.join(t for t in (step.get('above'), step.get('below')) if t)
+    text = re.sub(r'_\{(\d+)\}', r'\1', text).translate(str.maketrans('₀₁₂₃₄₅₆₇₈₉', '0123456789'))
+    formulas = collections.defaultdict(collections.Counter)
+    for atom in panel['atoms']:
+        count = formulas[atom['species']]
+        if atom.get('kind', 'atom') != 'atom':
+            count['?'] += 1                                 # an abbreviation or a dummy atom: no formula
+        count[atom['el']] += 1
+        count['H'] += atom.get('h') or 0
+    for m in _LOST.finditer(text):
+        lost = collections.Counter()
+        for el, n in re.findall(r'([A-Z][a-z]?)(\d*)', m.group(1)):
+            lost[el] += int(n or 1)
+        drawn = sorted(sid for sid, count in formulas.items() if +count == lost)
+        if drawn:
+            x = m.group(1)
+            return ('the label "−%s" says %s leaves, but panel %s still draws it (%s). Move "−%s" to the arrow after '
+                    'which %s is no longer drawn, or do not draw it in panel %s.'
+                    % (x, x, panel['id'], ', '.join(drawn), x, x, panel['id']))
+
+
 def step_questions(f):
     """Ask about changes in the displayed inventory. A species may enter or leave intentionally."""
     steps = [r for r in f.resolved.get('reaction_arrows', []) if r['kind'] not in ('retro', 'stoich')]
@@ -3378,11 +3415,14 @@ def step_questions(f):
                 views[pid][a, b, neighbors] = parity
     for step in steps:
         start, end = step['from'], step['to']
+        prompt = 'INPUT WARNING: panel %s -> %s: ' % (start, end)
+        lost = _lost_label_question(step, info[end][0])
+        if lost:
+            yield prompt + lost
         if info[start][-1] or info[end][-1]:
             continue
         if info[start][0]['repeated'] or info[end][0]['repeated']:
             continue
-        prompt = 'INPUT WARNING: panel %s -> %s: ' % (start, end)
         if step.get('summary'):
             question = _summary_question(info[start], info[end])
             if question:

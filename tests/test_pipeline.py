@@ -236,6 +236,22 @@ class Inputs(unittest.TestCase):
         self.assertIn('geometry at 2=3', questions(alkene, r'[CH3:1]/[CH:2]=[CH:3]\[CH3:4]')[0])
         self.assertFalse(questions('[CH2:1]=[CH2:2]', '[CH2:1]=[CH2:2]'))
 
+    def test_summary_fragmentation_and_lost_label(self):
+        def questions(products, **step):
+            panels = [dict(id='R', species=[dict(id='azo', smiles='[CH3:1][N:2]=[N:3][CH3:4]')]),
+                      dict(id='P', species=[dict(id=k, smiles=v) for k, v in products])]
+            s = load(panels, reaction_arrows=[{'from': 'R', 'to': 'P', **step}])
+            f = dr.check_rules.Figure(specutil.input_graph(specutil.prepare(s)), {}, {}, None)
+            return list(dr.check_rules.step_questions(f))
+        split = [('m1', '[CH3:1]'), ('m4', '[CH3:4]'), ('n2', '[N:2]#[N:3]')]
+        q = questions(split, summary=True)
+        self.assertEqual(len(q), 1)
+        self.assertIn('omit the arrows breaking 1-2, 3-4 and changing 2-3', q[0])
+        q = questions(split, summary=True, below='−N_{2}')
+        self.assertIn('says N2 leaves, but panel P still draws it (P.n2)', q[0])
+        self.assertEqual(len(questions(split[:2], summary=True, below='−N₂')), 0)
+        self.assertEqual(len(questions(split[:2], summary=True, above='C3-H')), 0)
+
     def test_summary_charge_and_missing_product(self):
         def check(oxygen, leaving=True, summary=True):
             reactants = [dict(id='m', smiles='[CH3:1][Cl:3]'), dict(id='n', smiles='[OH-:2]')]
