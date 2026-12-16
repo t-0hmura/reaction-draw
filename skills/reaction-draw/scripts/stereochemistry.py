@@ -393,6 +393,17 @@ def report(sources, spec=None):
     return lines
 
 
+def ambiguous_end(a, b, neighbors, xy):
+    """Both substituents at one end of a double bond must straddle its axis, even for a hidden H."""
+    others = [i for i in neighbors if i != b]
+    if len(others) != 2 or any(i not in xy for i in (a, b, *others)):
+        return False
+    x, y = xy[a]
+    dx, dy = xy[b][0] - x, xy[b][1] - y
+    left, right = (dx * (xy[i][1] - y) - dy * (xy[i][0] - x) for i in others)
+    return left * right >= 0
+
+
 def perceived(atoms, bonds, stubs=(), relaxed=False):
     """CIP labels inferred only from drawn atoms/bonds, x/y (y down) and wedge tips.
 
@@ -487,6 +498,16 @@ def compare(resolved, atoms, bonds, when):
                 edges = [dict(b, order=original[frozenset((b['a'], b['b']))]['order'])
                          if original.get(frozenset((b['a'], b['b'])), {}).get('style') == '1.5' else b for b in edges]
             got_a, got_b = perceived(group, edges, stubs, relaxed=is_ts)
+            if want_b:
+                xy = {k: (v['x'], v['y']) for k, v in group.items()}
+                adj = {k: [] for k in group}
+                for edge in edges:
+                    if not edge.get('coord'):
+                        adj[edge['a']].append(edge['b'])
+                        adj[edge['b']].append(edge['a'])
+                for a, b in want_b:
+                    if ambiguous_end(a, b, adj[a], xy) or ambiguous_end(b, a, adj[b], xy):
+                        out.append('%s: %s=%s: substituents at one end do not straddle the double bond' % (when, a, b))
             for ref in sorted(set(want_a) | set(got_a)):
                 if want_a.get(ref) != got_a.get(ref):
                     out.append('%s: %s CIP %s, SMILES specifies %s' % (

@@ -1097,6 +1097,8 @@ class Search(unittest.TestCase):
             self.assertEqual(dr._local_arrows(fig, result), ['A', 'B'])
             self.assertEqual(dr._crowded_arrows(result), {'A'})
             self.assertFalse(dr._local_arrows(fig, dict(checks={})))
+        close = dr.check_rules.Finding('near hashed bond', arrows=['A'], kind='bond', warning=True)
+        self.assertEqual(dr._local_arrows(fig, dict(checks={'arrows_clear': dict(warnings=[close])})), ['A', 'B'])
 
     def test_ratio_by_arrow(self):
         def hooks(key, r):

@@ -1474,7 +1474,7 @@ def _crowded_arrows(result):
             if name != 'overlap_arrow_arrow' or x.kind == 'touch':
                 near.update(x.arrows)
     for w in checks.get('arrows_clear', {}).get('warnings', []):
-        if w.kind in ('arrow', 'label'):
+        if w.kind in ('arrow', 'label', 'bond'):
             near.update(w.arrows)
     for x in checks.get('arrows_shape', {}).get('findings', []):
         if x.kind == 'loop':

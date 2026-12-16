@@ -8,6 +8,7 @@ import math
 import re
 
 import numpy as np
+from stereochemistry import ambiguous_end
 from svg_geometry import signed_box_gap as _box_gap, crosses as crossed, text_width, label_width, transform
 from rules import RULES
 
@@ -588,43 +589,6 @@ def _rd_mol(mol, with_stereo_smiles=None):
     return m
 
 
-def _cip_double_bonds(m):
-    from rdkit.Chem import rdCIPLabeler
-    try:
-        rdCIPLabeler.AssignCIPLabels(m)
-    except Exception:
-        return {}
-    out = {}
-    for b in m.GetBonds():
-        if b.HasProp('_CIPCode') and b.GetBondTypeAsDouble() == 2.0:
-            out[frozenset((b.GetBeginAtomIdx(), b.GetEndAtomIdx()))] = b.GetProp('_CIPCode')
-    return out
-
-
-def _stereo_wanted(mol):
-    if '/' not in mol.sp['smiles_written'] and '\\' not in mol.sp['smiles_written']:
-        return {}
-    m = _rd_mol(mol, mol.sp['smiles_written'])
-    return _cip_double_bonds(m)
-
-
-def _stereo_drawn(mol, pos):
-    Chem, _ = _rdkit()
-    m = Chem.Mol(_rd_mol(mol))
-    try:
-        Chem.SanitizeMol(m, Chem.SanitizeFlags.SANITIZE_ALL ^ Chem.SanitizeFlags.SANITIZE_PROPERTIES)
-    except Exception:
-        pass
-    conf = Chem.Conformer(mol.n)
-    conf.Set3D(False)
-    for i, (x, y) in pos.items():
-        conf.SetAtomPosition(i, (x, -y, 0.0))
-    m.AddConformer(conf, assignId=True)
-    Chem.DetectBondStereochemistry(m)
-    Chem.AssignStereochemistry(m, cleanIt=True, force=True)
-    return _cip_double_bonds(m)
-
-
 def ez_specified(mol):
     """[(a, na, b, nb, trans)] for each double bond whose E/Z the input SMILES specifies (atom indices of mol): na, a
     neighbor of a, and nb, one of b, stand on opposite sides of a=b when trans.  Read from the stereo atoms RDKit gives
@@ -650,14 +614,18 @@ def ez_wrong(mol, xy, maps=False):
     maps) does not draw as specified: a reference neighbor on the wrong side, or on the bond's line (a zero-length bond
     too)."""
     out = set()
-    for a, na, b, nb, trans in ez_specified(mol):
-        p = [xy.get(mol.map[k] if maps else k) for k in (a, na, b, nb)]
+    specified = ez_specified(mol)
+    if maps and specified:
+        xy = {mol.idx[m]: p for m, p in xy.items() if m in mol.idx}
+    for a, na, b, nb, trans in specified:
+        p = [xy.get(k) for k in (a, na, b, nb)]
         if any(q is None for q in p):
             continue
         (ax, ay), (nax, nay), (bx, by), (nbx, nby) = p
         s1 = (bx - ax) * (nay - ay) - (by - ay) * (nax - ax)
         s2 = (bx - ax) * (nby - ay) - (by - ay) * (nbx - ax)
-        if abs(s1) < EZ_LINE or abs(s2) < EZ_LINE or (s1 * s2 < 0) != trans:
+        if (abs(s1) < EZ_LINE or abs(s2) < EZ_LINE or (s1 * s2 < 0) != trans
+                or ambiguous_end(a, b, mol.adj[a], xy) or ambiguous_end(b, a, mol.adj[b], xy)):
             out.add(frozenset((a, b)))
     return out
 
@@ -730,7 +698,7 @@ def depict(sp, force_rdkit=False, chain=False):
     # A zigzag spans one component. Keep all fragments when the input holds
     # a salt together, also when retrying without a stand-in hydrogen bond.
     if '.' not in sp['smiles'] and (not mol.ring_bonds or poly_pendant_rings) and (not intra or chain):
-        want = _stereo_wanted(mol)
+        want = ez_specified(mol)
         signed = any(_text_sign(a) and mol.adj[i] for i, a in enumerate(mol.atoms))
         best = None
         for phase in (1, -1):
@@ -739,8 +707,7 @@ def depict(sp, force_rdkit=False, chain=False):
                 pos, path = zigzag(mol, phase, cis)
                 if not want:
                     break
-                got = _stereo_drawn(mol, pos)
-                wrong = [e for e, c in want.items() if got.get(e) not in (None, c)]
+                wrong = ez_wrong(mol, pos)
                 if not wrong:
                     break
                 for e in wrong:

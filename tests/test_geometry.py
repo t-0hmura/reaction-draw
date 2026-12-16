@@ -54,6 +54,33 @@ def drawn_ez(smiles, pair, hbond):
     return want[key], got.get(key)
 
 
+def test_inherited_alkene_with_mapped_hydrogens():
+    # After elimination, a hidden H and a methyl group can inherit the same side of the new double bond.
+    inherited = {1: (0, 0), 2: (.5, -.866), 3: (1.5, -.866), 6: (0, -1.732), 9: (.5, .866),
+                 11: (-1, 0), 10: (-1, 1), 13: (-1.866, .5)}
+    for slash in ('/', '\\'):
+        sm = '[H:6][C:2](=[O:3])/[C:1]([H:9])=[C:11]([H:13])' + slash + '[CH3:10]'
+        spec = specutil.prepare(load(one(sm)))
+        lay = layout.Layout(spec)
+        mol = lay.mol['P.m']
+        assert layout.ez_wrong(mol, inherited, True)
+        assert lay.kept_shape('P.m', inherited) is None
+        fitted = lay.keep_ez('P.m', inherited)
+        assert not layout.ez_wrong(mol, fitted, True)
+        resolved = specutil.resolve(spec)
+        panel = resolved['panels'][0]
+        for coords, valid in ((fitted, True), (inherited, False)):
+            atoms = {}
+            for atom in panel['atoms']:
+                x, y = coords[int(atom['ref'].split(':')[-1])]
+                atoms[atom['ref']] = dict(atom, x=x, y=y)
+            issues = stereochemistry.compare(resolved, atoms, panel['bonds'], 'test')
+            if valid:
+                assert not issues, issues
+            else:
+                assert any('straddle' in s for s in issues), issues
+
+
 def test_hbond_chains():
     cases = [('[H:1][O:2]/[CH:3]=[CH:4]/[O-:5]', (3, 4), ('m:1', 'm:5'), 'E')]
     cases += [chain(a, b, z) for a, b in CHAINS for z in (False, True)]
@@ -192,13 +219,14 @@ def test_arrow_lines():
 
 def main():
     n = test_hbond_chains()
+    test_inherited_alkene_with_mapped_hydrogens()
     test_fold_guard()
     test_repair_guard()
     test_same_point()
     test_free_plus()
     test_salt_and_radical()
     test_arrow_lines()
-    print('geometry: %d E/Z cases, fold and repair checks, one-point bonds, free plus, salt, radical sign, arrow ends' % n)
+    print('geometry: %d E/Z chains, inherited E and Z with explicit H, folds, repairs, one-point bonds, free plus, salt, radical sign, arrow ends' % n)
 
 
 if __name__ == '__main__':

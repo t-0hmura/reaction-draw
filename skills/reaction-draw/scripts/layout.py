@@ -23,7 +23,7 @@ from molecule_layout import (
     RULES, SHAPE_CHAIN_DEG, SHAPE_OVERLAP_DEG, SHAPE_RING_DEG, SHAPE_STRAIGHT_DEG, SIGN_ROOM,
     SNAP_CLEAR, SPECIES_GAP, SUBSCRIPT_DROP, TEXT_APART, TEXT_FOLD, TEXT_FOLD_SLACK, TEXT_LINE, TEXT_MISREAD,
     TEXT_NEAR_CLOSE, TEXT_NEAR_GAP, TITLE_GAP, TITLE_SEP, _box_gap, _grow, _label_metrics,
-    _octet, _rd_mol, _rdkit, _seg_dist, _stereo_drawn, _stereo_wanted, _text_sign, add, adiff, ang,
+    _octet, _rd_mol, _rdkit, _seg_dist, _text_sign, add, adiff, ang,
     crossed, depict, dist, ez_specified, ez_wrong, fold_path, fold_text, gaps,
     iupac_positions, iupac_stereobonds, label_width, lattice_turn, near_candidates, orientation,
     rigid_fit, shape_defects, sign_seat, six_rings, skeleton_maps, slot_dirs, small_rings, straighten,
@@ -1159,14 +1159,13 @@ class Layout(object):
         """A double bond whose E/Z the inherited places got wrong (one formed where a single bond stood): the smaller side
         of one of its ends turned over that bond, as kept_shape does.  Ring bonds and hand-placed atoms stay."""
         mol = self.mol[sid]
-        want = _stereo_wanted(mol)
+        want = ez_specified(mol)
         if not want or any(m not in pos for m in mol.idx):
             return pos
         at = {mol.idx[m]: p for m, p in pos.items() if m in mol.idx}
         hand = {mol.idx[m] for m in self.sp[sid]['xy'] if m in mol.idx}
         for _ in range(len(want)):
-            got = _stereo_drawn(mol, at)
-            wrong = [e for e, c in want.items() if got.get(e) not in (None, c) and e not in mol.ring_bonds]
+            wrong = sorted(ez_wrong(mol, at) - mol.ring_bonds, key=sorted)
             if not wrong:
                 break
             a, b = tuple(wrong[0])
@@ -1190,6 +1189,8 @@ class Layout(object):
                 at[k] = (2 * (px + t * ux) - x, 2 * (py + t * uy) - y)
             self.notes.append('%s: turned %s over the %d=%d bond for its E/Z' % (
                 sid, ', '.join(str(mol.map[k]) for k in sorted(atoms)), mol.map[end], mol.map[other]))
+        if not hand and not mol.ring_bonds and ez_wrong(mol, at):
+            return self.refit(sid, pos)
         return {mol.map[i]: p for i, p in at.items()}
 
     def keep_sides(self, sid, rmol, pos):
@@ -1238,13 +1239,12 @@ class Layout(object):
         pos = {mol.idx[m]: p for m, p in was.items() if m in mol.idx}
         if any(abs(dist(pos[i], pos[j]) - 1.0) > 0.45 for i, j in map(tuple, mol.order)):
             return None
-        want = _stereo_wanted(mol)
+        want = ez_specified(mol)
         if not want:
             return None
         turned = []
         for _ in range(len(want) + 1):
-            got = _stereo_drawn(mol, pos)
-            wrong = [e for e, c in want.items() if got.get(e) not in (None, c)]
+            wrong = sorted(ez_wrong(mol, pos), key=sorted)
             if not wrong:
                 if not turned:
                     return None
