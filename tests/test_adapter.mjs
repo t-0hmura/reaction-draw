@@ -7,7 +7,7 @@ const scripts = new URL('../skills/reaction-draw/scripts/', import.meta.url);
 const html = fs.readFileSync(new URL('octet/dist/octet-adapter.html', scripts), 'utf8');
 const source = html.match(/<script type="module">([\s\S]+)<\/script>/)[1];
 const exportsForTest = `
-export {L, Field, inkRows, piecesOf2 as piecesOf, nearerBox, beyond, arrowClearance, betterRoute, routeLimit, routeChecks, restorePlacement, terminalLigands, pairDots, pairInRange, frameBottom, gapFraction, unpairedTarget, frameInk, partnerGap, polysMeet, shortHeads, drawnShapes, stretchArrowBonds, arrowShapes, arrowPath, frameStyle, DEFAULT_STYLE};
+export {L, Field, inkRows, piecesOf2 as piecesOf, nearerBox, beyond, arrowClearance, betterRoute, routeLimit, routeChecks, restorePlacement, terminalLigands, pairDots, pairInRange, frameBottom, gapFraction, unpairedTarget, frameInk, partnerGap, polysMeet, shortHeads, tailMargin, drawnShapes, stretchArrowBonds, arrowShapes, arrowPath, frameStyle, DEFAULT_STYLE};
 export const setRules = (r) => { R = r; };
 `;
 globalThis.window = globalThis;
@@ -25,6 +25,11 @@ if (process.argv[2] === '--route-cases') {
                  polys, undefined, end, false);
   });
   console.log(JSON.stringify(results));
+  process.exit(0);
+}
+if (process.argv[2] === '--tail-cases') {
+  const {rules, probes} = JSON.parse(fs.readFileSync(0, 'utf8'));
+  console.log(JSON.stringify(probes.map(({p, own, others}) => A.tailMargin(p, own, others) < rules.TAIL_MARGIN_PT)));
   process.exit(0);
 }
 if (process.argv[2] === '--head-cases') {

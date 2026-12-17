@@ -1451,6 +1451,7 @@ HEAD_BOND_PT = RULES['HEAD_BOND_PT'] # pt: a head at an atom stays this clear of
 HEAD_BESIDE_DEG = RULES['HEAD_BESIDE_DEG'] # degrees: a head at an atom points within this of the middle of its symbol
 HOOK_DEV_MAX = RULES['HOOK_DEV_MAX'] # degrees: a bond's electrons onto its own atom reach it within this of the bond's direction
 BOND_END_OFF = RULES['BOND_END_OFF']  # an arrow's tail or head at a bond lies within this (fraction of the drawn line) of its middle
+TAIL_MARGIN_PT = RULES['TAIL_MARGIN_PT']  # pt: a tail at a bond is this much nearer its own bond's ink than any other bond's
 MEET_BONDS = RULES['MEET_BONDS'] # the tips of the two fishhooks of one forming bond end within this (bond lengths) of each other
 HEAD_AIM_DEG = RULES['HEAD_AIM_DEG'] # an arrow head that stops HEAD_AIM_REACH_PT or more from the symbol it ends at points
 HEAD_AIM_REACH_PT = RULES['HEAD_AIM_REACH_PT'] # within this of the symbol's middle (a nearer head may arrive from the side)
@@ -1485,11 +1486,29 @@ def _nearest_end(f, p, kind):
         return (best,)
     best, bd = None, None
     for b in f.bonds:
+        if f.atoms[b['a']].get('hidden_h') or f.atoms[b['b']].get('hidden_h'):
+            continue  # not drawn (adapter.ts readEnd reads the drawn bonds only)
         pa, pb = f.xy(b['a']), f.xy(b['b'])
         d = co.dist_pt_seg(p[0], p[1], pa[0], pa[1], pb[0], pb[1])
         if bd is None or d < bd:
             best, bd = tuple(sorted((b['a'], b['b']))), d
     return best
+
+
+def _tail_margin(f, pt, want):
+    """From a tail at bond want: the clearance to the ink of the nearest other drawn bond less the clearance to the ink of
+    its own bond, and that other bond; None when its own bond has no ink.  adapter.ts tailMargin measures the same."""
+    dot = co.Shape('mark', 'poly', [tuple(pt)], False, False, 0.0, '')
+    own_key, own, other, near = tuple(sorted(want)), None, 99.0, None
+    for s in f.scene()['bonds']:
+        if not (s.owner and s.owner[0] == 'bond') or any(f.atoms.get(r, {}).get('hidden_h') for r in s.owner[1]):
+            continue
+        key, g = tuple(sorted(s.owner[1])), shape_clear(dot, s)
+        if key == own_key:
+            own = g if own is None else min(own, g)
+        elif g < other:
+            other, near = g, key
+    return None if own is None else (other - own, near)
 
 
 def _bond_reading(f, pt):
@@ -1685,6 +1704,13 @@ def det_arrows_ends(f):
                 if at_pair:
                     continue  # the drawn electron source identifies its atom; arrows_lone_pair checks it independently
                 near = _nearest_end(f, pt, want_end['kind'])
+                # a tail at a bond lies clearly nearer its own bond's line than any other line: not between two lines
+                if side == 'start' and want_end['kind'] == 'bond' and tuple(sorted(near)) == tuple(sorted(want)) \
+                        and (tm := _tail_margin(f, pt, want)) and tm[0] < TAIL_MARGIN_PT:
+                    out.append(Finding('%s start: %.2f pt nearer the line of its bond %s than the line of bond %s (at least %.1f): it sits between the two'
+                                       % (c['id'], tm[0], '-'.join(want), '-'.join(tm[1]), TAIL_MARGIN_PT), arrows=[c['id']],
+                                       atoms=list(want) + list(tm[1]), value=tm[0], unit='pt', threshold=TAIL_MARGIN_PT,
+                                       kind='tail between bonds'))
                 if tuple(sorted(near)) != tuple(sorted(want)):
                     out.append('%s %s point is nearest to %s, not to %s' % (c['id'], side, '-'.join(near), '-'.join(want)))
                 elif want_end['kind'] == 'bond' and not _local_hook(c):

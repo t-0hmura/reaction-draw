@@ -397,6 +397,10 @@ def _label_directions(saved, refs, resolved):
                     yield atom['ref'], side
 
 
+# arrows_ends findings whose arrow is seated again first, with the wider candidates, before a label or bond moves
+ARROW_SEAT_KINDS = ('start off middle', 'end off middle', 'tail outside angle', 'tail between bonds')
+
+
 def _placement_jobs(fig, result):
     """Wider charge or arrow seating only for the affected marks. Keep the other seats."""
     if 'arrows_ends' in result['failed']:
@@ -404,8 +408,7 @@ def _placement_jobs(fig, result):
         # Local hooks can occupy either side of a bond. Give a route that
         # needs its middle (or the side facing its target bond) first choice
         # before trying to lengthen the bond.
-        priority = {aid for x in findings if x.kind in ('start off middle', 'end off middle', 'tail outside angle')
-                    for aid in x.arrows}
+        priority = {aid for x in findings if x.kind in ARROW_SEAT_KINDS for aid in x.arrows}
         if priority:
             resolved = copy.deepcopy(fig.resolved)
             retry = set()
@@ -2302,8 +2305,8 @@ GROW_DRAWS = 8
 
 
 def _growth_jobs(fig, result, grown):
-    """A bond too crowded for what belongs at it: an arrow end off the middle of its bond or leaving it from the side away
-    from its target bond, a short hook curling past its atom (arrows_ends), or a number nearer another atom than its own
+    """A bond too crowded for what belongs at it: an arrow end off the middle of its bond, leaving it from the side away
+    from its target bond or between its line and another, a short hook curling past its atom (arrows_ends), or a number nearer another atom than its own
     (number_place).  Open-chain bonds grow to
     GROW_RATIOS standard lengths, drawn side by side: for an arrow end, its bond together with the arrow's other bond
     when the two meet at one atom (that atom stays, the outer atoms move), then its bond alone, either side moving; for
@@ -2325,7 +2328,7 @@ def _growth_jobs(fig, result, grown):
             reached, other = x.atoms[:2]
             groups += [((other, reached, reached),), ((reached, other, other),)]
             continue
-        if x.kind not in ('start off middle', 'end off middle', 'tail outside angle') or not open_bond(*x.atoms[:2]):
+        if x.kind not in ARROW_SEAT_KINDS or not open_bond(*x.atoms[:2]):
             continue
         aid, end, (a, b) = x.arrows[0], 'end' if x.kind.startswith('end') else 'start', x.atoms[:2]
         other = (curved.get(aid) or {}).get('from' if end == 'end' else 'to') or {}

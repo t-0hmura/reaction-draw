@@ -9017,6 +9017,10 @@ var segsMeet = (a, b, c, d) => {
   return turn2(a, b, c) * turn2(a, b, d) <= 0 && turn2(c, d, a) * turn2(c, d, b) <= 0;
 };
 var polysMeet = (p, q) => p.some((v) => inPoly(v, q)) || q.some((v) => inPoly(v, p)) || p.some((a, i) => q.some((c, j) => segsMeet(a, p[(i + 1) % p.length], c, q[(j + 1) % q.length])));
+function tailMargin(p, own, others) {
+  const gap = (poly) => inPoly(p, poly) ? 0 : Math.min(...poly.map((q, k) => segDist(p, q, poly[(k + 1) % poly.length])));
+  return (others.length ? Math.min(...others.map(gap)) : Infinity) - (own.length ? Math.min(...own.map(gap)) : Infinity);
+}
 function partnerGap(partner, limit) {
   const bounds = (p) => {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -10649,10 +10653,11 @@ function routeArrows(mol, ctx, job, seats = []) {
   };
   const owners0 = polygonOwners(mol, d0, cls);
   const bondAxes = [];
-  const strokesOf = /* @__PURE__ */ new Map();
+  const strokesOf = /* @__PURE__ */ new Map(), bondInk = /* @__PURE__ */ new Map();
   d0.polygons.forEach((poly, k) => {
     const bi = owners0[k];
     if (cls[k] !== "bond" || bi < 0 || mol.bonds[bi].type === HBOND2) return;
+    bondInk.set(bi, [...bondInk.get(bi) ?? [], poly]);
     if (mol.bonds[bi].stereo === 6) strokesOf.set(bi, [...strokesOf.get(bi) ?? [], poly]);
     const ax = axisOf(poly);
     if (ax) bondAxes.push({ atoms: mol.bonds[bi].atoms, p: ax[0], q: ax[1], box: [Math.min(ax[0][0], ax[1][0]), Math.min(ax[0][1], ax[1][1]), Math.max(ax[0][0], ax[1][0]), Math.max(ax[0][1], ax[1][1])] });
@@ -11008,10 +11013,17 @@ function routeArrows(mol, ctx, job, seats = []) {
         const hookTail = side === req.src && req.snk.kind === "atom" && side.atoms.includes(req.snk.atoms[0]);
         const hookHead = side === req.snk && req.src.kind === "atom" && side.atoms.includes(req.src.atoms[0]);
         const band = (t) => !hookTail && !hookHead && Math.abs(t - tm) > (R.BOND_END_OFF - 5e-3) * span ? 1 : 0;
+        const others = side === req.src ? [...bondInk].filter(([b]) => b !== bi).flatMap(([, v]) => v) : [];
+        const tailLimit = R.TAIL_MARGIN_PT * ctx.pt + 0.01;
+        const cramped = (p) => {
+          if (side !== req.src) return 0;
+          const m = tailMargin(p, bondInk.get(bi) ?? [], others);
+          return m < tailLimit ? 600 + (tailLimit - m) * 30 : 0;
+        };
         if (atomBox(side.atoms[0]) && atomBox(side.atoms[1])) extras = [...extras, 0.02 * L, 0.04 * L];
         for (const dt of repair ? [0, -0.04, 0.04, -0.08, 0.08, -0.12, 0.12, -0.16, 0.16, -0.24, 0.24] : [0, -0.04, 0.04, -0.08, 0.08, -0.16, 0.16, -0.24, 0.24]) for (const sd of [1, -1]) for (const ex of repair ? [...extras, 0.08 * L, 0.1 * L] : extras) {
-          const t = +(tm + dt).toFixed(3), p = bondEnd(bi, t, sd, ex);
-          out.push({ p, tag: `b t=${t} side=${sd > 0 ? "+" : "-"} off=${(ex / L).toFixed(2)}L`, t, tm, ex, pen: aim(p, side) + misread(p, side), fail: band(t) });
+          const t = +(tm + dt).toFixed(3), p = bondEnd(bi, t, sd, ex), between = cramped(p);
+          out.push({ p, tag: `b t=${t} side=${sd > 0 ? "+" : "-"} off=${(ex / L).toFixed(2)}L`, t, tm, ex, pen: aim(p, side) + misread(p, side) + between, fail: band(t), between: between > 0 });
         }
         return out;
       };
@@ -11063,7 +11075,7 @@ function routeArrows(mol, ctx, job, seats = []) {
           const ratioMax = wraps ? R.WRAP_RATIO_MAX : R.ARC_RATIO_MAX;
           const apart = !!meetAt && dist(e.p, meetAt) > R.MEET_BONDS * L;
           const offCenter = !!(s.fail || e.fail);
-          const endCount = Number(misread2) + Number(apart) + Number(offCenter) + Number(badHook) + Number(tailAway);
+          const endCount = Number(misread2) + Number(apart) + Number(offCenter) + Number(badHook) + Number(tailAway) + Number(!!s.between);
           const pre = (endGap < 5.5 ? (5.5 - endGap) * 1e4 : 0) + around2 + amb + s.pen + e.pen + Math.max(0, wishChord - chord) * 2.5;
           const preEx = (s.ex + e.ex) * 1.2, preT = (Math.abs(s.t - s.tm) + Math.abs(e.t - e.tm)) * T_OFF;
           const known = (b) => pre + b * 18 + preEx + preT;
@@ -11299,6 +11311,7 @@ function routeArrows(mol, ctx, job, seats = []) {
             }
             if (atOther) broken.push("head away from its bond");
             if (tailOut) broken.push("tail outside the angle");
+            if (s.between) broken.push("tail between two bonds");
             if (badHook) broken.push("hook past its atom");
             if (isLoop) broken.push("a loop");
             const cost = crossCost + wrongW + hard + touchMate + crowdHeads + facing + shallow + around2 + amb + aimDir + atBond + loop + s.pen + e.pen + soft * 20 + len3 * 0.04 + Math.max(0, wishLen - len3) * 1.5 + Math.max(0, wishChord - chord) * 2.5 + Math.abs(bend) * 18 + (s.ex + e.ex) * 1.2 + (Math.abs(s.t - s.tm) + Math.abs(e.t - e.tm)) * T_OFF;

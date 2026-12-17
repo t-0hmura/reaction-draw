@@ -137,6 +137,48 @@ class ArrowChecks(unittest.TestCase):
         hit = cr.Finding('heads', arrows=['A', 'B'], kind='heads')
         self.assertEqual(dr._crowded_arrows(dict(checks=dict(overlap_arrow_arrow=dict(findings=[hit])))), {'A', 'B'})
 
+    def test_tail_between_bonds(self):
+        # The check and the page judge the same tails: a tail at a bond keeps TAIL_MARGIN_PT nearer its own bond's ink
+        # than any other drawn bond's ink; a bond to a hidden hydrogen is not drawn and does not count
+        import math
+        import check_rules as cr
+        from rules import RULES
+        from svg_geometry import Shape
+
+        limit, gap = RULES['TAIL_MARGIN_PT'], 10.0
+        line = lambda y: [(0, y - .5), (40, y - .5), (40, y + .5), (0, y + .5)]
+        atoms = {'P.m:%d' % k: dict(ref='P.m:%d' % k, hidden_h=k == 4) for k in range(5)}
+        observed, expected, probes = [], [], []
+        for angle in (0, 30):
+            turn = lambda q: (q[0] * math.cos(math.radians(angle)) - q[1] * math.sin(math.radians(angle)),
+                              q[0] * math.sin(math.radians(angle)) + q[1] * math.cos(math.radians(angle)))
+            own, other, hidden = [turn(q) for q in line(0)], [turn(q) for q in line(gap)], [turn(q) for q in line(5)]
+            for offset in (-0.02, 0.02):
+                pt = turn((20, (gap - limit - offset) / 2))
+                shapes = []
+                for poly, refs in ((own, ('P.m:0', 'P.m:1')), (other, ('P.m:2', 'P.m:3')), (hidden, ('P.m:2', 'P.m:4'))):
+                    s = Shape('bond', 'poly', poly, True, True, 0., '')
+                    s.owner = ('bond', refs)
+                    shapes.append(s)
+                f = SimpleNamespace(scene=lambda shapes=shapes: dict(bonds=shapes), atoms=atoms)
+                margin, near = cr._tail_margin(f, pt, ['P.m:0', 'P.m:1'])
+                observed.append(margin < limit)
+                expected.append(offset < 0)
+                self.assertEqual(near, ('P.m:2', 'P.m:3'))
+                probes.append(dict(p=pt, own=[own], others=[other]))
+        self.assertEqual(observed, expected)
+        raw = subprocess.check_output(['node', str(Path(__file__).with_name('test_adapter.mjs')), '--tail-cases'],
+                                      input=json.dumps(dict(rules=RULES, probes=probes)), text=True)
+        self.assertEqual(json.loads(raw), observed)
+        # the bond an end reads as is a drawn one: a hidden hydrogen's bond nearer to it is passed over
+        f = SimpleNamespace(atoms=atoms, bonds=[dict(a='P.m:0', b='P.m:1'), dict(a='P.m:0', b='P.m:4')],
+                            xy=lambda r: dict(zip(atoms, [(0, 0), (40, 0), (0, 40), (40, 40), (20, 3)]))[r])
+        self.assertEqual(cr._nearest_end(f, (20, 2), 'bond'), ('P.m:0', 'P.m:1'))
+        # a tail between two lines asks for the same wider seating of its arrow as a tail off its bond's middle
+        hit = cr.Finding('tail', arrows=['A'], kind='tail between bonds')
+        self.assertIn('tail between bonds', dr.ARROW_SEAT_KINDS)
+        self.assertTrue(hit.kind in dr.ARROW_SEAT_KINDS)
+
     def test_manual_hbond_targets(self):
         import fix_hbonds as fix
         from rules import Finding

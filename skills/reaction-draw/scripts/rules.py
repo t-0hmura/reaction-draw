@@ -50,6 +50,8 @@ RULES = {
                                      # its own bond's atoms points at that atom, not at the other bond
     'BOND_END_OFF': 0.25,            # an arrow's tail or head at a bond lies within this (fraction of the drawn line)
                                      # of its middle
+    'TAIL_MARGIN_PT': 1.5,           # a tail at a bond lies at least this much nearer the ink of its own bond than the ink
+                                     # of any other drawn bond: it is not left between two lines
     'MEET_BONDS': 0.15,              # the tips of the two fishhooks of one forming bond end within this of each other
     'SHORT_ARC_BONDS': 1.0,          # a curved arrow whose ends lie less than this many bond lengths apart is a short arc;
     'HEADS_APART_BONDS': 0.25,       # the heads of two short arcs (other than the two fishhooks of one forming bond, or two

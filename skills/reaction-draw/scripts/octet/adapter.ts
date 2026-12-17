@@ -121,6 +121,12 @@ const segsMeet = (a: Pt, b: Pt, c: Pt, d: Pt) => {
 // two polygons overlap or touch
 const polysMeet = (p: Pt[], q: Pt[]) => p.some((v) => inPoly(v, q)) || q.some((v) => inPoly(v, p))
   || p.some((a, i) => q.some((c, j) => segsMeet(a, p[(i + 1) % p.length], c, q[(j + 1) % q.length])));
+// How much nearer a point lies to the ink of its own bond (polygons, px) than to the ink of any other bond: a tail at a
+// bond keeps R.TAIL_MARGIN_PT of it, so that it is not left between two lines (check_rules.py _tail_margin)
+function tailMargin(p: Pt, own: Pt[][], others: Pt[][]): number {
+  const gap = (poly: Pt[]) => (inPoly(p, poly) ? 0 : Math.min(...poly.map((q, k) => segDist(p, q, poly[(k + 1) % poly.length]))));
+  return (others.length ? Math.min(...others.map(gap)) : Infinity) - (own.length ? Math.min(...own.map(gap)) : Infinity);
+}
 // For paired fishhooks the distance field ignores the area around the shared end.
 // Compare both outlines up to the clearance checked on the SVG, including edges between sampled vertices.
 function partnerGap(partner: Pt[][], limit: number) {
@@ -1867,10 +1873,11 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
   // first two are contacts (overlap_arrow_bond): a route that touches ink already breaks that rule
   const owners0 = polygonOwners(mol, d0, cls);
   const bondAxes: {atoms: number[]; p: Pt; q: Pt; box: Box}[] = [];
-  const strokesOf = new Map<number, Pt[][]>();
+  const strokesOf = new Map<number, Pt[][]>(), bondInk = new Map<number, Pt[][]>();
   d0.polygons.forEach((poly: Pt[], k: number) => {
     const bi = owners0[k];
     if (cls[k] !== 'bond' || bi < 0 || mol.bonds[bi].type === HBOND) return;
+    bondInk.set(bi, [...(bondInk.get(bi) ?? []), poly]);
     if (mol.bonds[bi].stereo === 6) strokesOf.set(bi, [...(strokesOf.get(bi) ?? []), poly]);
     const ax = axisOf(poly);
     if (ax) bondAxes.push({atoms: mol.bonds[bi].atoms, p: ax[0], q: ax[1], box: [Math.min(ax[0][0], ax[1][0]), Math.min(ax[0][1], ax[1][1]), Math.max(ax[0][0], ax[1][0]), Math.max(ax[0][1], ax[1][1])]});
@@ -2175,7 +2182,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
       }
       fusedDx = t; fusedDr = r;
     };
-    type Cand = {p: Pt; tag: string; t: number; tm: number; ex: number; atom?: number; pen: number; fail?: number};
+    type Cand = {p: Pt; tag: string; t: number; tm: number; ex: number; atom?: number; pen: number; fail?: number; between?: boolean};
     const toward = unpairedTarget(req, pairFirst || !!mate);
     const ends = (side: End, gapAtom: number, extras: number[]): Cand[] => {
       const out: Cand[] = [];
@@ -2235,13 +2242,17 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
       const hookTail = side === req.src && req.snk.kind === 'atom' && side.atoms.includes(req.snk.atoms[0]);
       const hookHead = side === req.snk && req.src.kind === 'atom' && side.atoms.includes(req.src.atoms[0]);
       const band = (t: number) => (!hookTail && !hookHead && Math.abs(t - tm) > (R.BOND_END_OFF - 0.005) * span ? 1 : 0);
+      // a tail keeps R.TAIL_MARGIN_PT nearer its own bond's ink than any other bond's ink (arrows_ends): it costs as aim does
+      const others = side === req.src ? [...bondInk].filter(([b]) => b !== bi).flatMap(([, v]) => v) : [];
+      const tailLimit = R.TAIL_MARGIN_PT * ctx.pt + 0.01;
+      const cramped = (p: Pt) => { if (side !== req.src) return 0; const m = tailMargin(p, bondInk.get(bi) ?? [], others); return m < tailLimit ? 600 + (tailLimit - m) * 30 : 0; };
       // A standard-length bond between two labels has a short visible middle.
       // Keep a positive ink gap while allowing its arrow to read as that bond.
       if (atomBox(side.atoms[0]) && atomBox(side.atoms[1])) extras = [...extras, 0.02 * L, 0.04 * L];
       // the tail or head sits at the middle of the bond's visible line; off it only where the middle is blocked (T_OFF)
       for (const dt of (repair ? [0, -0.04, 0.04, -0.08, 0.08, -0.12, 0.12, -0.16, 0.16, -0.24, 0.24] : [0, -0.04, 0.04, -0.08, 0.08, -0.16, 0.16, -0.24, 0.24])) for (const sd of [1, -1]) for (const ex of (repair ? [...extras, 0.08 * L, 0.1 * L] : extras)) {
-        const t = +(tm + dt).toFixed(3), p = bondEnd(bi, t, sd, ex);
-        out.push({p, tag: `b t=${t} side=${sd > 0 ? '+' : '-'} off=${(ex / L).toFixed(2)}L`, t, tm, ex, pen: aim(p, side) + misread(p, side), fail: band(t)});
+        const t = +(tm + dt).toFixed(3), p = bondEnd(bi, t, sd, ex), between = cramped(p);
+        out.push({p, tag: `b t=${t} side=${sd > 0 ? '+' : '-'} off=${(ex / L).toFixed(2)}L`, t, tm, ex, pen: aim(p, side) + misread(p, side) + between, fail: band(t), between: between > 0});
       }
       return out;
     };
@@ -2310,7 +2321,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
       const ratioMax = wraps ? R.WRAP_RATIO_MAX : R.ARC_RATIO_MAX;
       const apart = !!meetAt && dist(e.p, meetAt) > R.MEET_BONDS * L;
       const offCenter = !!(s.fail || e.fail);
-      const endCount = Number(misread) + Number(apart) + Number(offCenter) + Number(badHook) + Number(tailAway);
+      const endCount = Number(misread) + Number(apart) + Number(offCenter) + Number(badHook) + Number(tailAway) + Number(!!s.between);
       const pre = (endGap < 5.5 ? (5.5 - endGap) * 1e4 : 0) + around + amb + s.pen + e.pen + Math.max(0, wishChord - chord) * 2.5;
       const preEx = (s.ex + e.ex) * 1.2, preT = (Math.abs(s.t - s.tm) + Math.abs(e.t - e.tm)) * T_OFF;
       const known = (b: number) => pre + b * 18 + preEx + preT;
@@ -2558,6 +2569,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
         }
         if (atOther) broken.push('head away from its bond');                                               // arrows_ends
         if (tailOut) broken.push('tail outside the angle');                                               // arrows_ends
+        if (s.between) broken.push('tail between two bonds');                                             // arrows_ends
         if (badHook) broken.push('hook past its atom');
         if (isLoop) broken.push('a loop');
         const cost = crossCost + wrongW + hard + touchMate + crowdHeads + facing + shallow + around + amb + aimDir + atBond + loop + s.pen + e.pen + soft * 20 + len * 0.04 + Math.max(0, wishLen - len) * 1.5 + Math.max(0, wishChord - chord) * 2.5 + Math.abs(bend) * 18 + (s.ex + e.ex) * 1.2 + (Math.abs(s.t - s.tm) + Math.abs(e.t - e.tm)) * T_OFF;
