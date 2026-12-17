@@ -11022,8 +11022,8 @@ function routeArrows(mol, ctx, job, seats = []) {
         };
         if (atomBox(side.atoms[0]) && atomBox(side.atoms[1])) extras = [...extras, 0.02 * L, 0.04 * L];
         for (const dt of repair ? [0, -0.04, 0.04, -0.08, 0.08, -0.12, 0.12, -0.16, 0.16, -0.24, 0.24] : [0, -0.04, 0.04, -0.08, 0.08, -0.16, 0.16, -0.24, 0.24]) for (const sd of [1, -1]) for (const ex of repair ? [...extras, 0.08 * L, 0.1 * L] : extras) {
-          const t = +(tm + dt).toFixed(3), p = bondEnd(bi, t, sd, ex), between = cramped(p);
-          out.push({ p, tag: `b t=${t} side=${sd > 0 ? "+" : "-"} off=${(ex / L).toFixed(2)}L`, t, tm, ex, pen: aim(p, side) + misread(p, side) + between, fail: band(t), between: between > 0 });
+          const t = +(tm + dt).toFixed(3), p = bondEnd(bi, t, sd, ex);
+          out.push({ p, tag: `b t=${t} side=${sd > 0 ? "+" : "-"} off=${(ex / L).toFixed(2)}L`, t, tm, ex, pen: aim(p, side) + misread(p, side) + cramped(p), fail: band(t) });
         }
         return out;
       };
@@ -11075,7 +11075,7 @@ function routeArrows(mol, ctx, job, seats = []) {
           const ratioMax = wraps ? R.WRAP_RATIO_MAX : R.ARC_RATIO_MAX;
           const apart = !!meetAt && dist(e.p, meetAt) > R.MEET_BONDS * L;
           const offCenter = !!(s.fail || e.fail);
-          const endCount = Number(misread2) + Number(apart) + Number(offCenter) + Number(badHook) + Number(tailAway) + Number(!!s.between);
+          const endCount = Number(misread2) + Number(apart) + Number(offCenter) + Number(badHook) + Number(tailAway);
           const pre = (endGap < 5.5 ? (5.5 - endGap) * 1e4 : 0) + around2 + amb + s.pen + e.pen + Math.max(0, wishChord - chord) * 2.5;
           const preEx = (s.ex + e.ex) * 1.2, preT = (Math.abs(s.t - s.tm) + Math.abs(e.t - e.tm)) * T_OFF;
           const known = (b) => pre + b * 18 + preEx + preT;
@@ -11311,7 +11311,6 @@ function routeArrows(mol, ctx, job, seats = []) {
             }
             if (atOther) broken.push("head away from its bond");
             if (tailOut) broken.push("tail outside the angle");
-            if (s.between) broken.push("tail between two bonds");
             if (badHook) broken.push("hook past its atom");
             if (isLoop) broken.push("a loop");
             const cost = crossCost + wrongW + hard + touchMate + crowdHeads + facing + shallow + around2 + amb + aimDir + atBond + loop + s.pen + e.pen + soft * 20 + len3 * 0.04 + Math.max(0, wishLen - len3) * 1.5 + Math.max(0, wishChord - chord) * 2.5 + Math.abs(bend) * 18 + (s.ex + e.ex) * 1.2 + (Math.abs(s.t - s.tm) + Math.abs(e.t - e.tm)) * T_OFF;
