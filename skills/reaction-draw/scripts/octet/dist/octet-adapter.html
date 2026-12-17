@@ -11034,6 +11034,7 @@ function routeArrows(mol, ctx, job, seats = []) {
         if (atomBox(side.atoms[0]) && atomBox(side.atoms[1])) extras = [...extras, 0.02 * L, 0.04 * L];
         for (const dt of repair ? [0, -0.04, 0.04, -0.08, 0.08, -0.12, 0.12, -0.16, 0.16, -0.24, 0.24] : [0, -0.04, 0.04, -0.08, 0.08, -0.16, 0.16, -0.24, 0.24]) for (const sd of [1, -1]) for (const ex of repair ? [...extras, 0.08 * L, 0.1 * L] : extras) {
           const t = +(tm + dt).toFixed(3), p = bondEnd(bi, t, sd, ex);
+          if (t <= R.BOND_MIDDLE[0] || t >= R.BOND_MIDDLE[1]) continue;
           out.push({ p, tag: `b t=${t} side=${sd > 0 ? "+" : "-"} off=${(ex / L).toFixed(2)}L`, t, tm, ex, pen: aim(p, side) + misread(p, side) + cramped(p), fail: band(t) });
         }
         return out;

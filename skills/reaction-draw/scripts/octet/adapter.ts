@@ -2263,6 +2263,9 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
       // the tail or head sits at the middle of the bond's visible line; off it only where the middle is blocked (T_OFF)
       for (const dt of (repair ? [0, -0.04, 0.04, -0.08, 0.08, -0.12, 0.12, -0.16, 0.16, -0.24, 0.24] : [0, -0.04, 0.04, -0.08, 0.08, -0.16, 0.16, -0.24, 0.24])) for (const sd of [1, -1]) for (const ex of (repair ? [...extras, 0.08 * L, 0.1 * L] : extras)) {
         const t = +(tm + dt).toFixed(3), p = bondEnd(bi, t, sd, ex);
+        // an end on a limit of the middle that reads as the bond (R.BOND_MIDDLE) reads as the bond here only by the last
+        // digit and as the atom once the drawn path is rounded (layout_cmts_2 on Windows, t = 0.2): none is made there
+        if (t <= R.BOND_MIDDLE[0] || t >= R.BOND_MIDDLE[1]) continue;
         out.push({p, tag: `b t=${t} side=${sd > 0 ? '+' : '-'} off=${(ex / L).toFixed(2)}L`, t, tm, ex, pen: aim(p, side) + misread(p, side) + cramped(p), fail: band(t)});
       }
       return out;
