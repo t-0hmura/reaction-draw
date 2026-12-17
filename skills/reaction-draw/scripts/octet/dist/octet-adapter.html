@@ -9505,6 +9505,7 @@ function ownSymbol(mol, pcs, px, i) {
   return own.length ? own.reduce((a, b) => boxDist(px[i], a.box) <= boxDist(px[i], b.box) ? a : b).box : union3(pcs[i].filter((p) => !p.sign).map((p) => p.box));
 }
 var BOND_END_EDGE = 0.03;
+var MISREAD_BOND = 2e3;
 function readEnd(mol, px, symbolBox, p, drawing, cls) {
   let atom = -1, dA = 1e9, center = -1, dC = 1e9, bond = -1, dB = 1e9, along = 0;
   px.forEach((q, j) => {
@@ -10777,7 +10778,8 @@ function routeArrows(mol, ctx, job, seats = []) {
       const j = end.atoms[0];
       return (r.kind !== "atom" || r.atom !== j ? 600 : 0) + (r.center !== j ? 600 : 0) + (r.middle && r.dB < r.dA + 4 ? (r.dA + 4 - r.dB) * 30 : 0);
     }
-    return r.kind !== "bond" || r.bond !== bondIndex(end.atoms[0], end.atoms[1]) || r.along < R.BOND_MIDDLE[0] + BOND_END_EDGE || r.along > R.BOND_MIDDLE[1] - BOND_END_EDGE ? 600 : 0;
+    if (r.kind !== "bond" || r.bond !== bondIndex(end.atoms[0], end.atoms[1]) || r.along <= R.BOND_MIDDLE[0] || r.along >= R.BOND_MIDDLE[1]) return MISREAD_BOND;
+    return r.along < R.BOND_MIDDLE[0] + BOND_END_EDGE || r.along > R.BOND_MIDDLE[1] - BOND_END_EDGE ? 600 : 0;
   };
   const native = (p) => [p[0] / L, -p[1] / L];
   const radial = (n) => Array.from({ length: n }, (_, k) => 2 * Math.PI * k / n);

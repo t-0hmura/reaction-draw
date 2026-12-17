@@ -1,7 +1,7 @@
 {
  "page": "octet-adapter.html",
- "page_bytes": 670294,
- "page_sha256": "c15c01e1844171c2f1eb35d09c502f139f3ef117bcfd4a964d7dcf44957d8d0f",
+ "page_bytes": 670407,
+ "page_sha256": "839c4e5264841046d375d5d4210371a3d302411b7b34d2faacce278fa8138e70",
  "octet_draw": {
   "repository": "https://github.com/SamChemMan/Octet-Draw",
   "commit": "934719abf213e0a8c9725256338bcbc0f305cab6",
@@ -9,7 +9,7 @@
   "pinned": "934719abf213e0a8c9725256338bcbc0f305cab6"
  },
  "esbuild": "0.28.2",
- "adapter_sha256": "ecf93a8329d2985affb25750d54a99b3a32fb6d506a47dcb7cc0803ccfb23483",
+ "adapter_sha256": "50747b7f0ef82eca56854fc04251b6b345a67d1a41ccb662df69723a0cee75a3",
  "stand_ins": [
   "indigo-ketcher",
   "@tauri-apps/api/core"
@@ -17,7 +17,7 @@
  "inputs": [
   {
    "file": "adapter.ts",
-   "bytes_in_page": 189594
+   "bytes_in_page": 189707
   },
   {
    "file": "Octet-Draw/package.json",
