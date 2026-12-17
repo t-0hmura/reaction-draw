@@ -1081,16 +1081,21 @@ def _paired_arcs(a, b):
     return a.get('electrons', 2) == 1 and b.get('electrons', 2) == 1 and set(a['to']['refs']) == set(b['to']['refs'])
 
 
-def _short_heads(f):
-    """Head outline of every short arc (rules.py SHORT_ARC_BONDS), by arrow id."""
+def _chained(a, b):
+    """One curved arrow ends where the other starts: the target of one holds an atom of the other's source."""
+    return bool(set(a['to']['refs']) & set(b['from']['refs']) or set(b['to']['refs']) & set(a['from']['refs']))
+
+
+def _arc_heads(f):
+    """Head outline and chord (pt) of every curved arrow, by arrow id."""
     shapes = dict(f.scene()['arrows'])
     out = {}
     for r in f.report['curved']:
-        if r['id'] not in shapes or math.dist(r['start'], r['end']) >= SHORT_ARC_BONDS * f.bond_pt:
+        if r['id'] not in shapes or r['start'] is None or r['end'] is None:
             continue
         head = [s for s in shapes[r['id']] if s.closed and len(s.pts) >= 3 and any(math.dist(q, r['end']) < 0.1 for q in s.pts)]
         if head:
-            out[r['id']] = head
+            out[r['id']] = (head, math.dist(r['start'], r['end']))
     return out
 
 
@@ -1108,18 +1113,21 @@ def det_overlap_arrow_arrow(f):
                 touching.add(frozenset((arrows[i][0], arrows[j][0])))
                 out.append(Finding('arrows %s and %s touch (%.2f pt)' % (arrows[i][0], arrows[j][0], c),
                                    arrows=[arrows[i][0], arrows[j][0]], value=c, kind='touch'))
-    # two short arcs side by side read as one tangle when their heads come close; a forming bond's fishhooks and arrows
-    # that share a source are drawn together on purpose
-    heads, arcs = _short_heads(f), {c['id']: c for c in f.curved}
-    limit = HEADS_APART_BONDS * f.bond_pt
-    ids = sorted(heads)
+    # two arrows read as one tangle when their heads come close: two short arcs, or two arcs of any length neither of which
+    # starts where the other ends (an arrow that starts at the atom another reaches begins beside that head on purpose); a
+    # forming bond's fishhooks and arrows that share a source are drawn together on purpose
+    heads, arcs = _arc_heads(f), {c['id']: c for c in f.curved}
+    limit, short = HEADS_APART_BONDS * f.bond_pt, SHORT_ARC_BONDS * f.bond_pt
+    ids = sorted(i for i in heads if i in arcs)
     for i, a in enumerate(ids):
         for b in ids[i + 1:]:
             if frozenset((a, b)) in touching or _paired_arcs(arcs[a], arcs[b]):
                 continue
-            c = min(shape_clear(p, q) for p in heads[a] for q in heads[b])
+            if not (heads[a][1] < short and heads[b][1] < short) and _chained(arcs[a], arcs[b]):
+                continue
+            c = min(shape_clear(p, q) for p in heads[a][0] for q in heads[b][0])
             if c < limit:
-                out.append(Finding('heads of the short arrows %s and %s are %.2f pt apart (%.2f pt needed)' % (a, b, c, limit),
+                out.append(Finding('heads of the arrows %s and %s are %.2f pt apart (%.2f pt needed)' % (a, b, c, limit),
                                    arrows=[a, b], value=c, kind='heads', threshold=limit))
     return out
 

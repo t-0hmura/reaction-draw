@@ -98,7 +98,8 @@ class ArrowChecks(unittest.TestCase):
         self.assertEqual(json.loads(raw), observed)
 
     def test_short_arc_heads_apart(self):
-        # The check and the page judge the same heads: two short arcs keep their heads apart unless they are a pair
+        # The check and the page judge the same heads: two short arcs, or two arcs of any length neither of which starts
+        # where the other ends, keep their heads apart unless they are a pair
         import check_rules as cr
         from rules import RULES
         from svg_geometry import Shape
@@ -109,7 +110,8 @@ class ArrowChecks(unittest.TestCase):
         cases = [('apart', end('atom', 0), end('atom', 1), end('atom', 2), end('atom', 3), 2, 40, True),
                  ('same source', end('atom', 0), end('atom', 1), end('atom', 0), end('atom', 3), 2, 40, False),
                  ('one forming bond', end('atom', 0), end('gap', 4, 5), end('atom', 2), end('gap', 5, 4), 1, 40, False),
-                 ('long arc', end('atom', 0), end('atom', 1), end('atom', 2), end('atom', 3), 2, 70, False)]
+                 ('long arc', end('atom', 0), end('atom', 1), end('atom', 2), end('atom', 3), 2, 70, True),
+                 ('long arc from the other target', end('atom', 0), end('atom', 1), end('atom', 1), end('atom', 3), 2, 70, False)]
         probes, observed, expected = [], [], []
         for name, a_from, a_to, b_from, b_to, electrons, b_chord, counts in cases:
             for offset in (-0.02, 0.02):

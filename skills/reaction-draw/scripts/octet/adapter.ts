@@ -1800,17 +1800,25 @@ function routeLimit(count: number, best: RouteScore | null, seats: boolean) {
   return count > best.broken.length ? -Infinity : best.cost + (seats ? 100 : 0);
 }
 
-// Two short arcs side by side read as one tangle when their heads come close (check_rules.py det_overlap_arrow_arrow):
-// the heads of the short arcs drawn so far that an arrow's head keeps clear of, other than those of its pair (the other
-// fishhook of its forming bond, or an arrow from its source)
+// Two arrows read as one tangle when their heads come close (check_rules.py det_overlap_arrow_arrow): the heads of the
+// arrows drawn so far that an arrow's head keeps clear of, other than those of its pair (the other fishhook of its forming
+// bond, or an arrow from its source): `short`, those of short arcs (kept clear when this arrow is short too), and `any`,
+// those of arcs of any length neither of which starts where the other ends (kept clear always)
 type Drawn = {req: CurvedReq; arrow: any; polys: number[][][]; info: any};
-function shortHeads(req: CurvedReq, done: Drawn[]): Pt[][] {
+function crowdingHeads(req: CurvedReq, done: Drawn[]): {short: Pt[][]; any: Pt[][]} {
   const same = (x: number[], y: number[]) => x.length === y.length && x.every((i) => y.includes(i));
-  return done.filter((q) => q.info.chord_bonds < R.SHORT_ARC_BONDS
-      && !(q.req.src.kind === req.src.kind && same(q.req.src.atoms, req.src.atoms))
-      && !(q.req.electrons === 1 && req.electrons === 1 && same(q.req.snk.atoms, req.snk.atoms)))
-    .map((q) => { const tip: Pt = [q.arrow.to[0] * L, -q.arrow.to[1] * L]; return q.polys.find((p) => p.length >= 3 && p.some((v) => dist(v as Pt, tip) < 0.1)); })
-    .filter((p): p is number[][] => !!p) as Pt[][];
+  const meets = (x: number[], y: number[]) => x.some((i) => y.includes(i));
+  const head = (q: Drawn) => { const tip: Pt = [q.arrow.to[0] * L, -q.arrow.to[1] * L]; return q.polys.find((p) => p.length >= 3 && p.some((v) => dist(v as Pt, tip) < 0.1)) as Pt[] | undefined; };
+  const short: Pt[][] = [], any: Pt[][] = [];
+  for (const q of done) {
+    if ((q.req.src.kind === req.src.kind && same(q.req.src.atoms, req.src.atoms))
+        || (q.req.electrons === 1 && req.electrons === 1 && same(q.req.snk.atoms, req.snk.atoms))) continue;
+    const h = head(q);
+    if (!h) continue;
+    if (q.info.chord_bonds < R.SHORT_ARC_BONDS) short.push(h);
+    if (!meets(q.req.snk.atoms, req.src.atoms) && !meets(req.snk.atoms, q.req.src.atoms)) any.push(h);
+  }
+  return {short, any};
 }
 
 // seats: where the atom numbers would go without arrows; a route through a seat costs more, so an arrow leaves the
@@ -2154,8 +2162,9 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
     const mateClear = R.ARROW_CLEAR_BOND * L + 0.01;  // allow for rounding in the exported SVG
     const gapToMate = mate ? partnerGap(mate.polys as Pt[][], mateClear) : null;
     const headLimit = R.HEADS_APART_BONDS * L + 0.01;  // allow for rounding in the exported SVG
-    const heads = shortHeads(req, done);
-    const gapToHeads = heads.length ? partnerGap(heads, headLimit) : null;
+    const heads = crowdingHeads(req, done);
+    const gapToShort = heads.short.length ? partnerGap(heads.short, headLimit) : null;
+    const gapToAny = heads.any.length ? partnerGap(heads.any, headLimit) : null;
     const omit = (x: number, y: number) => meetAt && Math.hypot(x - meetAt[0], y - meetAt[1]) < MEET_FREE * L ? partner : undefined;
     const at = (p: Pt) => clearance(bases[0], p[0], p[1], omit(p[0], p[1]));
     const inkAtXY = (x: number, y: number) => clearance(bases[1], x, y, omit(x, y));
@@ -2486,7 +2495,8 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
         const nP = path.length, uIn = norm([path[nP - 1][0] - path[Math.max(0, nP - 3)][0], path[nP - 1][1] - path[Math.max(0, nP - 3)][1]]);
         const facing = mateDir ? Math.max(0, uIn[0] * mateDir[0] + uIn[1] * mateDir[1] + 0.5) * 400 : 0;
         const touchMate = (mateClear - mateGap) * 1e4;
-        const headsGap = gapToHeads && headPoly && chord < R.SHORT_ARC_BONDS * L ? gapToHeads([headPoly as Pt[]]) : headLimit;
+        const headsGap = !headPoly ? headLimit : Math.min(gapToAny ? gapToAny([headPoly as Pt[]]) : headLimit,
+          gapToShort && chord < R.SHORT_ARC_BONDS * L ? gapToShort([headPoly as Pt[]]) : headLimit);
         const crowdHeads = (headLimit - headsGap) * 1e4;
         // the end points must keep a visible gap (>= 5 px) to the nearest ink, and so must the rest
         const hard = (worst < 5.5 ? (5.5 - worst) * 1e4 : 0) + (headWorst < 5.5 ? (5.5 - headWorst) * 1e4 : 0);
@@ -2525,7 +2535,7 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
         const broken: string[] = [];
         if (Math.min(worstExact, headExact) < 1) broken.push('touches ink');                              // overlap_arrow_*
         if (gapToMate && mateGap === 0) broken.push('touches its partner');
-        if (headsGap < headLimit) broken.push('head beside the head of another short arrow');  // overlap_arrow_arrow
+        if (headsGap < headLimit) broken.push('head beside the head of another arrow');        // overlap_arrow_arrow
         if (misread)
           broken.push('end reads as another atom or bond');                                                 // arrows_ends
         if (apart) broken.push('fishhook heads apart');            // electron_flow

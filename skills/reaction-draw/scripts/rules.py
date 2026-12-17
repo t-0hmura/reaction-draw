@@ -54,8 +54,9 @@ RULES = {
                                      # of any other drawn bond: it is not left between two lines
     'MEET_BONDS': 0.15,              # the tips of the two fishhooks of one forming bond end within this of each other
     'SHORT_ARC_BONDS': 1.0,          # a curved arrow whose ends lie less than this many bond lengths apart is a short arc;
-    'HEADS_APART_BONDS': 0.25,       # the heads of two short arcs (other than the two fishhooks of one forming bond, or two
-                                     # arrows from one source) stay this many bond lengths apart, outline to outline
+    'HEADS_APART_BONDS': 0.25,       # the heads of two short arcs, or of two arcs neither of which starts where the other
+                                     # ends (other than the two fishhooks of one forming bond, or two arrows from one
+                                     # source), stay this many bond lengths apart, outline to outline
     'BOND_MIDDLE': [0.2, 0.8],       # an end beside this part of a bond (fractions along it) reads as the bond's
     'GAP_BAND': [0.25, 0.75],        # a head into a forming bond's gap ends this far along it ...
     'GAP_BAND_OFF': 0.2,             # ... within this many bond lengths of its line
