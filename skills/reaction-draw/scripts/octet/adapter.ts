@@ -617,7 +617,6 @@ function ownSymbol(mol: any, pcs: {text: string; box: Box; sign: boolean}[][], p
 // of a bond's length: how far a bond end of an arrow stays inside the part of the bond that reads as the bond
 const BOND_END_EDGE = 0.03;
 const MISREAD_BOND = 2000;    // a bond end read as an atom or another bond (see misread in routeArrows)
-const MISREAD_EDGE = 1000;    // a bond end within BOND_END_EDGE of reading as the atom: above any cramped tail
 function readEnd(mol: any, px: Pt[], symbolBox: (j: number) => Box | null, p: Pt, drawing: any, cls: string[]) {
   let atom = -1, dA = 1e9, center = -1, dC = 1e9, bond = -1, dB = 1e9, along = 0;
   px.forEach((q, j) => {
@@ -2002,12 +2001,12 @@ function routeArrows(mol: any, ctx: Ctx, job: any, seats: Box[] = []) {
       const j = end.atoms[0];
       return (r.kind !== 'atom' || r.atom !== j ? 600 : 0) + (r.center !== j ? 600 : 0) + (r.middle && r.dB < r.dA + 4 ? (r.dA + 4 - r.dB) * 30 : 0);
     }
-    // a bond end that reads as something else fails arrows_ends with no automatic remedy, and so may one on the edge of
-    // the middle that reads as the bond (BOND_END_EDGE inside 0.2 to 0.8 of it), where the glyphs of another platform's
-    // font or the rounding of the drawn path move it out: both cost more than a cramped tail (600 + the missing margin
-    // x 30, about 780), whose finding grows the bond
+    // a bond end that reads as something else fails arrows_ends with no automatic remedy: it costs more than a cramped
+    // tail (600 + the missing margin x 30), whose finding grows the bond.  It keeps BOND_END_EDGE inside the middle that
+    // reads as the bond (0.2 to 0.8 of it): on the edge, the glyphs of another platform's font move it out and it reads
+    // as the atom
     if (r.kind !== 'bond' || r.bond !== bondIndex(end.atoms[0], end.atoms[1]) || r.along <= R.BOND_MIDDLE[0] || r.along >= R.BOND_MIDDLE[1]) return MISREAD_BOND;
-    return r.along < R.BOND_MIDDLE[0] + BOND_END_EDGE || r.along > R.BOND_MIDDLE[1] - BOND_END_EDGE ? MISREAD_EDGE : 0;
+    return r.along < R.BOND_MIDDLE[0] + BOND_END_EDGE || r.along > R.BOND_MIDDLE[1] - BOND_END_EDGE ? 600 : 0;
   };
   const native = (p: Pt): [number, number] => [p[0] / L, -p[1] / L];
   const radial = (n: number) => Array.from({length: n}, (_, k) => (2 * Math.PI * k) / n);
