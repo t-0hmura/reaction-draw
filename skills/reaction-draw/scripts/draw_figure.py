@@ -36,7 +36,7 @@ sys.path.insert(0, str(HERE / 'octet'))
 import specutil  # noqa: E402
 import check_rules  # noqa: E402
 from check_rules import affected_panels as _affected_panels  # noqa: E402
-from rules import ROW_WIDTH_PT
+from rules import NUMBERED, ROW_WIDTH_PT
 import numpy as np  # noqa: E402
 import stereochemistry as stereo  # noqa: E402
 
@@ -1573,7 +1573,7 @@ def _crowded_arrows(result):
     checks = result['checks']
     for name in ('overlap_arrow_bond', 'overlap_arrow_text', 'overlap_arrow_arrow'):
         for x in checks.get(name, {}).get('findings', []):
-            if name != 'overlap_arrow_arrow' or x.kind == 'touch':
+            if name != 'overlap_arrow_arrow' or x.kind in ('touch', 'heads'):
                 near.update(x.arrows)
     for w in checks.get('arrows_clear', {}).get('warnings', []):
         if w.kind in ('arrow', 'label', 'bond'):
@@ -2462,6 +2462,12 @@ def _check_atom_labels(spec, graph):
             if atom.get('number') and atom['number'] == atom.get('label'):
                 errors.append('%s: "numbers" repeats the atom label %r. Remove the duplicate entry and keep '
                               'only numbers needed to identify atoms in the source.' % (atom['ref'], atom['label']))
+            elif atom.get('number'):
+                own = NUMBERED.match(atom.get('label') or '')
+                if own and own[1] == atom['el']:
+                    errors.append('%s: the label %r already shows the atom number and "numbers" adds %r. Keep one: a carbon '
+                                  'takes "numbers" with the digit alone; a heteroatom takes the label or "numbers".'
+                                  % (atom['ref'], atom['label'], atom['number']))
     for sp in spec['species']:
         for mp, text in sp['label'].items():
             atom = sp['graph']['atoms'][sp['map_to_index'][mp]]

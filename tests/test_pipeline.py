@@ -97,6 +97,46 @@ class ArrowChecks(unittest.TestCase):
                                       input=json.dumps(dict(rules=RULES, probes=probes)), text=True)
         self.assertEqual(json.loads(raw), observed)
 
+    def test_short_arc_heads_apart(self):
+        # The check and the page judge the same heads: two short arcs keep their heads apart unless they are a pair
+        import check_rules as cr
+        from rules import RULES
+        from svg_geometry import Shape
+
+        limit = RULES['HEADS_APART_BONDS'] * 58
+        refs = ['P.m:%d' % m for m in range(6)]
+        end = lambda kind, *i: dict(kind=kind, refs=[refs[k] for k in i])
+        cases = [('apart', end('atom', 0), end('atom', 1), end('atom', 2), end('atom', 3), 2, 40, True),
+                 ('same source', end('atom', 0), end('atom', 1), end('atom', 0), end('atom', 3), 2, 40, False),
+                 ('one forming bond', end('atom', 0), end('gap', 4, 5), end('atom', 2), end('gap', 5, 4), 1, 40, False),
+                 ('long arc', end('atom', 0), end('atom', 1), end('atom', 2), end('atom', 3), 2, 70, False)]
+        probes, observed, expected = [], [], []
+        for name, a_from, a_to, b_from, b_to, electrons, b_chord, counts in cases:
+            for offset in (-0.02, 0.02):
+                g = limit + offset
+                head_a = [(40, 0), (32, -3), (32, 3)]
+                head_b = [(40 + g, 0), (48 + g, -3), (48 + g, 3)]
+                arcs = [dict(id='A', electrons=electrons, **{'from': a_from, 'to': a_to}),
+                        dict(id='B', electrons=electrons, **{'from': b_from, 'to': b_to})]
+                report = [dict(id='A', start=(0, 0), end=(40, 0)), dict(id='B', start=(40 + g + b_chord, 0), end=(40 + g, 0))]
+                shapes = [('A', [Shape('arrow', 'poly', head_a, True, True, 0., '')]),
+                          ('B', [Shape('arrow', 'poly', head_b, True, True, 0., '')])]
+                f = SimpleNamespace(scene=lambda shapes=shapes: dict(arrows=shapes), report=dict(curved=report),
+                                    curved=arcs, bond_pt=58)
+                observed.append(any(x.kind == 'heads' for x in cr.det_overlap_arrow_arrow(f)))
+                expected.append(counts and offset < 0)
+                side = lambda e: dict(kind=e['kind'], atoms=[refs.index(r) for r in e['refs']])
+                probes.append(dict(a=dict(src=side(a_from), snk=side(a_to), electrons=electrons), head_a=head_a, tip_a=[40, 0],
+                                   chord_a=40, b=dict(src=side(b_from), snk=side(b_to), electrons=electrons), head_b=head_b,
+                                   chord_b=b_chord))
+        self.assertEqual(observed, expected)
+        raw = subprocess.check_output(['node', str(Path(__file__).with_name('test_adapter.mjs')), '--head-cases'],
+                                      input=json.dumps(dict(rules=RULES, probes=probes)), text=True)
+        self.assertEqual(json.loads(raw), observed)
+        # heads too near ask for the same room as touching arrows (longer bonds under local hooks)
+        hit = cr.Finding('heads', arrows=['A', 'B'], kind='heads')
+        self.assertEqual(dr._crowded_arrows(dict(checks=dict(overlap_arrow_arrow=dict(findings=[hit])))), {'A', 'B'})
+
     def test_manual_hbond_targets(self):
         import fix_hbonds as fix
         from rules import Finding
@@ -202,6 +242,11 @@ class Inputs(unittest.TestCase):
             with self.assertRaisesRegex(specutil.SpecError, 'A.co2:2: "numbers" repeats'):
                 dr._preflight(load(panels, numbers={key: 'C'}))
         dr._preflight(load(panels, numbers={'2': '1', '3': 'Oγ'}))
+        labeled = [dict(id='A', species=[dict(id='co2', smiles='[O:1]=[C:2]=[O:3]', label={'2': 'C1', '3': 'O3'})])]
+        for numbers, ref in (({'2': '1'}, 'A.co2:2'), ({'3': '3'}, 'A.co2:3')):
+            with self.assertRaisesRegex(specutil.SpecError, ref + ': the label .* already shows the atom number'):
+                dr._preflight(load(labeled, numbers=numbers))
+        dr._preflight(load(labeled))
 
     def test_hydrogen_count_in_label_before_layout(self):
         def check(label, keep=False):

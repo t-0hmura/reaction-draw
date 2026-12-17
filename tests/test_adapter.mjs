@@ -7,7 +7,7 @@ const scripts = new URL('../skills/reaction-draw/scripts/', import.meta.url);
 const html = fs.readFileSync(new URL('octet/dist/octet-adapter.html', scripts), 'utf8');
 const source = html.match(/<script type="module">([\s\S]+)<\/script>/)[1];
 const exportsForTest = `
-export {L, Field, inkRows, piecesOf2 as piecesOf, nearerBox, beyond, arrowClearance, betterRoute, routeLimit, routeChecks, restorePlacement, terminalLigands, pairDots, pairInRange, frameBottom, gapFraction, unpairedTarget, frameInk, partnerGap, polysMeet, drawnShapes, stretchArrowBonds, arrowShapes, arrowPath, frameStyle, DEFAULT_STYLE};
+export {L, Field, inkRows, piecesOf2 as piecesOf, nearerBox, beyond, arrowClearance, betterRoute, routeLimit, routeChecks, restorePlacement, terminalLigands, pairDots, pairInRange, frameBottom, gapFraction, unpairedTarget, frameInk, partnerGap, polysMeet, shortHeads, drawnShapes, stretchArrowBonds, arrowShapes, arrowPath, frameStyle, DEFAULT_STYLE};
 export const setRules = (r) => { R = r; };
 `;
 globalThis.window = globalThis;
@@ -23,6 +23,18 @@ if (process.argv[2] === '--route-cases') {
     const check = A.routeChecks(axes, hulls, points, points.map(() => ({})), refs, () => null);
     return check({src: {kind: 'atom', atoms: [0]}, snk: {kind: 'gap', atoms: [1, 2]}},
                  polys, undefined, end, false);
+  });
+  console.log(JSON.stringify(results));
+  process.exit(0);
+}
+if (process.argv[2] === '--head-cases') {
+  const {rules, probes} = JSON.parse(fs.readFileSync(0, 'utf8'));
+  A.setRules(rules);
+  const limit = rules.HEADS_APART_BONDS * A.L + 0.01;
+  const results = probes.map(({a, head_a, tip_a, chord_a, b, head_b, chord_b}) => {
+    const done = [{req: a, arrow: {to: [tip_a[0] / A.L, -tip_a[1] / A.L]}, polys: [head_a], info: {chord_bonds: chord_a / A.L}}];
+    const heads = A.shortHeads(b, done);
+    return heads.length > 0 && chord_b < rules.SHORT_ARC_BONDS * A.L && A.partnerGap(heads, limit)([head_b]) < limit;
   });
   console.log(JSON.stringify(results));
   process.exit(0);
